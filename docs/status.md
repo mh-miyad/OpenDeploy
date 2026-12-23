@@ -17,7 +17,7 @@ that it works in the tests named here. None of it has run on a rented server yet
 | Firewall rules with ufw | Done |
 | Run a command as root | Done |
 | systemd services, server restart | Done; tried on Ubuntu 24.04 with systemd in a container |
-| Installer, updates from the web interface | Done; tried on Ubuntu 24.04, also building from source with one processor core and 1 GB of memory (12 minutes), on a machine behind a router, and as an update of older versions; updates from the web interface with a local release server. The release workflow has not run yet, and WSL is untested |
+| Installer, updates from the web interface | Done; tried on Ubuntu 24.04 with release 0.1.0 from GitHub, also building from source with one processor core and 1 GB of memory (12 minutes), on a machine behind a router, and as an update of older versions; updates from the web interface with a local release server. The program for aarch64 passed its tests on GitHub and was not installed anywhere yet, and WSL is untested |
 | Icons of applications and Compose services, logos of organizations | Done; icons that are only an address on another site are not shown |
 | Docker containers and their details, images, builds, volumes, clean-up, recent events | Done |
 | Requests to the websites of a server, from Traefik's access log, with clean-up | Done |

@@ -7,6 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/mh-miyad/OpenDeploy/actions/workflows/tests.yml"><img src="https://github.com/mh-miyad/OpenDeploy/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/mh-miyad/OpenDeploy/releases/latest"><img src="https://img.shields.io/github/v/release/mh-miyad/OpenDeploy?color=18181b" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-18181b" alt="License: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/written_in-Rust-18181b" alt="Written in Rust">
 </p>
@@ -31,8 +32,8 @@ curl -fsSL https://raw.githubusercontent.com/mh-miyad/OpenDeploy/main/install.sh
 sudo bash install.sh
 ```
 
-It prints a link that creates your account. Open it, press **Deploy a repository** and paste a Git address. There
-is nothing else to set up: Docker, the database, the web server and the firewall are taken care of.
+After about a minute it prints a link that creates your account. Open it, press **Deploy a repository** and paste a
+Git address. There is nothing else to set up: Docker, the database, the web server and the firewall are taken care of.
 
 It also runs on [your own computer](docs/guide.md#on-your-own-computer) with Linux, Windows or Mac.
 
@@ -42,9 +43,8 @@ It also runs on [your own computer](docs/guide.md#on-your-own-computer) with Lin
 </picture>
 
 > [!NOTE]
-> OpenDeploy is new. As long as there is no release for your machine, the installer builds it from source, which
-> takes several minutes. It has been tested on Ubuntu 24.04 machines in containers, not on rented servers. Try it on
-> an empty server before you trust it with something important. [What has been tested, part by part](docs/status.md)
+> OpenDeploy is new. It has been tested on Ubuntu 24.04 machines in containers, not on rented servers. Try it on an
+> empty server before you trust it with something important. [What has been tested, part by part](docs/status.md)
 
 ## Why OpenDeploy
 
