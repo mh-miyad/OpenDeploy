@@ -8,6 +8,12 @@ export BETTER_AUTH_SECRET="$(openssl rand -hex 32)"
 export OPENDEPLOY_SETUP_TOKEN="$(openssl rand -hex 32)"
 export RUST_LOG=warn
 mkdir -p evidence
+if [ "$1" = after ]; then
+  docker swarm init --advertise-addr 127.0.0.1 >/dev/null
+  docker network create --driver overlay --attachable dokploy-network >/dev/null
+  docker pull busybox:1.37
+  docker pull redis:8
+fi
 target/release/opendeploy > "$RUNNER_TEMP/panel.log" 2>&1 &
 panel=$!
 trap 'kill "$panel" 2>/dev/null || true' EXIT

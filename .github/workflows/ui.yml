@@ -40,7 +40,10 @@ jobs:
         run: |
           sudo systemctl start postgresql
           sudo -u postgres createuser --createdb "$(whoami)"
+          sudo -u postgres psql -c "ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements'"
+          sudo systemctl restart postgresql
           createdb panel_fixture
+          sudo -u postgres psql panel_fixture -c "CREATE EXTENSION pg_stat_statements"
           cd "$RUNNER_TEMP"
           npm install --no-save --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium

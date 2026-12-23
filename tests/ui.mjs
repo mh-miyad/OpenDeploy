@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { provider,sql } from "./ui-provider.mjs";
 import assert from "node:assert/strict";
 
 const after = process.argv[2] === "after";
@@ -10,6 +11,7 @@ const email = "owner@example.test";
 const browser = await chromium.launch();
 const page = await browser.newPage({ baseURL });
 page.setDefaultTimeout(12000);
+let fixture;
 const errors = [];
 page.on("pageerror", e => errors.push(e.message));
 const go = async path => {
@@ -42,7 +44,10 @@ try {
     metrics[path] = { bytes: (await res.body()).length, ms: performance.now()-start };
   }
   const cdp = await page.context().newCDPSession(page);
+  const count = () => Number(sql("select coalesce(sum(calls),0) from pg_stat_statements where dbid=(select oid from pg_database where datname=current_database()) and query not like '%pg_stat_statements%'"));
+  const startCount=count();
   await go("/projects");
+  metrics.projectsStatements = count()-startCount;
   metrics.projectsLoadMs = await page.evaluate(() => performance.getEntriesByType("navigation")[0].duration);
   metrics.heapBytes = (await cdp.send("Runtime.getHeapUsage")).usedSize;
   writeFileSync("evidence/metrics.json", JSON.stringify(metrics,null,2));
@@ -52,6 +57,11 @@ try {
     await shot("create");
     await page.keyboard.press("Escape");
     await page.locator(".create summary").first().click();
+    await fill("name","   ");
+    await fill("description","Retained on errors");
+    await page.keyboard.press("Enter");
+    await page.locator("dialog[open] [role=alert]").waitFor();
+    assert.equal(await page.locator("dialog[open] [name=description]").inputValue(),"Retained on errors");
     await fill("name","Storefront");
     await page.keyboard.press("Enter");
     await page.waitForURL(/\/projects\/[^/]+$/);
@@ -80,7 +90,122 @@ try {
       }
     }
   }
+  if (after) {
+    const env = sql("select \"environmentId\" from environment where name='production' limit 1");
+    await go("/projects");
+    await fillProjectFilter();
+    async function fillProjectFilter() {
+      const filter = page.getByLabel("Search projects");
+      await filter.fill("not present");
+      assert.equal(await page.locator(".projects .tile:visible").count(),0);
+      await filter.fill("checkout");
+      await click("List view");
+      assert.equal(await page.locator(".projects.rows .tile:visible").count(),1);
+    }
+    await page.keyboard.press("Control+k");
+    await page.getByLabel("Search workspace").fill("checkout");
+    await page.locator("#commands [role=option]").filter({hasText:"Checkout"}).waitFor();
+    await shot("palette");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(baseURL+project);
+    await page.locator("[data-environment]").selectOption({label:"staging"});
+    assert.equal(await page.locator("[data-environment-id]:visible").count(),1);
+    await page.locator("[data-theme-switch]").click();
+    const theme=await page.locator("html").getAttribute("data-theme");
+    await page.reload();
+    assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
+    await page.setViewportSize({width:360,height:800});
+    await page.getByRole("button",{name:"Menu",exact:true}).click();
+    await page.locator("#menu:popover-open").waitFor();
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({width:1366,height:900});
+    fixture = await provider();
+    const waitJob = async status => {
+      await page.waitForURL(/\/jobs\/[^/]+$/,{timeout:30000});
+      await page.locator('#job-log[data-status="'+status+'"]').waitFor({timeout:150000});
+      assert.ok(!(await page.locator("#job-log").textContent()).includes("disposable-fixture"));
+    };
+    const launch = async (branch,name,expected)=>{
+      await go("/deploy?environment="+env);
+      await page.locator("select[name=account]").selectOption("fixture-account");
+      await click("Continue");
+      await fill("repository","TEAM/STO");
+      await page.locator("#git-repositories [role=option]").filter({hasText:"team/store"}).waitFor();
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(()=>document.querySelector("input[name=branch]").value==="main");
+      await page.locator("input[name=branch]").fill(branch.slice(-2));
+      await page.locator("#git-branches [role=option]").filter({hasText:branch}).waitFor();
+      await shot("picker-"+name);
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await click("Continue");
+      await fill("name",name);
+      await page.locator("[name=build_type]").selectOption("dockerfile");
+      await fill("port","8080");
+      await page.locator("[name=address]").uncheck();
+      await click("Continue");
+      await click("Back");
+      assert.equal(await page.locator("input[name=name]").inputValue(),name);
+      await click("Continue");
+      await shot("review-"+name);
+      await click("Deploy Application");
+      await waitJob(expected);
+      await shot("deployment-"+expected);
+    };
+    await launch("release/ui","shop","done");
+    await page.locator(".viewer input[type=search]").fill("Branch");
+    assert.match(await page.locator("#job-log").textContent(),/release\/ui/);
+    await page.locator('a[href$="#deployments"]').click();
+    await page.locator("#tab-deployments.on").waitFor();
+    const app = new URL(page.url()).pathname;
+    await go(app+"#general");
+    await shot("application");
+    await click("Redeploy");
+    await waitJob("done");
+    await go(app+"/domains#new");
+    await fill("host","shop.example.test");
+    await page.locator("dialog[open] [name=https]").selectOption("off");
+    await fill("port","8080");
+    await click("Add domain");
+    await page.getByRole("link",{name:"shop.example.test"}).first().waitFor();
+    await shot("domains");
+    await launch("broken","failure","error");
+    await click("Retry deployment");
+    await page.locator("dialog[open] button[value=yes]").click();
+    await waitJob("error");
+    await go("/databases?environment="+env+"#new");
+    await page.locator("input[value=redis]").check();
+    await fill("name","cache");
+    await shot("database-editor");
+    await click("Create and deploy");
+    await waitJob("done");
+    assert.equal(sql('select count(*) from redis where "externalPort" is not null'),"0");
+    await go("/databases");
+    await page.getByRole("link",{name:"cache",exact:true}).click();
+    await shot("database");
+    await go(project);
+    await shot("services");
+    await go("/servers/local");
+    await shot("server");
+    await post("/members/create",{email:"member@example.test",password,role:"member",name:"Member"});
+    await post("/organizations",{name:"Second"});
+    await go("/projects");
+    assert.equal(await page.locator(".projects .tile").count(),0);
+    await page.locator(".organization select").selectOption({label:"My Organization"});
+    await page.waitForURL("**/home");
+    await post("/logout",{});
+    await post("/login",{email:"member@example.test",password});
+    await go("/projects");
+    assert.equal(await page.locator(".create").count(),0);
+    assert.equal((await page.request.get(project)).status(),403);
+    assert.equal((await page.request.get("/deploy/catalog?account=fixture-account&page=1")).status(),403);
+    assert.deepEqual(await (await page.request.get("/search/commands?q=checkout")).json(),[]);
+    await shot("member");
+  }
   assert.deepEqual(errors, []);
 } finally {
+  fixture?.close();
   await browser.close();
 }
