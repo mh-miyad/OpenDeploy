@@ -297,7 +297,7 @@ pub async fn show(
                             option value=(kid) selected[kid == s.text("customGitSSHKeyId")] { (k.get::<String, _>(1)) }
                         }
                     } }
-                    (check("submodules", s.flag("enableSubmodules"), "Include submodules"))
+                    (ui::switch_row("submodules", "yes", s.flag("enableSubmodules"), "Include submodules", "", false))
                     button { "Save source" }
                 },
                 other if git::kind(other).is_some() => (git::summary(&s, &base)),

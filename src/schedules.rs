@@ -80,7 +80,7 @@ fn fields(row: Option<&Value>) -> Html {
         label { "Shell" select name="shell" { @for s in ["bash", "sh"] { option selected[get("shellType") == s] { (s) } } } }
         (cron_field("cron", row.map_or("0 3 * * *", |_| get("cronExpression"))))
         label { "Time zone" input name="zone" value=(Some(get("timezone")).filter(|z| !z.is_empty()).unwrap_or("UTC")) placeholder="Asia/Dhaka" autocapitalize="off"; }
-        (check("enabled", row.is_none_or(|r| r["enabled"] == true), "Run on this timetable"))
+        (ui::switch_row("enabled", "yes", row.is_none_or(|r| r["enabled"] == true), "Enabled", "Run on this timetable", false))
     }
 }
 

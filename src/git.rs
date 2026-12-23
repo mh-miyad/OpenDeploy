@@ -1506,7 +1506,7 @@ async fn choose_page(
                             option value="tag" selected[s.text("triggerType") == "tag"] { "When a tag is created" }
                         } }
                     }
-                    (check("submodules", s.flag("enableSubmodules"), "Include submodules"))
+                    (ui::switch_row("submodules", "yes", s.flag("enableSubmodules"), "Include submodules", "", false))
                     button { "Use this repository" }
                 }
             } @else if let Some(a) = account {
@@ -1698,12 +1698,26 @@ pub fn switch_form(s: &Service, base: &str) -> Html {
         "application"
     });
     let current = s.text("sourceType");
+    let short = |value: &str, text: &str| match value {
+        "git" => "Git".to_string(),
+        "docker" => "Docker".to_string(),
+        "drop" => "Drop".to_string(),
+        "raw" => "Compose".to_string(),
+        _ => text.to_string(),
+    };
     html! {
-        details {
-            summary { "Use another source" }
-            @if kind(current).is_none() { p { a href=(format!("{base}/repository")) { "A repository of a connected Git account" } } }
+        nav.provider-tabs aria-label="Provider" {
             @for (value, text) in own {
-                @if *value != current { (ui::action(&format!("{base}/source"), text, None, &[("source", *value)])) }
+                @if *value == current {
+                    span aria-current="page" { (short(value, text)) }
+                } @else {
+                    (ui::action(&format!("{base}/source"), &short(value, text), None, &[("source", *value)]))
+                }
+            }
+            @if let Some(k) = kind(current) {
+                span aria-current="page" { (k.name) }
+            } @else {
+                a href=(format!("{base}/repository")) { "GitHub" }
             }
         }
     }

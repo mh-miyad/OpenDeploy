@@ -13,9 +13,9 @@ fn shell(title: &str, body: Html) -> Html {
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) " · OpenDeploy" }
                 link rel="icon" href="/opendeploy.svg";
-                link rel="stylesheet" href="/style.css";
-                script src="/theme.js" {}
-                script src="/app.js" type="module" {}
+                link rel="stylesheet" href=(format!("/style.css?v={}", env!("CARGO_PKG_VERSION")));
+                script src=(format!("/theme.js?v={}", env!("CARGO_PKG_VERSION"))) {}
+                script src=(format!("/app.js?v={}", env!("CARGO_PKG_VERSION"))) type="module" {}
             }
             body { (body) }
         }
@@ -23,7 +23,7 @@ fn shell(title: &str, body: Html) -> Html {
 }
 
 pub fn icon(name: &str) -> Html {
-    html! { svg.i aria-hidden="true" { use href=(format!("/sprite.svg#{name}")) {} } }
+    html! { svg.i aria-hidden="true" { use href=(format!("/sprite.svg?v={}#{name}", env!("CARGO_PKG_VERSION"))) {} } }
 }
 
 pub fn bare_page(title: &str, body: Html) -> Html {
@@ -739,6 +739,23 @@ pub fn badge(status: &str) -> Html {
         _ => status,
     };
     html! { @if !status.is_empty() { span class=(format!("badge {class}")) { (label) } } }
+}
+
+/// A toggle row. A disabled switch is not submitted, so presence-based handlers read it as off.
+pub fn switch_row(
+    name: &str,
+    value: &str,
+    on: bool,
+    label: &str,
+    description: &str,
+    disabled: bool,
+) -> Html {
+    html! {
+        label.switch-row {
+            span { strong { (label) } @if !description.is_empty() { small { (description) } } }
+            input type="checkbox" role="switch" name=(name) value=(value) checked[on] disabled[disabled];
+        }
+    }
 }
 
 /// A one-button form. `confirm` asks before sending; `fields` become hidden inputs.

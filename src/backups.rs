@@ -420,7 +420,7 @@ fn fields(row: Option<&Value>, storages: &[(String, String)]) -> Html {
             label { "Folder in the bucket" input name="prefix" value=(row.map_or("/", |_| get("prefix"))) autocapitalize="off"; }
             label { "Start of the file name" input name="name" value=(get("customName")) autocapitalize="off"; }
         }
-        (check("enabled", row.is_none_or(|r| r["enabled"] == true), "Run on this timetable"))
+        (ui::switch_row("enabled", "yes", row.is_none_or(|r| r["enabled"] == true), "Enabled", "Run on this timetable", false))
     }
 }
 

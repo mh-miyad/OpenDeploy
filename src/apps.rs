@@ -308,7 +308,7 @@ pub async fn show(
                             option value=(kid) selected[kid == s.text("customGitSSHKeyId")] { (k.get::<String, _>(1)) }
                         }
                     } }
-                    (check("submodules", s.flag("enableSubmodules"), "Include submodules"))
+                    (ui::switch_row("submodules", "yes", s.flag("enableSubmodules"), "Include submodules", "", false))
                     button { "Save source" }
                 },
                 "drop" => (uploads::form(&s, &base)),
@@ -337,7 +337,7 @@ pub async fn show(
                     label { "Heroku builder version" input name="heroku" value=(s.text("herokuVersion")) placeholder=(build::HEROKU_VERSION) autocapitalize="off"; }
                     (check("spa", s.flag("isStaticSpa"), "Single-page app: send unknown addresses to index.html"))
                     (check("env_file", s.flag("createEnvFile"), "Write the variables to a .env file before a Dockerfile build"))
-                    (check("no_cache", s.flag("cleanCache"), "Build without cache"))
+                    (ui::switch_row("no_cache", "yes", s.flag("cleanCache"), "Clean cache", "Build without cache", false))
                     (code("build_args", &build_args, "Build arguments, one NAME=value per line"))
                     (code("build_secrets", &build_secrets, "Build secrets, one NAME=value per line"))
                     button { "Save build settings" }

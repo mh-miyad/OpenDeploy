@@ -537,7 +537,7 @@ pub fn section(s: &Service, table: &str, headers: &HeaderMap) -> Html {
     html! {
         h2 { "Automatic deployment" }
         form method="post" action=(base) {
-            (check("on", s.flag("autoDeploy"), "Deploy by itself"))
+            (crate::ui::switch_row("on", "yes", s.flag("autoDeploy"), "Autodeploy", "Deploy by itself", false))
             @if !matches!(source, "docker" | "raw") {
                 (code("watch", &watched.join("\n"), "Only when these files change, one pattern per line, such as src/** (empty for all files)"))
             }
