@@ -42,11 +42,14 @@ pub struct Row {
 pub fn list(actor: &Actor, project: &str, rows: &[Row]) -> Html {
     html! {
         @let group = format!("bulk-{}",rows[0].id);
-            div.grid {
+            div.grid data-canvas {
                 @for s in rows {
                     @let url = service_url(&s.kind, s.id.clone());
-                    div.tile {
+                    @let dot_cleaned: String = s.status.to_lowercase().chars().filter(|c| c.is_ascii_lowercase() || *c == '-').collect();
+                    @let dot_status = if dot_cleaned.is_empty() { "idle" } else { dot_cleaned.as_str() };
+                    div class=(format!("tile canvas-node kind-{}", s.kind.to_lowercase())) data-node-id=(format!("{}:{}", s.kind, s.id)) data-service-id=(s.id.as_str()) {
                         div.tile-head {
+                            span class=(format!("dot {dot_status}")) aria-hidden="true" {}
                             a href=(url) { (s.name) }
                             @if s.icon { (icons::image(&url)) } @else { (icons::of_kind(&s.kind)) }
                         }
@@ -60,6 +63,7 @@ pub fn list(actor: &Actor, project: &str, rows: &[Row]) -> Html {
                             input type="checkbox" name="service" form=(group) value=(format!("{}:{}", s.kind, s.id)) aria-label=(format!("Choose {}", s.name));
                             span.muted { (s.kind) }
                             (ui::badge(&s.status))
+                            @if let Some(host)=&s.domain { span.muted { (ui::icon("globe")) " " (host) } }
                         }
                         div.actions {
                             @if s.status!="running" {

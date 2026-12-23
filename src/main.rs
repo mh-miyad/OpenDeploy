@@ -63,6 +63,7 @@ mod search;
 mod self_backup;
 mod servers;
 mod services;
+mod settings_shell;
 mod setup;
 mod storage;
 mod swarm;
@@ -242,7 +243,8 @@ fn router(app: App) -> Router {
                     concat!(
                         include_str!("../assets/app.js"),
                         include_str!("../assets/workspace.js"),
-                        include_str!("../assets/deploy.js")
+                        include_str!("../assets/deploy.js"),
+                        include_str!("../assets/canvas.js")
                     ),
                 )
             }),
@@ -280,6 +282,7 @@ fn router(app: App) -> Router {
             ),
         )
         .route("/home", get(home::show))
+        .route("/settings", get(settings_shell::page))
         .route("/setup", get(auth::setup_form).post(auth::setup))
         .route("/login", get(auth::login_form).post(auth::login))
         .route("/login/passkey/start", post(passkeys::ask_login))

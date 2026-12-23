@@ -163,7 +163,7 @@ pub async fn commands(
         ));
     }
     if actor.may("create_services") {
-        if let Ok(entries) = crate::templates::entries().await {
+        if let Ok(Ok(entries)) = tokio::time::timeout(std::time::Duration::from_secs(2), crate::templates::entries()).await {
             // Catalog fields are private to templates.rs; read id and name from the serialized entries.
             let mut found: Vec<(String, String)> = serde_json::to_value(entries)
                 .ok()

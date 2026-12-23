@@ -75,7 +75,7 @@ div.grid,.stats { gap:1rem }
 .entries a { gap:.625rem; min-height:2.125rem; border-radius:8px }
 .entries a:not([aria-current]) { color:var(--muted) }
 .entries a[aria-current] { background:var(--hover); box-shadow:inset 2px 0 var(--accent) }
-.top { height:3.5rem; position:sticky; top:0; z-index:30; background:color-mix(in srgb,var(--bg) 85%,transparent); backdrop-filter:blur(12px); border-bottom:1px solid var(--line); padding:0 var(--pad); gap:.75rem }
+.top { height:3.5rem; background:color-mix(in srgb,var(--bg) 85%,transparent); backdrop-filter:blur(12px); border-bottom:1px solid var(--line); padding:0 var(--pad); gap:.75rem }
 .crumbs,.bar { display:flex; align-items:center; gap:.75rem; min-width:0 }
 .crumbs { font-size:.8125rem; flex:1 }
 .crumbs span, .crumbs a:not(:last-child) { color:var(--muted) }
@@ -207,3 +207,34 @@ label.switcher { display:flex; align-items:center; flex-wrap:wrap }
 	.tile .actions { gap:.375rem }
 	.flyout { max-width:min(14rem,75vw) }
 }
+.canvas { position:relative; overflow:hidden; min-height:22rem; border-radius:8px; background-image:radial-gradient(circle, var(--line) 1px, transparent 1px); background-size:22px 22px }
+.canvas-inner { position:relative; transform-origin:0 0; will-change:transform; transition:transform .3s ease }
+.canvas .canvas-node { position:absolute; width:220px }
+.canvas.dragging { cursor:grabbing }
+.canvas-tools { position:absolute; left:.75rem; bottom:.75rem; display:flex; gap:.25rem; z-index:5 }
+.canvas-tools button { min-width:2rem }
+.dot { width:7px; height:7px; border-radius:999px; background:var(--edge); flex:none }
+.dot.done,.dot.active { background:#10b981 }
+.dot.running { background:#f59e0b; animation:dot-pulse 1.6s ease-in-out infinite }
+.dot.error,.dot.failed { background:#ef4444 }
+.dot.cancelled { background:#eab308 }
+@keyframes dot-pulse { 0%,100% {opacity:1} 50% {opacity:.35} }
+.kind-application .tile-head .i { color:#60a5fa }
+.kind-compose .tile-head .i { color:#fb923c }
+.kind-database .tile-head .i,.kind-postgres .tile-head .i,.kind-mysql .tile-head .i,.kind-mariadb .tile-head .i,.kind-mongo .tile-head .i,.kind-redis .tile-head .i,.kind-libsql .tile-head .i { color:#38bdf8 }
+.drawer { position:fixed; top:0; right:0; height:100dvh; width:max(60%,480px); max-width:100vw; background:var(--bg); border-left:1px solid var(--line); box-shadow:-16px 0 48px rgb(0 0 0/.25); z-index:40; overflow-y:auto; padding:1.25rem; animation:drawer-in .3s ease-out }
+@keyframes drawer-in { from {transform:translateX(32px); opacity:0} }
+@media(max-width:48rem) { .drawer { width:100vw } }
+.canvas-empty { border:1px dashed var(--edge); border-radius:8px; padding:clamp(2rem,8vw,5rem) 1rem; text-align:center; background-image:radial-gradient(circle,var(--line) 1px,transparent 1px); background-size:22px 22px }
+.canvas-empty .grid { justify-content:center }
+.settings-shell { display:flex; gap:2rem; align-items:flex-start }
+.settings-nav { flex:0 0 288px; position:sticky; top:4.5rem; border-right:1px solid var(--line); padding-right:1rem; max-height:calc(100dvh - 5.5rem); overflow-y:auto }
+.settings-nav a { display:flex; align-items:center; gap:.625rem; min-height:2.125rem; padding:.25rem .5rem; border-radius:8px; text-decoration:none; color:var(--muted) }
+.settings-nav a:hover { color:var(--text); background:var(--hover) }
+.settings-nav a[aria-current] { background:var(--hover); color:var(--text) }
+.settings-main { flex:1; min-width:0 }
+@media(max-width:48rem) { .settings-shell { flex-direction:column } .settings-nav { position:static; width:100%; border-right:0; max-height:none } }
+.ctx-menu { position:fixed; z-index:60; min-width:12rem; background:var(--popover); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgb(0 0 0/.2); padding:.25rem }
+.ctx-menu button,.ctx-menu a { display:flex; width:100%; align-items:center; gap:.5rem; padding:.5rem .625rem; border-radius:6px; text-align:left }
+.ctx-menu .danger { color:var(--bad) }
+@media(prefers-reduced-motion:reduce) { .dot.running,.drawer,.canvas-inner { animation:none!important; transition:none!important } }

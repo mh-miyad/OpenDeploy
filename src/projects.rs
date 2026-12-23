@@ -243,7 +243,20 @@ pub async fn delete(
     Ok(Redirect::to("/projects"))
 }
 
-pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) -> AppResult<Html> {
+#[derive(Deserialize)]
+pub struct ShowQuery {
+    #[serde(default)]
+    environment: String,
+    #[serde(default)]
+    service: String,
+}
+
+pub async fn show(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+    Query(query): Query<ShowQuery>,
+) -> AppResult<Html> {
     let project = sqlx::query(
         r#"select name, env, coalesce(description, '') from project where "projectId" = $1 and "organizationId" = $2"#,
     )
@@ -311,6 +324,25 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
         })
         .collect()
     };
+    let selected_id = if environments
+        .iter()
+        .any(|e| e.get::<&str, _>(0) == query.environment.as_str())
+    {
+        query.environment.clone()
+    } else {
+        environments
+            .iter()
+            .find(|e| e.get::<bool, _>(3))
+            .or_else(|| environments.first())
+            .map(|e| e.get::<String, _>(0))
+            .unwrap_or_default()
+    };
+    let selected_environments: Vec<_> = environments
+        .iter()
+        .filter(|e| e.get::<&str, _>(0) == selected_id.as_str())
+        .collect();
+    let selected_rows = of_environment(&selected_id);
+    let drawer_service = selected_rows.iter().find(|s| s.id == query.service);
     let tags = tags::all(&app, &actor.org_id).await?;
     let own_tags = tags::of_project(&app, &id).await?;
     let mut scopes = vec![(
@@ -331,12 +363,18 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
         project.get(0),
         html! {
             div.bar {
-                label.switcher hidden { "Environment" select data-environment {
-                    @for e in &environments { option value=(e.get::<&str,_>(0)) { (e.get::<&str,_>(1)) } }
-                } }
+                form.inline method="get" action=(format!("/projects/{id}")) {
+                    label.switcher { "Environment" select data-environment name="environment" {
+                        @for e in &environments {
+                            @let (eid, name): (String, String) = (e.get(0), e.get(1));
+                            option value=(eid) selected[eid == selected_id] { (name) }
+                        }
+                    } }
+                    noscript { button { "Switch" } }
+                }
                 a.button.quiet href="#settings" { "Project settings" }
             }
-            @for e in &environments {
+            @for e in &selected_environments {
                 @let (eid, name): (String, String) = (e.get(0), e.get(1));
                 @let rows = of_environment(&eid);
                 section.card data-environment-id=(eid) {
@@ -354,12 +392,40 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
                         }
                     }
                 }
-                @if !rows.is_empty() { (bulk::list(&actor, &id, &rows)) } @else {
-                    p.muted { "Nothing here yet." }
-                    @if !e.get::<bool, _>(3) && actor.may("delete_environments") {
-                        (ui::action(&format!("/projects/{id}/environments/delete"), "Delete environment", Some(&format!("Delete the environment {name}?")), &[("id", &eid)]))
+                @if !rows.is_empty() { (bulk::list(&actor, &id, &rows)) } @else if actor.may("create_services") {
+                    div.canvas-empty {
+                        h3.muted { "Deploy your first service" }
+                        div.grid {
+                            a href=(format!("/applications?environment={eid}#new")) { "Application" }
+                            a href=(format!("/databases?environment={eid}#new")) { "Database" }
+                            a href=(format!("/compose?environment={eid}#new")) { "Docker Compose" }
+                            a href="/templates" { "Template" }
+                            a href="/deploy" { "Deploy Git Repository" }
+                        }
                     }
+                } @else {
+                    p.muted { "Nothing here yet." }
                 }
+                @if rows.is_empty() && !e.get::<bool, _>(3) && actor.may("delete_environments") {
+                    (ui::action(&format!("/projects/{id}/environments/delete"), "Delete environment", Some(&format!("Delete the environment {name}?")), &[("id", &eid)]))
+                }
+                }
+            }
+            @if let Some(s) = drawer_service {
+                @let url = service_url(&s.kind, s.id.clone());
+                aside.drawer aria-label="Service details" {
+                    header {
+                        h3 { (s.name) }
+                        p.muted { (s.kind) }
+                        (ui::badge(&s.status))
+                        a data-drawer-close href=(format!("/projects/{id}?environment={selected_id}")) { "Close" }
+                    }
+                    div.actions {
+                        a.button.quiet href=(url) { "Open service" }
+                        a.button.quiet href=(format!("{url}/logs")) { "Logs" }
+                        a.button.quiet href=(format!("{url}/monitoring")) { "Monitoring" }
+                        a.button.quiet href=(format!("{url}#environment")) { "Environment" }
+                    }
                 }
             }
             div #environments {

@@ -110,17 +110,29 @@ if (themeSwitch) {
 const tabs = [...document.querySelectorAll("a[data-tab]")];
 if (tabs.length > 0) {
 	const key = `tab:${location.pathname}`;
+	const settingsSections = ["source", "build", "storage", "networking", "advanced"];
 	const open = (name) => {
-		if (!tabs.some((tab) => tab.dataset.tab === name)) return;
+		const section = settingsSections.includes(name)
+			? name
+			: settingsSections.includes(name?.slice(9))
+				? name.slice(9)
+				: null;
+		const settings = Boolean(section) || name === "settings";
+		if (settings) name = "settings";
+		if (settings && !document.getElementById("tab-settings")) return;
+		if (!settings && !tabs.some((tab) => tab.dataset.tab === name)) return;
 		for (const tab of tabs) {
 			const chosen = tab.dataset.tab === name;
 			document
 				.getElementById(`tab-${tab.dataset.tab}`)
-				.classList.toggle("on", chosen);
+				?.classList.toggle("on", chosen);
 			if (chosen) tab.setAttribute("aria-current", "page");
 			else tab.removeAttribute("aria-current");
 		}
+		if (settings) document.getElementById("tab-settings").classList.add("on");
 		sessionStorage.setItem(key, name);
+		if (section)
+			document.getElementById(`settings-${section}`)?.scrollIntoView();
 	};
 	for (const tab of tabs) {
 		tab.addEventListener("click", (event) => {

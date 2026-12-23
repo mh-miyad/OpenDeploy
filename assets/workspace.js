@@ -318,10 +318,11 @@ if (environment?.options.length) {
 		for (const panel of all("[data-environment-id]")) panel.hidden = panel.dataset.environmentId !== environment.value;
 	};
 	environment.onchange = () => {
-		url.searchParams.set("environment",environment.value);
-		url.hash = "";
-		history.replaceState(null,"",url);
-		select();
+		const target = new URL(location.href);
+		target.searchParams.set("environment",environment.value);
+		target.searchParams.delete("service");
+		target.hash = "";
+		location.assign(target);
 	};
 	select();
 }
@@ -453,3 +454,111 @@ function logViewer(log) {
 	setTimeout(poll,interval);
 }
 for (const log of all("#job-log,#live-log")) logViewer(log);
+
+let ctxMenu = null;
+let ctxTile = null;
+function closeCtxMenu(returnFocus = false) {
+	if (!ctxMenu) return false;
+	const tile = ctxTile;
+	ctxMenu.remove();
+	ctxMenu = null;
+	ctxTile = null;
+	if (returnFocus && tile) {
+		if (!tile.hasAttribute("tabindex") && !tile.matches("a,button,input,select,textarea")) tile.tabIndex = -1;
+		tile.focus({preventScroll:true});
+	}
+	return true;
+}
+document.addEventListener("contextmenu", event => {
+	const tile = event.target.closest?.("[data-node-id]");
+	if (!tile) return;
+	event.preventDefault();
+	closeCtxMenu(false);
+	for (const stray of all(".ctx-menu")) stray.remove();
+	const menuEl = element("div", {className:"ctx-menu", role:"menu"});
+	const seen = new Set();
+	for (const anchor of all("a[href]", tile)) {
+		const label = anchor.textContent.trim().replace(/\s+/g," ") || anchor.getAttribute("aria-label")?.trim() || anchor.title?.trim();
+		if (!label) continue;
+		const href = anchor.getAttribute("href");
+		const key = "a:" + href + "\0" + label;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const props = {href, textContent:label, className:/delete|stop/i.test(label) ? "danger" : ""};
+		if (anchor.target) props.target = anchor.target;
+		if (anchor.rel) props.rel = anchor.rel;
+		const item = element("a", props);
+		item.addEventListener("click", () => closeCtxMenu(true));
+		menuEl.append(item);
+	}
+	for (const form of all("form", tile)) {
+		for (const submitter of all("button,input[type=submit]", form)) {
+			if (submitter.type !== "submit" || submitter.disabled) continue;
+			const label = ((submitter.tagName === "INPUT" ? submitter.value : submitter.textContent) || "").trim().replace(/\s+/g," ") || submitter.getAttribute("aria-label")?.trim();
+			if (!label) continue;
+			const item = element("button", {type:"button", textContent:label, className:/delete|stop/i.test(label) ? "danger" : ""});
+			item.addEventListener("click", () => {
+				closeCtxMenu(true);
+				form.requestSubmit(submitter);
+			});
+			menuEl.append(item);
+		}
+	}
+	if (!menuEl.childElementCount) return;
+	document.body.append(menuEl);
+	menuEl.style.left = Math.max(0, Math.min(event.clientX, innerWidth - menuEl.offsetWidth)) + "px";
+	menuEl.style.top = Math.max(0, Math.min(event.clientY, innerHeight - menuEl.offsetHeight)) + "px";
+	ctxMenu = menuEl;
+	ctxTile = tile;
+});
+document.addEventListener("click", event => {
+	if (ctxMenu && !ctxMenu.contains(event.target)) closeCtxMenu(true);
+});
+document.addEventListener("keydown", event => {
+	if (event.key !== "Escape") return;
+	closeCtxMenu(true);
+	const drawer = one(".drawer");
+	if (drawer) (one("[data-drawer-close]", drawer) || one("[data-drawer-close]"))?.click();
+});
+
+function filterSettingsNav(value) {
+	const query = value.trim().toLowerCase();
+	const links = all(".settings-nav a");
+	const visibility = new Map();
+	const groups = new Map();
+	for (const link of links) {
+		const visible = !query || link.textContent.toLowerCase().includes(query);
+		visibility.set(link, visible);
+		link.hidden = !visible;
+		link.style.display = visible ? "" : "none";
+		const nav = link.closest(".settings-nav");
+		let group = null;
+		for (let node = link.parentElement; node && node !== nav; node = node.parentElement) {
+			if (node.matches("section,div") && one(".app-label", node)) {
+				group = node;
+				break;
+			}
+		}
+		if (group) groups.set(group, (groups.get(group) || false) || visible);
+	}
+	for (const [group, visible] of groups) {
+		group.hidden = !visible;
+		group.style.display = visible ? "" : "none";
+	}
+	const labels = all(".settings-nav .app-label");
+	labels.forEach((label, index) => {
+		const next = labels[index + 1];
+		const segment = links.filter(link => (label.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+			(!next || (next.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_PRECEDING)));
+		if (!segment.length) return;
+		const visible = segment.some(link => visibility.get(link));
+		label.hidden = !visible;
+		label.style.display = visible ? "" : "none";
+	});
+}
+for (const input of all("input[data-settings-search]")) {
+	input.addEventListener("input", () => filterSettingsNav(input.value));
+}
+document.addEventListener("input", event => {
+	if (event.target.matches?.("input[data-settings-search]")) filterSettingsNav(event.target.value);
+});

@@ -39,6 +39,13 @@ const SPANS: [(&str, &str); 6] = [
     ("168h", "Last week"),
     ("720h", "Last 30 days"),
 ];
+const TYPES: [(&str, &str); 5] = [
+    ("error", "Error"),
+    ("warning", "Warning"),
+    ("info", "Info"),
+    ("success", "Success"),
+    ("debug", "Debug"),
+];
 
 #[derive(Deserialize, Default)]
 pub struct Choice {
@@ -48,6 +55,8 @@ pub struct Choice {
     #[serde(default)]
     q: String,
     problems: Option<String>,
+    #[serde(default)]
+    types: Vec<String>,
     times: Option<String>,
     live: Option<String>,
     /// `file` downloads the log, anything else sends only its text.
@@ -77,6 +86,11 @@ static PROBLEM: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)\b(?:errors?|err|[a-z]*exception|failed|failures?|fatal|panic(?:ked)?|critical|crit|emerg|warn(?:ing)?|deprecated|traceback|unhandled|refused|denied|timed out)\b",
     )
 });
+static ERROR_WORD: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?i)(?:error|err|fail|exception|panic|fatal)"));
+static SUCCESS_WORD: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?i)(?:success|done|completed|ok\b|passed)"));
+static DEBUG_WORD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)(?:debug|trace|dbg)"));
 
 fn is_problem(line: &str) -> bool {
     if let Some(found) = LEVEL.captures(line) {
@@ -89,6 +103,22 @@ fn is_problem(line: &str) -> bool {
         };
     }
     PROBLEM.is_match(&HARMLESS.replace_all(line, " "))
+}
+
+fn classify(line: &str) -> &'static str {
+    if is_problem(line) {
+        if ERROR_WORD.is_match(line) {
+            "error"
+        } else {
+            "warning"
+        }
+    } else if SUCCESS_WORD.is_match(line) {
+        "success"
+    } else if DEBUG_WORD.is_match(line) {
+        "debug"
+    } else {
+        "info"
+    }
 }
 
 impl Choice {
@@ -149,13 +179,21 @@ impl Choice {
         let safe = redact(text);
         let text = CONTROL.replace_all(&safe, "");
         let wanted = self.q.trim().to_lowercase();
-        if wanted.is_empty() && self.problems.is_none() {
+        if wanted.is_empty() && self.problems.is_none() && self.types.is_empty() {
             return text.into_owned();
         }
+        let problems = self.problems.is_some();
         let mut found = String::new();
         for line in text.lines() {
-            if line.to_lowercase().contains(&wanted)
-                && (self.problems.is_none() || is_problem(line))
+            let problem = is_problem(line);
+            // "Only errors and warnings" overrides the type selection.
+            let passes_type = if self.types.is_empty() || (problems && problem) {
+                true
+            } else {
+                let kind = classify(line);
+                self.types.iter().any(|t| t.eq_ignore_ascii_case(kind))
+            };
+            if line.to_lowercase().contains(&wanted) && (!problems || problem) && passes_type
             {
                 found += line;
                 found.push('\n');
@@ -196,6 +234,7 @@ impl Choice {
                 } }
                 label { "Search" input name="q" type="search" value=(self.q) autocapitalize="off"; }
                 label.check { input type="checkbox" name="problems" value="yes" checked[self.problems.is_some()]; "Only errors and warnings" }
+                @for (value, caption) in TYPES { label.check { input type="checkbox" name="types" value=(value) checked[self.types.iter().any(|t| t.eq_ignore_ascii_case(value))]; (caption) } }
                 label.check { input type="checkbox" name="times" value="yes" checked[self.times.is_some()]; "Show times" }
                 label.check { input type="checkbox" name="live" value="yes" checked[self.live.is_some()]; "Keep up to date" }
                 button { "Show" }

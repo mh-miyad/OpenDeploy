@@ -244,6 +244,7 @@ fn permits(l: &Limits, reads: bool, route: &str, id: &str, in_container: bool) -
     match area {
         "account" => true,
         "organizations" => reads && matches!(rest, "" | "{id}/icon/image"),
+        "settings" => reads,
         _ if l.unknown_role => false,
         "jobs" => reads || rest == "{id}/stop",
         "home" | "overview" | "search" => reads,

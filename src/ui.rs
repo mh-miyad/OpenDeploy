@@ -273,6 +273,7 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 4] {
             admin,
         ),
         ("/opendeploy-update", "download", "Updates", "", here),
+        ("/settings", "settings", "Settings", "", true),
     ];
     let mut groups: [(&'static str, Vec<Entry>); 4] = [
         ("Workspace", vec![]),
@@ -320,6 +321,7 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 4] {
             | "/telemetry"
             | "/tags"
             | "/ai"
+            | "/settings"
             | "/overview?view=domains" => 2,
             url if url.starts_with("/servers") => 1,
             _ => 0,
@@ -629,30 +631,68 @@ fn tab_of(title: &str) -> &'static str {
     }
 }
 
+fn is_settings_tab(tab: &str) -> bool {
+    matches!(tab, "source" | "build" | "storage" | "networking" | "advanced")
+}
+
 fn service_tabs(kind: Service, base: &str, path: &str, sections: &[Section]) -> Html {
     let first = path == base;
+    let first_operational = tabs_of(kind)
+        .iter()
+        .filter(|t| !t.0.starts_with('/') && !is_settings_tab(t.0))
+        .find(|t| sections.iter().any(|s| tab_of(s.0) == t.0))
+        .map(|t| t.0);
+    // Slash pages carry their own sections, not the main page's, so keep Settings there like the other anchor tabs.
+    let show_settings = sections.iter().any(|s| is_settings_tab(tab_of(s.0)))
+        || (!first && tabs_of(kind).iter().any(|t| is_settings_tab(t.0)));
     html! {
         nav.tabs aria-label="Service" {
-            @for (i, (tab, label)) in tabs_of(kind).iter().enumerate() {
+            @for (tab, label) in tabs_of(kind).iter() {
                 @if tab.starts_with('/') {
                     a href=(format!("{base}{tab}")) aria-current=[(path[base.len()..] == **tab).then_some("page")] { (label) }
-                } @else if !first || sections.iter().any(|s|tab_of(s.0) == *tab) {
-                    a href=(format!("{base}#{tab}")) data-tab=[first.then_some(tab)] aria-current=[(first && i == 0).then_some("page")] { (label) }
+                } @else if !is_settings_tab(*tab) && (!first || sections.iter().any(|s|tab_of(s.0) == *tab)) {
+                    a href=(format!("{base}#{tab}")) data-tab=[first.then_some(tab)] aria-current=[(first && first_operational == Some(*tab)).then_some("page")] { (label) }
                 }
+            }
+            @if show_settings {
+                a href=(format!("{base}#settings")) data-tab=[first.then_some("settings")] { "Settings" }
             }
         }
     }
 }
 
 fn panels(kind: Service, sections: &[Section]) -> Html {
-    let tabs = tabs_of(kind)
+    let operational: Vec<_> = tabs_of(kind)
         .iter()
-        .filter(|t| !t.0.starts_with('/') && sections.iter().any(|s| tab_of(s.0) == t.0));
+        .filter(|t| !t.0.starts_with('/') && !is_settings_tab(t.0))
+        .filter(|t| sections.iter().any(|s| tab_of(s.0) == t.0))
+        .collect();
+    let mut settings: Vec<&'static str> = tabs_of(kind)
+        .iter()
+        .map(|t| t.0)
+        .filter(|tab| is_settings_tab(*tab) && sections.iter().any(|s| tab_of(s.0) == *tab))
+        .collect();
+    for section in sections {
+        let tab = tab_of(section.0);
+        if is_settings_tab(tab) && !settings.contains(&tab) {
+            settings.push(tab);
+        }
+    }
     html! {
-        @for (i, (tab, _)) in tabs.enumerate() {
+        @for (i, (tab, _)) in operational.iter().copied().enumerate() {
             div.panel.on[i == 0] id=(format!("tab-{tab}")) {
-                @let own: Vec<_> = sections.iter().copied().filter(|s| tab_of(s.0) == *tab).collect();
+                @let own: Vec<_> = sections.iter().copied().filter(|s| tab_of(s.0) == tab).collect();
                 (cards(&own))
+            }
+        }
+        @if !settings.is_empty() {
+            div.panel.on[operational.is_empty()] id="tab-settings" {
+                @for tab in settings.iter().copied() {
+                    div id=(format!("settings-{tab}")) {
+                        @let own: Vec<_> = sections.iter().copied().filter(|s| tab_of(s.0) == tab).collect();
+                        (cards(&own))
+                    }
+                }
             }
         }
     }
@@ -716,7 +756,16 @@ pub fn badge(status: &str) -> Html {
         "error" | "failed" | "interrupted" => "bad",
         _ => "plain",
     };
-    html! { @if !status.is_empty() { span class=(format!("badge {class}")) { (status) } } }
+    let label = match status {
+        "done" => "Done",
+        "active" => "Active",
+        "running" => "Building",
+        "error" | "failed" => "Failed",
+        "interrupted" => "Interrupted",
+        "cancelled" => "Cancelled",
+        _ => status,
+    };
+    html! { @if !status.is_empty() { span class=(format!("badge {class}")) { (label) } } }
 }
 
 /// A one-button form. `confirm` asks before sending; `fields` become hidden inputs.

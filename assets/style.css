@@ -318,7 +318,12 @@ form:not(.inline) + p {
 	color: var(--muted);
 }
 .error {
-	color: var(--bad);
+	border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
+	background: color-mix(in srgb, var(--bad) 8%, transparent);
+	border-radius: 8px;
+	padding: 0.625rem 0.75rem;
+	font-size: 0.8125rem;
+	color: var(--text);
 }
 .pre {
 	white-space: pre-wrap;
