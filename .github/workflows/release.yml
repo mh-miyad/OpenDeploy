@@ -57,6 +57,10 @@ jobs:
           sha256sum opendeploy-*-linux > SHA256SUMS
           chmod +x opendeploy-x86_64-linux
           version=$(./opendeploy-x86_64-linux version)
-          gh release create "v$version" --target "$GITHUB_SHA" --title "OpenDeploy $version" \
-            --notes "Install or update: https://github.com/$GH_REPO#install" --generate-notes \
-            opendeploy-*-linux SHA256SUMS
+          if gh release view "v$version" >/dev/null 2>&1; then
+            gh release upload "v$version" opendeploy-*-linux SHA256SUMS --clobber
+          else
+            gh release create "v$version" --target "$GITHUB_SHA" --title "OpenDeploy $version" \
+              --notes "Install or update: https://github.com/$GH_REPO#install" --generate-notes \
+              opendeploy-*-linux SHA256SUMS
+          fi
