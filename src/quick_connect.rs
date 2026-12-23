@@ -134,6 +134,7 @@ pub async fn section(
     let protected = two_factor::is_on(app, actor).await?;
     Ok(html! {
         h2 { "Quick Connect" }
+        p.muted { "Step 1 of 2 · Check the host before sending credentials." }
         p { "Connect any VPS with the IP address and password from your provider. The password is used once and never saved: a key made for this server takes its place." }
         @if !ready {
             p.muted { (NOT_CONFIDENTIAL) }
@@ -196,7 +197,8 @@ pub async fn check(
         &format!("Connect {}", i.name.trim()),
         html! {
             p { a href="/servers" { "Back" } }
-            form method="post" action="/servers/quick-connect" autocomplete="off" {
+            form method="post" action="/servers/quick-connect" autocomplete="off" data-confirm="Have you verified this SSH fingerprint separately and reviewed the selected changes?" {
+                strong { "Step 2 of 2 · Verify identity and review changes" }
                 input type="hidden" name="name" value=(i.name.trim());
                 input type="hidden" name="host" value=(ip);
                 input type="hidden" name="port" value=(i.port);
@@ -209,7 +211,7 @@ pub async fn check(
                 pre { "for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $key; done" }
                 p { "One of the lines must show the same fingerprint. If none does, stop: something else is answering." }
                 label { "What to do with it"
-                    select name="mode" {
+                    select name="mode" data-mode {
                         option value="fresh" { "New server: set up everything for deployments (Ubuntu)" }
                         option value="existing" { "Server in use: connect and change nothing on it" }
                         option value="monitor" { "Server in use: only watch it, block every change" }

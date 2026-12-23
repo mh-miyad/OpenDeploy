@@ -10,6 +10,26 @@ use serde::Deserialize;
 
 use crate::util::quote;
 
+/// Remove common credentials before rendering, searching or downloading a log.
+pub fn redact(text: &str) -> String {
+    static SECRETS: LazyLock<Regex> = LazyLock::new(|| {
+        regex(
+            r#"(?im)-----BEGIN [^\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n]*PRIVATE KEY-----|\z)|(?:authorization|cookie|[a-z0-9_-]*(?:secret|password|token|api[_-]?key|passwd|private[_-]?key))["']?\s*[:=]\s*[^\r\n]+|(?:https?|postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?)://[^\s/@]+@|(?:gh[pousr]_|github_pat_|glpat-)[a-z0-9_-]{10,}"#,
+        )
+    });
+    SECRETS.replace_all(text, "[redacted]").into_owned()
+}
+
+#[cfg(test)]
+#[test]
+fn masks_log_credentials() {
+    let text = redact(
+        "starting\nDB_PASSWORD=hunter2\nAuthorization: Bearer sample\nhttps://user:pass@host/repo\ndone",
+    );
+    assert!(!text.contains("hunter2") && !text.contains("sample") && !text.contains("user:pass"));
+    assert!(text.contains("starting") && text.ends_with("done"));
+}
+
 const LINES: [u32; 5] = [100, 500, 1000, 5000, 10_000];
 const SPANS: [(&str, &str); 6] = [
     ("", "Any time"),
@@ -126,7 +146,8 @@ impl Choice {
     }
 
     pub fn filter(&self, text: &str) -> String {
-        let text = CONTROL.replace_all(text, "");
+        let safe = redact(text);
+        let text = CONTROL.replace_all(&safe, "");
         let wanted = self.q.trim().to_lowercase();
         if wanted.is_empty() && self.problems.is_none() {
             return text.into_owned();
@@ -146,8 +167,8 @@ impl Choice {
     /// The answer when only the text is wanted.
     pub fn plain(&self, name: &str, text: &str) -> Option<Response> {
         let kind = [(header::CONTENT_TYPE, "text/plain; charset=utf-8")];
-        let text = text.to_string();
         let raw = self.raw.as_deref()?;
+        let text = redact(text);
         if raw != "file" {
             return Some((kind, text).into_response());
         }
@@ -181,7 +202,7 @@ impl Choice {
                 button name="raw" value="file" { "Download" }
             }
             @if text.trim().is_empty() && self.live.is_none() { p.muted { "Nothing to show." } }
-            @else { pre.log #live-log data-live[self.live.is_some()] { (text) } }
+            @else { pre.log #live-log data-live[self.live.is_some()] { (redact(text)) } }
         }
     }
 }

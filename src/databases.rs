@@ -213,9 +213,15 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
                 @if actor.is_admin(){p { a href="/servers#new" { "Add a server" } " first." }} @else {p { "Ask an administrator to connect a server." }}
             } @else {
                 form method="post" action="/databases" {
-                    label { "Type" select name="kind" {
-                        @for k in Kind::ALL { option value=(k.slug()) { (k.label()) } }
-                    } }
+                    fieldset.engines {
+                        legend { "Database engine" }
+                        @for k in Kind::ALL {
+                            label.check {
+                                input type="radio" name="kind" value=(k.slug()) checked[k==Kind::Postgres] data-image=(k.image());
+                                (crate::icons::of_kind(k.slug())) (k.label())
+                            }
+                        }
+                    }
                     label { "Name" input name="name" required maxlength="100"; }
                     label { "Server" select name="server" {
                         @for (id, name) in &servers { option value=(id) { (name) } }
@@ -223,7 +229,16 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
                     label { "Project" select name="environment" {
                         @for (id, name) in &environments { option value=(id) { (name) } }
                     } }
-                    label { "Docker image (empty for the default version)" input name="image" autocapitalize="off"; }
+                    label { "Version or custom Docker image" input name="image" list="versions" placeholder="Default version" autocapitalize="off"; }
+                    datalist #versions {}
+                    details {
+                        summary { "Resource limits & storage" }
+                        div.pair {
+                            label { "CPU cores" input name="cpu" type="number" min="0.01" max="1024" step="0.01" placeholder="Unlimited"; }
+                            label { "Memory (MB)" input name="memory" type="number" min="6" placeholder="Unlimited"; }
+                        }
+                        p.muted { "A persistent Docker volume is created automatically. Manage additional mounts in Storage." }
+                    }
                     label { "Database name" input name="db_name" value="app" required; }
                     label { "User" input name="user" value="app" required; }
                     details {
@@ -250,6 +265,10 @@ pub struct CreateInput {
     image: String,
     db_name: String,
     user: String,
+    #[serde(default)]
+    memory: String,
+    #[serde(default)]
+    cpu: String,
     /// Only the API sets these. Empty ones are generated.
     #[serde(default)]
     password: String,
@@ -271,6 +290,8 @@ impl CreateInput {
             image: image.into(),
             db_name: "app".into(),
             user: "app".into(),
+            memory: String::new(),
+            cpu: String::new(),
             password: String::new(),
             root_password: String::new(),
             replica_set: None,
@@ -352,6 +373,12 @@ pub async fn insert(app: &App, actor: &Actor, input: CreateInput) -> AppResult<(
         return bad("Enter the address of the primary, such as http://primary:5001.");
     }
     let mut columns: Vec<(&str, String)> = vec![];
+    if let Some(memory) = resources::memory(&input.memory)? {
+        columns.push(("memoryLimit", memory.to_string()));
+    }
+    if let Some(cores) = resources::cores(&input.cpu)? {
+        columns.push(("cpuLimit", cores.to_string()));
+    }
     match kind {
         Kind::Redis => columns.push(("password", password)),
         Kind::Mongo | Kind::Libsql => {
@@ -723,12 +750,12 @@ pub async fn show(
             h2 { "Connection" }
             p { "From other services on the same server:" }
             details { summary { "Show connection address and password" }
-                p { code { (connection_url(kind, &db, db.app_name()?, kind.port().into())) } }
+                p { code data-copy { (connection_url(kind, &db, db.app_name()?, kind.port().into())) } }
                 @if let Some(port) = db.number("externalPort") {
                     p { "From outside:" }
-                    p { code { (connection_url(kind, &db, host.as_deref().unwrap_or("SERVER_IP"), port)) } }
+                    p { code data-copy { (connection_url(kind, &db, host.as_deref().unwrap_or("SERVER_IP"), port)) } }
                 }
-                @if !db.text("rootPassword").is_empty() { p { "Root password: " code { (db.text("rootPassword")) } } }
+                @if !db.text("rootPassword").is_empty() { p { "Root password: " code data-copy { (db.text("rootPassword")) } } }
             }
             details { summary { "Change the password" }
                 form method="post" action=(format!("{base}/password")) data-confirm="Change the password? The database restarts, and services that use the old password lose their connection until you change it there too." {

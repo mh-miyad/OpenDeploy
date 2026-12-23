@@ -30,7 +30,7 @@ pub struct ResourceInput {
     args: String,
 }
 
-fn memory(text: &str) -> AppResult<Option<i64>> {
+pub(crate) fn memory(text: &str) -> AppResult<Option<i64>> {
     match text.trim() {
         "" => Ok(None),
         t => match t.parse::<i64>() {
@@ -40,7 +40,7 @@ fn memory(text: &str) -> AppResult<Option<i64>> {
     }
 }
 
-fn cores(text: &str) -> AppResult<Option<i64>> {
+pub(crate) fn cores(text: &str) -> AppResult<Option<i64>> {
     match text.trim() {
         "" => Ok(None),
         t => match t.parse::<f64>() {

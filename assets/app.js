@@ -146,56 +146,6 @@ document.addEventListener("click", event => {
         if (target) {event.preventDefault();target.click();}
     }
 });
-const log = document.getElementById("job-log");
-if (log && log.dataset.status === "running") {
-	let next = Number(log.dataset.next);
-	const poll = async () => {
-		try {
-			const response = await fetch(`/jobs/${log.dataset.job}/log?from=${next}`);
-			if (!response.ok) throw new Error(String(response.status));
-			const update = await response.json();
-			const atBottom =
-				log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-			log.append(update.text);
-			next = update.next;
-			if (atBottom) log.scrollTop = log.scrollHeight;
-			if (update.status !== "running") {
-				location.reload();
-				return;
-			}
-		} catch {
-			// The server may be restarting; keep polling.
-		}
-		setTimeout(poll, 1000);
-	};
-	poll();
-}
-
-const live = document.querySelector("#live-log[data-live]");
-if (live) {
-	const address = new URL(location.href);
-	address.searchParams.set("raw", "text");
-	live.scrollTop = live.scrollHeight;
-	const update = async () => {
-		try {
-			const reading = String(getSelection()) !== "";
-			if (!document.hidden && !reading) {
-				const response = await fetch(address);
-				if (!response.ok || response.redirected) return;
-				const text = await response.text();
-				const atBottom =
-					live.scrollHeight - live.scrollTop - live.clientHeight < 40;
-				if (live.textContent !== text) live.textContent = text;
-				if (atBottom) live.scrollTop = live.scrollHeight;
-			}
-		} catch {
-			// The server may be restarting; keep trying.
-		}
-		setTimeout(update, 3000);
-	};
-	setTimeout(update, 3000);
-}
-
 for (const figure of document.querySelectorAll("[data-chart]")) {
 	const { times, series } = JSON.parse(figure.dataset.chart);
 	const plot = figure.querySelector(".plot");

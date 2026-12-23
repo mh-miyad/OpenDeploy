@@ -177,3 +177,24 @@ label.switcher { display:flex; align-items:center; flex-wrap:wrap }
 	.tracker { flex-wrap:wrap; gap:.5rem .875rem }
 	.wizard footer :is(a,button) { padding:.5rem .625rem }
 }
+
+.engines { grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr)); padding:.75rem }
+.engines label { border:1px solid var(--line); border-radius:6px; padding:.6rem; cursor:pointer; font-size:.8125rem }
+.engines label:has(:checked) { background:var(--hover); border-color:var(--focus) }
+.engines svg { width:1.125rem; height:1.125rem; flex:none }
+.viewer:fullscreen { background:var(--bg); display:flex; flex-direction:column; padding:1rem }
+.viewer:fullscreen .log { max-height:none; flex:1 }
+.viewer .bar { gap:.5rem; margin-bottom:.5rem }
+.viewer input[type=search] { flex:1 1 12rem }
+.viewer .log { font: .8125rem/1.65 ui-monospace,monospace; background:var(--panel) }
+.viewer .check { font-size:.8125rem }
+@media(max-width:40rem) {
+	.browser-tools { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
+	.browser-tools button { justify-self:end; min-height:2rem }
+	.browser-tools input { grid-column:1/-1; grid-row:2 }
+	.browser-tools select { width:100%; padding:.375rem }
+	.browser-tools button { grid-row:1; grid-column:2 }
+	.head .actions { width:100% }
+	.tile .actions { gap:.375rem }
+	.flyout { max-width:min(14rem,75vw) }
+}

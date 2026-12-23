@@ -338,6 +338,18 @@ pub async fn load(app: &App, actor: &Actor, id: &str) -> AppResult<Snapshot> {
     })
 }
 
+// Use offsets in the sanitized text, never in a caller-selected slice of a secret.
+fn displayed(job: &Snapshot) -> String {
+    let text = if job.status == "running" {
+        job.output
+            .rsplit_once('\n')
+            .map_or("", |(prefix, _)| &job.output[..prefix.len() + 1])
+    } else {
+        &job.output
+    };
+    crate::logs::redact(text)
+}
+
 #[derive(Deserialize)]
 pub struct LogQuery {
     from: usize,
@@ -350,30 +362,56 @@ pub async fn log(
     Query(q): Query<LogQuery>,
 ) -> AppResult<Json<serde_json::Value>> {
     let snapshot = load(&app, &actor, &id).await?;
-    let text = snapshot.output.get(q.from..).unwrap_or("");
+    let output = displayed(&snapshot);
+    let text = output.get(q.from..).unwrap_or("");
     Ok(Json(serde_json::json!({
         "text": text,
-        "next": snapshot.output.len(),
+        "next": output.len(),
         "status": snapshot.status,
     })))
 }
 
 /// The log of a job, which grows on the page while the job runs.
 pub fn live_log(id: &str, job: &Snapshot) -> Html {
+    let output = displayed(job);
     html! {
         p { "Status: " span #job-status { (ui::badge(&job.status)) } }
-        pre.log #job-log data-job=(id) data-next=(job.output.len()) data-status=(job.status) { (job.output) }
+        pre.log #job-log data-job=(id) data-next=(output.len()) data-status=(job.status) { (output) }
     }
 }
 
 pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) -> AppResult<Html> {
     let job = load(&app, &actor, &id).await?;
+    let timing=sqlx::query("select to_char(created_at at time zone 'utc','YYYY-MM-DD HH24:MI:SS'), extract(epoch from coalesce(finished_at,now())-created_at)::bigint from opendeploy.job where id=$1 and organization_id=$2")
+        .bind(&id).bind(&actor.org_id).fetch_one(&app.pool).await?;
+    let deployment=sqlx::query(AssertSqlSafe(format!(r#"
+        select d."deploymentId",s.kind,s.id,s.name,d.title,coalesce(d.description,''),coalesce(host.name,'This server')
+        from deployment d join ({}) s on s.id=coalesce(d."applicationId",d."composeId")
+        left join server host on host."serverId"=s."serverId"
+        where d."logPath"=$1 and s."organizationId"=$2 and ($3::text[] is null or s.id=any($3)) limit 1"#,crate::runs::SERVICES)))
+        .bind(format!("job:{id}")).bind(&actor.org_id).bind(actor.services()).fetch_optional(&app.pool).await?;
     let explain = ai::explain_form(&app, &actor, ai::Log::Job(&id)).await?;
     Ok(ui::page(
         &actor,
         &job.title,
         html! {
-            p { a href="/jobs" { "All activity" } }
+            dl.facts {
+                div { dt { "Job" } dd { code data-copy { (id) } } }
+                div { dt { "Started (UTC)" } dd { (timing.get::<&str,_>(0)) } }
+                div { dt { "Elapsed" } dd data-elapsed=(timing.get::<i64,_>(1)) { (timing.get::<i64,_>(1)) "s" } }
+                @if let Some(d)=&deployment {
+                    div { dt { "Deployment" } dd { code data-copy { (d.get::<&str,_>(0)) } } }
+                    div { dt { "Server" } dd { (d.get::<&str,_>(6)) } }
+                    div { dt { "Version" } dd { (d.get::<&str,_>(4)) " " (d.get::<&str,_>(5)) } }
+                }
+            }
+            @if let Some(d)=&deployment {
+                @let base=crate::projects::service_url(d.get(1),d.get(2));
+                div.actions {
+                    a.button.quiet href=(format!("{base}#deployments")) { (d.get::<&str,_>(3)) " · History" }
+                    @if matches!(job.status.as_str(),"error"|"interrupted") { (ui::main_action(&format!("{base}/deploy"),"Retry deployment",Some("Deploy again with the current settings?"))) }
+                }
+            }
             @if job.status == "running" {
                 (ui::action(&format!("/jobs/{id}/stop"), "Stop", Some("Stop this now? What it was changing may stay half done."), &[]))
             }

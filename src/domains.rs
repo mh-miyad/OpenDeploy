@@ -141,14 +141,14 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
         html! {
             p.muted {
                 "Point the domain's DNS record to " (ip.as_deref().unwrap_or("this server")) " and install Traefik on the server's "
-                a href=(format!("/servers/{}/web", s.server_id())) { "Web server" } " tab. Changes here take effect at once."
+                @if actor.is_admin() { a href=(format!("/servers/{}/web", s.server_id())) { "Web server" } } @else { "Web server" } " tab. Changes here take effect at once."
             }
             @for d in &domains {
                 @let did = text(d, "domainId");
                 @let on = d["enabled"] == true;
                 @let scheme = if d["https"] == true { "https" } else { "http" };
                 @let url = format!("{scheme}://{}{}", text(d, "host"), text(d, "path"));
-                section {
+                section.card {
                     h2 { a href=(url) rel="noreferrer" { (text(d, "host")) (text(d, "path").trim_end_matches('/')) } " " (ui::badge(if on { "active" } else { "off" })) }
                     p { "Port " (d["port"]) ". " @if d["https"] == true { "HTTPS." } @else { "HTTP only." } }
                     a href=(format!("{base}/domains/{did}/check")) { "Check DNS" } " "

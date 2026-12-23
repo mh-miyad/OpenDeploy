@@ -304,7 +304,7 @@ pub enum Unit {
     Rate,
 }
 
-fn show_value(v: f32, unit: Unit) -> String {
+pub(crate) fn show_value(v: f32, unit: Unit) -> String {
     if let Unit::Count = unit {
         return format!("{v}");
     }

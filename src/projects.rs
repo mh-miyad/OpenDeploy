@@ -265,12 +265,16 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
               when 'git' then regexp_replace(split_part(info->>'customGitUrl','?',1),'^.*/','') end,
              case info->>'sourceType' when 'github' then info->>'branch' when 'gitlab' then info->>'gitlabBranch'
                when 'gitea' then info->>'giteaBranch' when 'bitbucket' then info->>'bitbucketBranch'
-               when 'git' then info->>'customGitBranch' end
+               when 'git' then info->>'customGitBranch' end,
+             usage.cpu,usage.memory
            from svc
            left join application a on a."applicationId"=svc.id and svc.kind='application'
            left join compose c on c."composeId"=svc.id and svc.kind='compose'
            cross join lateral (select coalesce(to_jsonb(a),to_jsonb(c)) as info) metadata
            left join server host on host."serverId"=svc."serverId"
+           left join (select distinct on (server_id,name) server_id,name,cpu,memory from opendeploy.service_load
+             where at>now()-interval '5 minutes' order by server_id,name,at desc) usage
+           on usage.server_id=coalesce(svc."serverId",'local') and usage.name=svc."appName"
            left join statuses t on t.id = svc.id
            join environment e on e."environmentId" = svc."environmentId"
            where e."projectId" = $1 and ($2::text[] is null or svc.id = any($2)) order by svc.name"#
@@ -293,6 +297,8 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
             source: s.get(9),
             repo: s.get(10),
             branch: s.get(11),
+            cpu: s.get(12),
+            memory: s.get(13),
         })
         .collect()
     };

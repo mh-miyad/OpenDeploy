@@ -34,6 +34,8 @@ pub struct Row {
     pub source: Option<String>,
     pub repo: Option<String>,
     pub branch: Option<String>,
+    pub cpu: Option<f32>,
+    pub memory: Option<f32>,
 }
 
 /// The services of one environment with a form to choose from them.
@@ -51,6 +53,9 @@ pub fn list(actor: &Actor, project: &str, rows: &[Row]) -> Html {
                         p.muted { (s.server) @if let Some(host)=&s.domain { " · " (host) } }
                         @if let Some(repo)=s.repo.as_ref().or(s.source.as_ref()) { p.muted { (repo) @if let Some(branch)=&s.branch { " / " (branch) } } }
                         @if let Some(at)=&s.deployed { small.muted { "Last deployment " (at.replace('T'," ")) " UTC" } }
+                        @if let (Some(cpu),Some(memory))=(s.cpu,s.memory) {
+                            small.muted { (format!("{cpu:.1}% CPU · ")) (crate::monitor::show_value(memory,crate::monitor::Unit::Bytes)) " RAM" }
+                        }
                         div.tile-foot {
                             input type="checkbox" name="service" form=(group) value=(format!("{}:{}", s.kind, s.id)) aria-label=(format!("Choose {}", s.name));
                             span.muted { (s.kind) }

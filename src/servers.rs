@@ -276,7 +276,7 @@ pub async fn list(
     };
     Ok(ui::page(
         &actor,
-        "Remote Servers",
+        "Servers",
         html! {
             @if rows.is_empty() && !actor.local {
                 p.muted { "This organization has no servers yet." }
@@ -596,6 +596,8 @@ echo "Hostname=$(uname -n)"
 echo "System=${PRETTY_NAME:-$(uname -s)}"
 echo "Kernel=$(uname -r) ($(uname -m))"
 echo "Uptime=$(uptime -p 2>/dev/null || uptime)"
+echo "Architecture=$(uname -m)"
+echo "CPU=$(awk -F ': ' '/^model name|^Hardware/ {print $2; exit}' /proc/cpuinfo)"
 echo "CPU cores=$(nproc 2>/dev/null)"
 echo "Load average=$(cut -d' ' -f1-3 /proc/loadavg)"
 echo "Memory=$(awk '/^MemTotal/{t=$2}/^MemAvailable/{a=$2}END{printf "%.1f GB used of %.1f GB",(t-a)/1048576,t/1048576}' /proc/meminfo)"
@@ -621,6 +623,8 @@ pub async fn overview(
         Err(AppError::Remote(m) | AppError::BadRequest(m)) => Err(m),
         Err(e) => return Err(e),
     };
+    let load=sqlx::query("select cpu,memory,disk,received,sent from opendeploy.load where server_id=$1 and at>now()-interval '5 minutes' order by at desc limit 1")
+        .bind(&id).fetch_optional(&app.pool).await?;
     let builds = jobs::builds_at_once(&app, &id).await?;
     let here = services_here(&app).await?;
     let mode = quick_connect::mode(&app, &actor, &id).await?;
@@ -632,13 +636,24 @@ pub async fn overview(
         "Overview",
         html! {
             @match &facts {
-                Err(message) => p.error.pre role="alert" { (message) }
+                Err(message) => p.error.pre role="alert" { span.badge.bad { "Unreachable" } (message) }
                 Ok((text, found)) => {
-                    (ui::table(&["", ""], html! {
-                        @for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
-                            tr { th { (k) } td { @if v.is_empty() { "Not available" } @else { (v) } } }
+                    div.bar {
+                        span.badge.good { "Online" }
+                        a.button.quiet href=(format!("/servers/{id}/monitoring")) { "Monitoring" }
+                    }
+                    dl.facts {
+                        @if let Some(metrics)=&load {
+                            @for (i,name) in ["CPU usage","Memory usage","Disk usage","Network in","Network out"].iter().enumerate() {
+                                @if let Some(v)=metrics.get::<Option<f32>,_>(i) {
+                                    div { dt { (name) } dd { (crate::monitor::show_value(v,if i<3{crate::monitor::Unit::Percent}else{crate::monitor::Unit::Rate})) } }
+                                }
+                            }
                         }
-                    }))
+                        @for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
+                            div { dt { (k) } dd { @if v.is_empty() { "Not available" } @else { (v) } } }
+                        }
+                    }
                     @if watched || (mode.is_some() && !found.ready(builds_only)) { (found.inventory()) }
                     @if !watched {
                     h2 { "Ready for deployments" }

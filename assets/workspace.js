@@ -87,7 +87,7 @@ for (const entry of all("details.create")) {
 	const card = one(".card",entry);
 	const title = trigger.textContent.trim();
 	const dialog = element("dialog", {ariaLabel:title,className:"editor"});
-	const dismiss = control("Cancel", () => dialog.close());
+	const dismiss = control("Cancel", () => { if (!one("[aria-busy=true]",card)) dialog.close(); });
 	dialog.append(element("div",{className:"bar"},element("h2",{textContent:title}),dismiss),card);
 	document.body.append(dialog);
 	trigger.setAttribute("aria-haspopup","dialog");
@@ -281,7 +281,7 @@ if (tools) {
 				!card.textContent.toLowerCase().includes(search.value.toLowerCase().trim());
 			if (!card.hidden) visible++;
 		}
-		one("[data-count]",tools).textContent = visible ? visible+" of "+cards.length+" projects" : "No matches";
+		one("[data-count]",tools).textContent = visible ? visible===cards.length ? visible+(visible===1?" project":" projects") : visible+" of "+cards.length+" projects" : "No matches";
 		grid.replaceChildren(...cards);
 		const list = localStorage.projectView === "list";
 		grid.classList.toggle("rows",list);
@@ -322,3 +322,121 @@ if (location.pathname.startsWith("/templates")) {
 		one('main form[method=get]')?.append(element("input",{type:"hidden",name:"environment",value:id}));
 	}
 }
+
+const mode = one("[data-mode]");
+if (mode) {
+	const summary = element("p",{role:"status"});
+	mode.closest("label").after(summary);
+	mode.onchange = () => summary.textContent = ({
+		fresh:"Install deployment tools, configure the web server and firewall, and save a dedicated SSH key.",
+		existing:"Save a dedicated SSH key. Existing services keep running. No deployment tools are installed.",
+		monitor:"Save a dedicated SSH key for monitoring. Management actions will be blocked.",
+		inspect:"Read inventory once without saving credentials or adding the server."
+	})[mode.value];
+	mode.onchange();
+}
+
+const engines = one(".engines");
+if (engines) {
+	const form = engines.closest("form");
+	const image = form.elements.image;
+	const versions = one("#versions",form);
+	function configure() {
+		const engine = one("input:checked",engines);
+		const kind = engine.value;
+		const choices = {postgres:["postgres:17","postgres:16"],mysql:["mysql:8.4"],redis:["redis:7"],mongo:["mongo:7"],mariadb:["mariadb:10.11"]};
+		image.value = "";
+		image.placeholder = engine.dataset.image;
+		versions.replaceChildren(...[engine.dataset.image,...(choices[kind]||[])].map(tag => element("option",{value:tag})));
+		for (const name of ["replica_set","namespaces","primary"]) {
+			const input = form.elements[name];
+			input.closest("label").hidden = input.disabled = kind !== (name==="replica_set"?"mongo":"libsql");
+		}
+		form.elements.primary.closest("details").hidden = !["mongo","libsql"].includes(kind);
+		for (const name of ["db_name","user"]) {
+			const input = form.elements[name];
+			input.closest("label").hidden = kind==="redis" || name==="db_name" && ["mongo","libsql"].includes(kind);
+			if (input.closest("label").hidden) input.value = "app";
+		}
+	}
+	engines.onchange = configure;
+	configure();
+}
+
+function logViewer(log) {
+	const job = !!log.dataset.job;
+	const active = job ? log.dataset.status==="running" : log.hasAttribute("data-live");
+	const view = element("section",{className:"viewer"});
+	const search = element("input",{type:"search",placeholder:"Filter log lines",ariaLabel:"Filter log lines"});
+	const follow = element("input",{type:"checkbox",checked:true});
+	const status = element("small",{role:"status",className:"muted"});
+	const copy = control("Copy",()=>copyText(copy,log.textContent));
+	const save = control("Download",()=>{
+		const url = URL.createObjectURL(new Blob([log.textContent],{type:"text/plain"}));
+		element("a",{href:url,download:(log.dataset.job||"container")+".log"}).click();
+		setTimeout(()=>URL.revokeObjectURL(url),5000);
+	});
+	const expand = control("Fullscreen",async()=>{
+		try {
+			if (document.fullscreenElement) await document.exitFullscreen();
+			else await view.requestFullscreen();
+		} catch {status.textContent="Fullscreen unavailable.";}
+	});
+	view.onfullscreenchange = ()=>expand.textContent=document.fullscreenElement?"Exit fullscreen":"Fullscreen";
+	expand.hidden = !document.fullscreenEnabled;
+	let output = log.textContent;
+	log.before(view);
+	view.append(element("div",{className:"bar"},search,element("label",{className:"check"},follow,"Follow"),copy,save,expand),status,log);
+	const render = () => {
+		const query = search.value.trim().toLowerCase();
+		log.textContent = query ? output.split("\n").filter(line=>line.toLowerCase().includes(query)).join("\n") : output;
+		if (!log.textContent && query) status.textContent = "No matching lines";
+		else status.textContent = active?"Following activity":"";
+		if (follow.checked) log.scrollTop = log.scrollHeight;
+	};
+	search.oninput = render;
+	follow.onchange = render;
+	log.onscroll = ()=>{ if (log.scrollHeight-log.scrollTop-log.clientHeight>50) follow.checked=false; };
+	if (!active) return;
+	render();
+	let offset = Number(log.dataset.next);
+	const elapsed = one("[data-elapsed]");
+	const start = Date.now();
+	const interval = job?1200:3000;
+	let delay = interval;
+	const poll = async()=>{
+		if (!document.hidden && !String(getSelection())) {
+			const url = new URL(location.href);
+			if (job) {
+				url.pathname = "/jobs/"+log.dataset.job+"/log";
+				url.search = "?from="+offset;
+			} else url.searchParams.set("raw","text");
+			try {
+				const response = await fetch(url,{signal:AbortSignal.timeout(25000)});
+				if (response.redirected || [401,403,404].includes(response.status)) {
+					status.textContent = "Log access ended. Reload to reconnect.";
+					return;
+				}
+				if (!response.ok) throw Error();
+				if (job) {
+					const update = await response.json();
+					offset = update.next;
+					if (update.text) {output+=update.text;render();}
+					if (elapsed) elapsed.textContent = (Number(elapsed.dataset.elapsed)+Math.floor((Date.now()-start)/1000))+"s";
+					if (update.status!=="running") { location.reload();return; }
+				} else {
+					const text = await response.text();
+					if (text!==output) {output=text;render();}
+				}
+				if (delay!==interval) status.textContent = "Reconnected";
+				delay = interval;
+			} catch {
+				delay = Math.min(delay*2,30000);
+				status.textContent = "Connection interrupted. Retrying…";
+			}
+		}
+		setTimeout(poll,delay);
+	};
+	setTimeout(poll,interval);
+}
+for (const log of all("#job-log,#live-log")) logViewer(log);

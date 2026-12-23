@@ -881,6 +881,9 @@ async fn start(app: &App, actor: &Actor, plan: Plan) -> AppResult<String> {
                 previews::begin(&app_, &actor_, &s, p, &job).await?;
             }
             job.line("Preparing deployment.");
+            let source=s.text("sourceType");
+            let branch=git::kind(source).map(|k|s.text(k.branch)).unwrap_or_else(||if source=="git"{s.text("customGitBranch")}else{""});
+            if !branch.is_empty(){job.line(&format!("Branch: {branch}"));}
             let mut script = plan.script;
             let turn = match plan.built {
                 true => Some(jobs::turn(&app_, build_server(&s), &job).await?),
