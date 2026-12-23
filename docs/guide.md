@@ -10,15 +10,14 @@
 - [Moving from the TypeScript build](#moving-from-the-typescript-build)
 - [Names that stay](#names-that-stay)
 
-"The TypeScript build" is [Dokploy](https://github.com/Dokploy/dokploy), from which OpenDeploy was ported. Its code is on
-the `canary` branch.
+"The TypeScript build" is [Dokploy](https://github.com/Dokploy/dokploy), from which OpenDeploy was ported.
 
 ## Install
 
 ### On a server
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mh-miyad/dokploy/main/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/mh-miyad/OpenDeploy/main/install.sh -o install.sh
 sudo bash install.sh
 ```
 
@@ -71,7 +70,7 @@ in its window. WSL stops soon after its last window is closed, and OpenDeploy wi
 **Mac, and every computer with Docker:**
 
 ```sh
-git clone https://github.com/mh-miyad/dokploy.git opendeploy
+git clone https://github.com/mh-miyad/OpenDeploy.git opendeploy
 cd opendeploy
 docker compose up -d
 docker compose logs opendeploy

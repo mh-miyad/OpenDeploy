@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mh-miyad/dokploy/actions/workflows/tests.yml"><img src="https://github.com/mh-miyad/dokploy/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/mh-miyad/OpenDeploy/actions/workflows/tests.yml"><img src="https://github.com/mh-miyad/OpenDeploy/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-18181b" alt="License: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/written_in-Rust-18181b" alt="Written in Rust">
 </p>
@@ -27,7 +27,7 @@ same page: firewall, updates, files, terminal. It is free and open source.
 On an empty server with Ubuntu, 1 GB of memory and 20 GB of disk or more:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mh-miyad/dokploy/main/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/mh-miyad/OpenDeploy/main/install.sh -o install.sh
 sudo bash install.sh
 ```
 

@@ -9,7 +9,7 @@
 #   PORT                      port of the web interface, 3000 if not set
 set -euo pipefail
 
-repository=${OPENDEPLOY_REPOSITORY:-mh-miyad/dokploy}
+repository=${OPENDEPLOY_REPOSITORY:-mh-miyad/OpenDeploy}
 ref=${OPENDEPLOY_REF:-}
 program=/usr/local/bin/opendeploy
 settings=/etc/opendeploy.env
