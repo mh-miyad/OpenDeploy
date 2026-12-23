@@ -191,7 +191,14 @@ async fn services(app: &App, actor: &Actor, f: &Filter) -> AppResult<Html> {
         .await?;
     let text = |i: usize, r: &sqlx::postgres::PgRow| r.get::<String, _>(i);
     Ok(ui::table(
-        &["Service", "Type", "Status", "Server", "Created", "Last Deploy"],
+        &[
+            "Service",
+            "Type",
+            "Status",
+            "Server",
+            "Created",
+            "Last Deploy",
+        ],
         html! {
             @for r in &rows {
                 @let status = text(7, r);

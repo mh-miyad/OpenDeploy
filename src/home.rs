@@ -68,16 +68,21 @@ pub async fn show(
     .await?;
     let (last7, prev7): (i64, i64) = (d.get(0), d.get(1));
     let deploy_note = if prev7 == 0 {
-        if last7 > 0 { "+100% vs prev 7d".to_string() } else { "no deploys yet".to_string() }
+        if last7 > 0 {
+            "+100% vs prev 7d".to_string()
+        } else {
+            "no deploys yet".to_string()
+        }
     } else {
         format!("{:+}% vs prev 7d", (last7 - prev7) * 100 / prev7)
     };
     let recent = jobs::recent(&app, &actor, 10).await?;
-    let display: String = sqlx::query_scalar(r#"select coalesce("firstName", '') from "user" where id = $1"#)
-        .bind(&actor.id)
-        .fetch_optional(&app.pool)
-        .await?
-        .unwrap_or_default();
+    let display: String =
+        sqlx::query_scalar(r#"select coalesce("firstName", '') from "user" where id = $1"#)
+            .bind(&actor.id)
+            .fetch_optional(&app.pool)
+            .await?
+            .unwrap_or_default();
     let first = display.split_whitespace().next().unwrap_or("");
     let title = if first.is_empty() {
         "Welcome back".to_string()

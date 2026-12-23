@@ -193,8 +193,7 @@ impl Choice {
                 let kind = classify(line);
                 self.types.iter().any(|t| t.eq_ignore_ascii_case(kind))
             };
-            if line.to_lowercase().contains(&wanted) && (!problems || problem) && passes_type
-            {
+            if line.to_lowercase().contains(&wanted) && (!problems || problem) && passes_type {
                 found += line;
                 found.push('\n');
             }

@@ -609,7 +609,10 @@ fn tab_of(title: &str) -> &'static str {
 }
 
 fn is_advanced_tab(tab: &str) -> bool {
-    matches!(tab, "source" | "build" | "storage" | "networking" | "advanced")
+    matches!(
+        tab,
+        "source" | "build" | "storage" | "networking" | "advanced"
+    )
 }
 
 fn service_tabs(kind: Service, base: &str, path: &str, sections: &[Section]) -> Html {

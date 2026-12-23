@@ -136,7 +136,11 @@ pub async fn show(
         ));
     }
     let url = format!("/servers/{id}/terminal/connect?container={}", q.container);
-    let term_title = if in_container { &q.container } else { &view.name };
+    let term_title = if in_container {
+        &q.container
+    } else {
+        &view.name
+    };
     let page = ui::server_page(
         &actor,
         &view,
