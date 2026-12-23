@@ -799,7 +799,7 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
         &actor,
         "Notifications",
         html! {
-            @if all.is_empty() { p.muted { "Nobody is told about anything yet." } } @else {
+            @if all.is_empty() { (ui::empty("bell", "No notifications yet", "Nobody is told about anything yet. To send notifications it is required to set at least 1 provider.")) } @else {
                 (ui::table(&["Name", "Service", "Tells when", ""], html! {
                     @for n in &all {
                         @let base = format!("/notifications/{}", n["notificationId"].as_str().unwrap_or(""));

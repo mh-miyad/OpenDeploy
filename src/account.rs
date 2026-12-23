@@ -23,6 +23,8 @@ pub async fn show(State(app): State<App>, actor: Actor) -> AppResult<Html> {
         &actor,
         "Profile",
         html! {
+            h2 { "Profile" }
+            p.muted { "Change the details of your profile here." }
             form method="post" action="/account" {
                 label { "Name" input name="name" value=(name) required maxlength="100" autocomplete="name"; }
                 label { "Email" input name="email" type="email" value=(actor.email) required autocomplete="email"; }
@@ -149,6 +151,7 @@ pub async fn sessions(State(app): State<App>, actor: Actor) -> AppResult<Html> {
         &actor,
         "Sessions",
         html! {
+            h2 { "Sessions" }
             p { a href="/account" { "Your account" } }
             (ui::table(&["Person", "Browser", "Address", "Signed in (UTC)", ""], html! {
                 @for r in &rows {

@@ -57,7 +57,7 @@ pub async fn list(
              count(*) filter(where svc.kind not in ('application','compose')),
              count(*) filter(where status='done'),count(*) filter(where status='error'),
              count(*) filter(where status='running'),coalesce(max(last_run),p."createdAt"),max(last_run) is null,
-             extract(epoch from p."createdAt")::bigint
+             extract(epoch from p."createdAt"::timestamptz)::bigint
            from project p left join environment e on e."projectId"=p."projectId"
              and ($5::text[] is null or e."environmentId"=any($5))
            left join svc on svc."environmentId"=e."environmentId" and ($4::text[] is null or svc.id=any($4))
@@ -352,6 +352,18 @@ pub async fn show(
         .filter(|e| e.get::<&str, _>(0) == selected_id.as_str())
         .collect();
     let selected_rows = of_environment(&selected_id);
+    let project_name: String = project.get(0);
+    let selected_name = selected_environments
+        .first()
+        .map(|e| e.get::<String, _>(1))
+        .unwrap_or_default();
+    let mut server_names: Vec<String> = Vec::new();
+    for r in &selected_rows {
+        if !server_names.contains(&r.server) {
+            server_names.push(r.server.clone());
+        }
+    }
+    server_names.sort();
     let drawer_service = selected_rows.iter().find(|s| s.id == query.service);
     let tags = tags::all(&app, &actor.org_id).await?;
     let own_tags = tags::of_project(&app, &id).await?;
@@ -372,15 +384,20 @@ pub async fn show(
         &actor,
         project.get(0),
         html! {
+            @if !selected_name.is_empty() { p.muted { (selected_name.as_str()) " environment" } }
             div.bar {
-                form.inline method="get" action=(format!("/projects/{id}")) {
-                    label.switcher { "Environment" select data-environment name="environment" {
-                        @for e in &environments {
-                            @let (eid, name): (String, String) = (e.get(0), e.get(1));
-                            option value=(eid) selected[eid == selected_id] { (name) }
-                        }
-                    } }
-                    noscript { button { "Switch" } }
+                div.bar.project-head {
+                    (ui::icon("folder"))
+                    strong.project-name { (project_name.as_str()) }
+                    form.inline.env-switch method="get" action=(format!("/projects/{id}")) {
+                        label.switcher { select.env-switch data-environment name="environment" aria-label="Environment" {
+                            @for e in &environments {
+                                @let (eid, name): (String, String) = (e.get(0), e.get(1));
+                                option value=(eid) selected[eid == selected_id] { (name) }
+                            }
+                        } }
+                        noscript { button { "Switch" } }
+                    }
                 }
                 a.button.quiet href="#settings" { "Project Environment" }
             }
@@ -388,9 +405,9 @@ pub async fn show(
                 @let (eid, name): (String, String) = (e.get(0), e.get(1));
                 @let rows = of_environment(&eid);
                 section.card data-environment-id=(eid) {
-                div.bar {
-                    h2 { (name) " " span.muted { (rows.len()) " services" } }
-                    @if actor.may("create_services") {
+                @if actor.may("create_services") {
+                    div.bar {
+                        span aria-hidden="true" {}
                         details.popup {
                             summary.button { (ui::icon("plus")) "Create Service" }
                             div.flyout {
@@ -407,18 +424,26 @@ pub async fn show(
                         label.check { input type="checkbox" data-select-all; "Select All" }
                         button.quiet type="submit" form=(format!("bulk-{}", rows[0].id)) { "Bulk Actions" }
                         input type="search" placeholder="Filter services..." aria-label="Filter services" data-filter-services;
+                        select data-sort-services aria-label="Sort services" {
+                            option value="lastDeploy-desc" selected { "Recently deployed" }
+                            option value="name-asc" { "Name A-Z" }
+                            option value="createdAt-asc" { "Oldest" }
+                            option value="createdAt-desc" { "Newest" }
+                        }
+                        select data-filter-kind aria-label="Select types" {
+                            option value="" selected { "All types" }
+                            @for (value, label) in [("application","Application"),("compose","Compose"),("database","Database"),("postgres","PostgreSQL"),("mariadb","MariaDB"),("mongo","MongoDB"),("mysql","MySQL"),("redis","Redis"),("libsql","Libsql")] { option value=(value) { (label) } }
+                        }
+                        select data-filter-server aria-label="All servers" {
+                            option value="" selected { "All servers" }
+                            @for server in &server_names { option value=(server) { (server) } }
+                        }
                     }
                     (bulk::list(&actor, &id, &rows))
                 } @else if actor.may("create_services") {
                     div.canvas-empty {
-                        h3.muted { "Deploy your first service" }
-                        div.grid {
-                            a href=(format!("/applications?environment={eid}#new")) { "Application" }
-                            a href=(format!("/databases?environment={eid}#new")) { "Database" }
-                            a href=(format!("/compose?environment={eid}#new")) { "Docker Compose" }
-                            a href="/templates" { "Template" }
-                            a href="/deploy" { "Deploy Git Repository" }
-                        }
+                        (ui::icon("rocket"))
+                        p.muted { "No services added yet. Click on Create Service." }
                     }
                 } @else {
                     p.muted { "Nothing here yet." }

@@ -138,9 +138,10 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
         "Registry",
         html! {
             p.muted { "A registry keeps the images OpenDeploy builds. An application needs one when it is built on another server than it runs on, or when it runs on several nodes of a Swarm." }
+            @if registries.is_empty() { (ui::empty("package", "No registries yet", "Add a registry to store the images OpenDeploy builds.")) }
             @for (id, r) in &registries {
                 h2 { (r.name) }
-                p { code { (r.image("application")) } }
+                p.muted { code { (r.image("application")) } }
                 @if !servers.is_empty() {
                     form method="post" action=(format!("/registries/{id}/login")) {
                         label { "Server" select name="server" { @for (id, name) in &servers { option value=(id) { (name) } } } }

@@ -127,6 +127,7 @@ fn code_page(error: Option<&str>) -> Html {
     ui::bare_page(
         "Enter your code",
         html! {
+            p.muted { "Enter the 6-digit code from your authenticator app, or one of your backup codes." }
             @if let Some(e) = error { p.error role="alert" { (e) } }
             form method="post" action="/login/code" {
                 label { "Code from your authenticator app, or a backup code"

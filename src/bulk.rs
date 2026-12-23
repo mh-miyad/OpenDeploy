@@ -47,11 +47,12 @@ pub fn list(actor: &Actor, project: &str, rows: &[Row]) -> Html {
                     @let url = service_url(&s.kind, s.id.clone());
                     @let dot_cleaned: String = s.status.to_lowercase().chars().filter(|c| c.is_ascii_lowercase() || *c == '-').collect();
                     @let dot_status = if dot_cleaned.is_empty() { "idle" } else { dot_cleaned.as_str() };
-                    div class=(format!("tile canvas-node kind-{}", s.kind.to_lowercase())) data-node-id=(format!("{}:{}", s.kind, s.id)) data-service-id=(s.id.as_str()) {
+                    div class=(format!("tile canvas-node kind-{}", s.kind.to_lowercase())) data-node-id=(format!("{}:{}", s.kind, s.id)) data-service-id=(s.id.as_str()) data-kind=(s.kind.as_str()) data-server=(s.server.as_str()) data-recent=[s.deployed.as_deref()] {
                         div.tile-head {
+                            input type="checkbox" name="service" form=(group) value=(format!("{}:{}", s.kind, s.id)) aria-label=(format!("Choose {}", s.name));
                             span class=(format!("dot {dot_status}")) aria-hidden="true" {}
                             a href=(url) { (s.name) }
-                            @if s.icon { (icons::image(&url)) } @else { (icons::of_kind(&s.kind)) }
+                            @if s.domain.is_some() { (ui::icon("globe")) } @else if s.icon { (icons::image(&url)) } @else { (icons::of_kind(&s.kind)) }
                         }
                         p.muted { (s.server) @if let Some(host)=&s.domain { " · " (host) } }
                         @if let Some(repo)=s.repo.as_ref().or(s.source.as_ref()) { p.muted { (repo) @if let Some(branch)=&s.branch { " / " (branch) } } }
@@ -60,14 +61,8 @@ pub fn list(actor: &Actor, project: &str, rows: &[Row]) -> Html {
                             small.muted { (format!("{cpu:.1}% CPU · ")) (crate::monitor::show_value(memory,crate::monitor::Unit::Bytes)) " RAM" }
                         }
                         div.tile-foot {
-                            input type="checkbox" name="service" form=(group) value=(format!("{}:{}", s.kind, s.id)) aria-label=(format!("Choose {}", s.name));
-                            span.muted { (s.kind) }
-                            (ui::badge(&s.status))
-                            @if let Some(host)=&s.domain { span.muted { (ui::icon("globe")) " " (host) } }
-                        }
-                        div.actions {
                             @if s.status!="running" {
-                                (ui::action(&format!("{url}/deploy"),if s.status=="done"{"Redeploy"}else{"Deploy"},Some("Deploy this service now?"),&[]))
+                                (ui::main_action(&format!("{url}/deploy"),if s.status=="done"{"Redeploy"}else{"Deploy"},Some("Deploy this service now?")))
                             }
                             a.button.quiet href=(format!("{url}/logs")) { "Logs" }
                             details.popup {

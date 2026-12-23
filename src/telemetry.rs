@@ -1144,9 +1144,10 @@ pub async fn list(
                     }
                 }))
             }
+            @if providers.is_empty() { (ui::empty("scroll-text", "No services yet", "Add a service, then choose what each server sends to it.")) }
             @for p in &providers {
                 h2 { (p.name) }
-                p { (p.kind.name) ", receives " (receives(p)) " " @if !p.enabled { (ui::badge("off")) } }
+                p.muted { (p.kind.name) ", receives " (receives(p)) " " @if !p.enabled { (ui::badge("off")) } }
                 (ui::action(&format!("/telemetry/{}/test", p.id), "Test", None, &[]))
                 details {
                     summary { "Edit" }

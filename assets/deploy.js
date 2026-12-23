@@ -119,9 +119,12 @@ for (const input of all("[data-git-repo],[data-git-branch]")) gitPicker(input);
 
 function guide(form) {
 	const pages = all("[data-stage]",form);
+	const progress = one(".wizard-progress",form);
+	const dots = progress ? all("[data-stage-dot]",progress) : [];
 	const steps = element("ol",{className:"tracker",ariaLabel:"Deployment steps"});
 	steps.append(...pages.map(p=>element("li",{textContent:p.dataset.stage})));
-	form.prepend(steps);
+	if (progress) progress.after(steps);
+	else form.prepend(steps);
 	const submit = one("button[type=submit]",form);
 	const back = control("Back",()=>show(at-1));
 	const next = control("Continue",advance,"");
@@ -144,6 +147,14 @@ function guide(form) {
 		for (const [i,p] of pages.entries()) {
 			p.hidden = i !== index;
 			steps.children[i].ariaCurrent = i===index?"step":null;
+		}
+		for (const dot of dots) {
+			const i = Number(dot.dataset.stageDot);
+			dot.classList.toggle("done",i<index);
+			dot.classList.toggle("current",i===index);
+			if (i===index) dot.setAttribute("aria-current","step");
+			else if (i<index) dot.setAttribute("aria-current","true");
+			else dot.removeAttribute("aria-current");
 		}
 		back.hidden = !at;
 		submit.hidden = !last;
@@ -183,6 +194,10 @@ function guide(form) {
 		const stage = pages.indexOf(e.target.closest("[data-stage]"));
 		if (stage>=0 && stage!==at) show(stage);
 	},true);
+	for (const dot of dots) dot.addEventListener("click",()=>{
+		const i = Number(dot.dataset.stageDot);
+		if (i<at) show(i);
+	});
 	enhanceForm(form);
 	show(fields.repository.value ? 1 : 0);
 }

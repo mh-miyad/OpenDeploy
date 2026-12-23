@@ -975,6 +975,7 @@ pub async fn list_providers(
         "DNS Providers",
         html! {
             p { "Edit the DNS records of your domains here, without the website of the provider." }
+            @if providers.is_empty() { (ui::empty("globe", "No DNS providers connected", "Add Cloudflare or Route53 credentials to manage domain records without leaving OpenDeploy.")) }
             @for p in &providers {
                 h2 { a href=(format!("/dns/{}", p.id)) { (p.name) } }
                 p { (p.kind.name) }
@@ -1130,8 +1131,11 @@ pub async fn zones(
         &provider.name,
         html! {
             p { a href="/dns" { "All providers" } }
-            @if zones.is_empty() { p.muted { "The keys give access to no domains." } }
-            ul { @for z in &zones { li { a href=(zone_url(&id, &z.id)) { (z.name) } } } }
+            @if zones.is_empty() {
+                (ui::empty("globe", "No domains found", "The keys give access to no domains. Check that the token has access to at least one domain."))
+            } @else {
+                ul { @for z in &zones { li { a href=(zone_url(&id, &z.id)) { (z.name) } } } }
+            }
         },
     ))
 }
@@ -1200,6 +1204,9 @@ pub async fn zone(
             }
             h2 { "Records" }
             @if left_out > 0 { p.muted { (left_out) " records are aliases or have routing rules. They are not shown here; edit them at AWS." } }
+            @if records.is_empty() {
+                (ui::empty("scroll-text", "No records in this zone", "Add an A or CNAME record to point this domain at one of your servers. Use the form above."))
+            } @else {
             (ui::table(&["Name", "Type", "Value", "Seconds", ""], html! {
                 @for r in &records { tr {
                     td { (r.name) }
@@ -1214,6 +1221,7 @@ pub async fn zone(
                     }
                 } }
             }))
+            }
         },
     ))
 }

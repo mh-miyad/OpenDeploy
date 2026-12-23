@@ -136,6 +136,7 @@ pub async fn show(
         ));
     }
     let url = format!("/servers/{id}/terminal/connect?container={}", q.container);
+    let term_title = if in_container { &q.container } else { &view.name };
     let page = ui::server_page(
         &actor,
         &view,
@@ -146,12 +147,18 @@ pub async fn show(
             script src="/xterm-6.0.0/addon-fit.js" defer {}
             script src="/terminal.js" defer {}
             @if in_container { p { "Inside the container " (q.container) } }
-            div #terminal data-url=(url) {}
-            div.keys {
-                @for (label, codes) in [
-                    ("Esc", "27"), ("Tab", "9"), ("Ctrl+C", "3"), ("Ctrl+D", "4"),
-                    ("↑", "27 91 65"), ("↓", "27 91 66"), ("←", "27 91 68"), ("→", "27 91 67"),
-                ] { button.quiet type="button" data-key=(codes) { (label) } }
+            div.terminal-window {
+                div.terminal-head {
+                    span.term-dots aria-hidden="true" { i {} i {} i {} }
+                    span.term-title { (term_title) }
+                }
+                div #terminal data-url=(url) {}
+                div.keys {
+                    @for (label, codes) in [
+                        ("Esc", "27"), ("Tab", "9"), ("Ctrl+C", "3"), ("Ctrl+D", "4"),
+                        ("↑", "27 91 65"), ("↓", "27 91 66"), ("←", "27 91 68"), ("→", "27 91 67"),
+                    ] { button.quiet type="button" data-key=(codes) { (label) } }
+                }
             }
             p role="status" { span #terminal-status {} " " button.quiet #reconnect type="button" hidden { "Reconnect" } }
             noscript { p.error { "The terminal needs JavaScript." } }

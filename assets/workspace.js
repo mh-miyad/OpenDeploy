@@ -568,11 +568,48 @@ for (const box of all("[data-select-all]")) box.addEventListener("change", () =>
 	for (const tile of all("[data-node-id]", box.closest("section") || document))
 		for (const input of all('input[type="checkbox"][name="service"]', tile)) input.checked = box.checked;
 });
-for (const input of all("[data-filter-services]")) input.addEventListener("input", () => {
-	const scope = input.closest("section") || document;
-	const term = input.value.trim().toLowerCase();
-	for (const tile of all("[data-node-id]", scope)) tile.hidden = !!term && !tile.textContent.toLowerCase().includes(term);
-});
+function applyServiceFilters(section) {
+	let scope = section || document;
+	if (scope !== document && !scope.querySelector?.("[data-node-id]") && scope.closest?.("section")) scope = scope.closest("section");
+	const term = (one("[data-filter-services]", scope)?.value || "").trim().toLowerCase();
+	const kind = one("[data-filter-kind]", scope)?.value || "all";
+	const server = one("[data-filter-server]", scope)?.value || "all";
+	const tiles = all("[data-node-id]", scope);
+	for (const tile of tiles) {
+		tile.hidden = (!!term && !tile.textContent.toLowerCase().includes(term)) ||
+			(kind && kind !== "all" && tile.dataset.kind !== kind && !tile.classList.contains("kind-" + kind)) ||
+			(server && server !== "all" && tile.dataset.server !== server && !(server === "dokploy-server" && !tile.dataset.server));
+	}
+	const sort = one("[data-sort-services]", scope)?.value;
+	if (!sort) return;
+	const recentOf = tile => {
+		const value = tile.dataset.recent ?? "";
+		const epoch = Number(value);
+		return value !== "" && Number.isFinite(epoch) ? epoch : Date.parse(value) || 0;
+	};
+	const nameOf = tile => (all("a", tile).map(a => a.textContent.trim()).find(Boolean) || tile.dataset.name || tile.textContent || "").trim().replace(/\s+/g, " ");
+	let compare;
+	if (sort === "name" || sort === "name-asc") compare = (a, b) => nameOf(a).localeCompare(nameOf(b));
+	else if (sort === "name-desc") compare = (a, b) => nameOf(b).localeCompare(nameOf(a));
+	else if (sort === "oldest" || sort === "lastDeploy-asc" || sort === "createdAt-asc") compare = (a, b) => recentOf(a) - recentOf(b);
+	else if (sort === "recent" || sort === "newest" || sort === "lastDeploy-desc" || sort === "createdAt-desc") compare = (a, b) => recentOf(b) - recentOf(a);
+	else return;
+	const byParent = new Map();
+	for (const tile of tiles) {
+		if (!tile.parentElement) continue;
+		byParent.set(tile.parentElement, [...(byParent.get(tile.parentElement) || []), tile]);
+	}
+	for (const [parent, group] of byParent) {
+		group.sort(compare);
+		for (const tile of group) parent.append(tile);
+	}
+}
+for (const el of all("[data-filter-services],[data-filter-kind],[data-filter-server],[data-sort-services]")) {
+	const run = () => applyServiceFilters(el.closest("section") || document);
+	el.addEventListener("input", run);
+	el.addEventListener("change", run);
+}
+for (const scope of new Set(all("[data-filter-services],[data-filter-kind],[data-filter-server],[data-sort-services]").map(el => el.closest("section") || document))) applyServiceFilters(scope);
 const clockTime = one("[data-clock-time]");
 if (clockTime) {
 	const tickClock = () => { clockTime.textContent = new Date().toUTCString().slice(17, 25); };

@@ -128,6 +128,12 @@ pub async fn form(State(app): State<App>, actor: Actor, Query(q): Query<Asked>) 
                 p { "Ask an administrator for access to a project environment." }
             } @else {
                 form.wizard method="post" action="/deploy" {
+                    ol.wizard-progress aria-label="Progress" style="--steps:4" {
+                        li { button.current type="button" data-stage-dot="0" aria-label="Source" aria-current="step" { span.sr-only { "Source" } } }
+                        li { button type="button" data-stage-dot="1" aria-label="Repository" { span.sr-only { "Repository" } } }
+                        li { button type="button" data-stage-dot="2" aria-label="Configuration" { span.sr-only { "Configuration" } } }
+                        li { button type="button" data-stage-dot="3" aria-label="Review" { span.sr-only { "Review" } } }
+                    }
                     section data-stage="Source" {
                         h2 { "Choose a source" }
                         (options)

@@ -219,16 +219,40 @@ pub async fn show(
         .as_array()
         .cloned()
         .unwrap_or_default();
+    let server: Option<String> = sqlx::query_scalar(
+        r#"select name from server where "serverId"=$1 and "organizationId"=$2"#,
+    )
+    .bind(s.server_id())
+    .bind(&actor.org_id)
+    .fetch_optional(&app.pool)
+    .await?;
+    let server = server.as_deref().unwrap_or("This server");
+    let status = s.text("composeStatus");
+    let dot = if status.is_empty() { "idle" } else { status };
     Ok(ui::page(
         &actor,
         s.name(),
         html! {
-            p.muted { @if is_stack(&s) { "Swarm stack" } @else { "Docker Compose" } " in " a href=(format!("/projects/{}", s.project.id)) { (s.project.name) } " / " (s.environment.name) " " (ui::badge(s.text("composeStatus"))) " " (icons::link(&base, s.text("icon"))) }
-            div.actions {
-            (ui::main_action(&format!("{base}/deploy"), "Deploy", None))
-            (ui::action(&format!("{base}/start"), "Start", None, &[]))
-            (ui::action(&format!("{base}/restart"), "Restart", Some("Restart all containers of this service?"), &[]))
-            (ui::action(&format!("{base}/stop"), "Stop", Some("Stop all containers of this service?"), &[]))
+            div.service-head {
+                span.service-icon {
+                    @if s.text("icon").is_empty() { (ui::icon("layers")) } @else { (icons::image(&base)) }
+                    span class=(format!("dot {dot}")) aria-hidden="true" {}
+                    span.sr-only { (status) }
+                }
+                div.muted { (s.text("appName")) }
+                span.server-pill { (server) }
+                (icons::link(&base, s.text("icon")))
+            }
+            p.muted { @if is_stack(&s) { "Swarm stack" } @else { "Docker Compose" } " in " a href=(format!("/projects/{}", s.project.id)) { (s.project.name) } " / " (s.environment.name) }
+
+            h2 { "Deploy Settings" }
+            p.muted { "Create a compose file to deploy your compose" }
+            div.deploy-actions {
+                (ui::main_action(&format!("{base}/deploy"), "Deploy", None))
+                (ui::action(&format!("{base}/start"), "Start", None, &[]))
+                (ui::action(&format!("{base}/restart"), "Restart", Some("Restart all containers of this service?"), &[]))
+                (ui::action(&format!("{base}/stop"), "Stop", Some("Stop all containers of this service?"), &[]))
+                a.button.quiet href=(format!("/servers/{}/terminal", s.server_id())) { "Open Terminal" }
             }
 
             h2 { "Service overview" }
@@ -255,7 +279,8 @@ pub async fn show(
 
             (apps::history_section(&base, deployments.len()))
 
-            h2 { "Source" }
+            h2 { "Provider" }
+            p.muted { "Select the source of your code" }
             @match source {
                 "raw" => form method="post" action=(format!("{base}/raw")) {
                     (code("content", s.text("composeFile"), "Compose file"))

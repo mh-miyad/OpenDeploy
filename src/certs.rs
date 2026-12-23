@@ -75,7 +75,9 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
         "Certificates",
         html! {
             p.muted { "Only needed for your own certificates. Let's Encrypt certificates are made and renewed by Traefik." }
-            @if !rows.is_empty() {
+            @if rows.is_empty() {
+                (ui::empty("shield-check", "No certificates yet", "You don't have any certificates created."))
+            } @else {
                 (ui::table(&["Name", "Domains", "Expires", "Server", ""], html! {
                     @for r in &rows {
                         @let info = read(r.get(2));
@@ -84,7 +86,7 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
                             td { @if let Some(i) = &info { (i.names.join(", ")) } }
                             td { @if let Some(i) = &info {
                                 (i.expires.format("%Y-%m-%d")) " "
-                                @if i.expires < chrono::Utc::now() { span class="badge bad" { "expired" } }
+                                @if i.expires < chrono::Utc::now() { (ui::badge("expired")) }
                             } }
                             td { (r.get::<String, _>(3)) }
                             td {

@@ -434,9 +434,18 @@ fn stat_cards(charts: &[Chart]) -> Html {
         div.stats {
             @for c in charts {
                 @for (name, values) in &c.series {
+                    @let value = latest(values);
                     div.stat {
                         span { (if c.series.len() > 1 { *name } else { c.title }) }
-                        strong { (latest(values).map_or("–".into(), |v| show_value(v, c.unit))) }
+                        strong { (value.map_or("–".into(), |v| show_value(v, c.unit))) }
+                        @if matches!(c.unit, Unit::Percent) {
+                            @if let Some(v) = value {
+                                @let pct = v.clamp(0.0, 100.0).round() as i32;
+                                div.progress role="progressbar" aria-valuenow=(pct) aria-valuemin="0" aria-valuemax="100" {
+                                    span style=(format!("width:{pct}%")) {}
+                                }
+                            }
+                        }
                         small {
                             @if let Some(limit) = c.limit { "limit " (show_value(limit, c.unit)) }
                             @else { "now" }
@@ -448,8 +457,9 @@ fn stat_cards(charts: &[Chart]) -> Html {
     }
 }
 
-const RANGES: [(i32, i32, &str); 4] = [
+const RANGES: [(i32, i32, &str); 5] = [
     (1, 60, "Last hour"),
+    (12, 300, "Last 12 hours"),
     (24, 600, "Last day"),
     (168, 3600, "Last week"),
     (720, 14400, "Last month"),

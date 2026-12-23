@@ -732,6 +732,14 @@ pub async fn show(
             .bind(db.server_id())
             .fetch_optional(&app.pool)
             .await?;
+    let server: Option<String> = sqlx::query_scalar(
+        r#"select name from server where "serverId"=$1 and "organizationId"=$2"#,
+    )
+    .bind(db.server_id())
+    .bind(&actor.org_id)
+    .fetch_optional(&app.pool)
+    .await?;
+    let server = server.as_deref().unwrap_or("This server");
     let base = format!("/databases/{}/{id}", kind.slug());
     let status = db.text("applicationStatus");
     let place = copies::section(&app, &actor, &db, &base).await?;
@@ -741,7 +749,18 @@ pub async fn show(
         db.name(),
         html! {
             p.muted { (kind.label()) " (" (image(kind, &db)?) ") in " a href=(format!("/projects/{}", db.project.id)) { (db.project.name) } " / " (db.environment.name) " " (ui::badge(status)) }
-            div.actions {
+            div.service-head {
+                @let dot = if status.is_empty() { "idle" } else { status };
+                span.service-icon.tile-head {
+                    (crate::icons::of_kind(kind.slug()))
+                    span class=(format!("dot {dot}")) aria-hidden="true" {}
+                }
+                div style="flex:1;min-width:0" {
+                    @if !db.text("appName").is_empty() { span.muted { (db.text("appName")) } }
+                }
+                span.server-pill { (server) }
+            }
+            div.actions.deploy-actions {
             (ui::main_action(&format!("{base}/deploy"), if status == "done" { "Redeploy" } else { "Start" },
                 (status == "done").then_some("Redeploy? The database is offline for a few seconds.")))
             (ui::action(&format!("{base}/restart"), "Restart", Some("Restart this database? Applications lose their connections for a moment."), &[]))
@@ -749,13 +768,24 @@ pub async fn show(
             }
             h2 { "Connection" }
             p { "From other services on the same server:" }
-            details { summary { "Show connection address and password" }
-                p { code data-copy { (connection_url(kind, &db, db.app_name()?, kind.port().into())) } }
-                @if let Some(port) = db.number("externalPort") {
-                    p { "From outside:" }
-                    p { code data-copy { (connection_url(kind, &db, host.as_deref().unwrap_or("SERVER_IP"), port)) } }
+            dl.facts {
+                div { dt { "Host" } dd { (db.app_name()?) } }
+                div { dt { "Port" } dd { (kind.port()) } }
+                @if kind == Kind::Redis {
+                    div { dt { "User" } dd { "default" } }
+                } @else if !db.text("databaseUser").is_empty() {
+                    div { dt { "User" } dd { (db.text("databaseUser")) } }
                 }
-                @if !db.text("rootPassword").is_empty() { p { "Root password: " code data-copy { (db.text("rootPassword")) } } }
+                @if matches!(kind, Kind::Postgres | Kind::Mysql | Kind::Mariadb) && !db.text("databaseName").is_empty() {
+                    div { dt { "Database" } dd { (db.text("databaseName")) } }
+                }
+                div { dt { "URL" } dd { code data-copy { (connection_url(kind, &db, db.app_name()?, kind.port().into())) } } }
+                @if let Some(port) = db.number("externalPort") {
+                    div { dt { "External URL" } dd { code data-copy { (connection_url(kind, &db, host.as_deref().unwrap_or("SERVER_IP"), port)) } } }
+                }
+                @if !db.text("rootPassword").is_empty() {
+                    div { dt { "Root password" } dd { code data-copy { (db.text("rootPassword")) } } }
+                }
             }
             details { summary { "Change the password" }
                 form method="post" action=(format!("{base}/password")) data-confirm="Change the password? The database restarts, and services that use the old password lose their connection until you change it there too." {

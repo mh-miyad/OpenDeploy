@@ -281,22 +281,48 @@ pub async fn list(
             @if rows.is_empty() && !actor.local {
                 p.muted { "This organization has no servers yet." }
             } @else {
-                (ui::table(&["Name", "Address", "Type"], html! {
+                div.grid {
                     @if actor.local {
-                        tr {
-                            td { a href=(format!("/servers/local{tab}")) { "This server" } }
-                            td { "The machine OpenDeploy runs on" }
-                            td { "deploy" }
+                        div.tile {
+                            div.tile-head {
+                                span class="dot done" aria-hidden="true" {}
+                                span.sr-only { "Online" }
+                                strong { a href=(format!("/servers/local{tab}")) { "This server" } }
+                                span class="server-pill" { "OpenDeploy Server" }
+                            }
+                            p.muted { "The machine OpenDeploy runs on" }
+                            div.tile-foot { span class="badge plain" { "deploy" } }
+                            div.actions {
+                                a.button.quiet href=(format!("/servers/local{tab}")) { "Open" }
+                                @if actor.is_admin() {
+                                    a.button.quiet href="/servers/local/monitoring" { "Monitoring" }
+                                }
+                            }
                         }
                     }
                     @for r in &rows {
-                        tr {
-                            td { a href=(format!("/servers/{}{tab}", r.get::<String, _>(0))) { (r.get::<String, _>(1)) } }
-                            td { (r.get::<String, _>(2)) }
-                            td { @if r.get(4) { span class="badge busy" { "Monitor only" } } @else { (r.get::<String, _>(3)) } }
+                        @let id: String = r.get(0);
+                        @let url = format!("/servers/{id}{tab}");
+                        div.tile {
+                            div.tile-head {
+                                span class="dot" aria-hidden="true" {}
+                                span.sr-only { "Status unknown" }
+                                strong { a href=(url) { (r.get::<String, _>(1)) } }
+                                @if r.get(4) { span class="badge busy" { "Monitor only" } }
+                            }
+                            p.muted { (r.get::<String, _>(2)) }
+                            @if !r.get::<bool, _>(4) {
+                                div.tile-foot { span class="badge plain" { (r.get::<String, _>(3)) } }
+                            }
+                            div.actions {
+                                a.button.quiet href=(url) { "Open" }
+                                @if actor.is_admin() {
+                                    a.button.quiet href=(format!("/servers/{id}/monitoring")) { "Monitoring" }
+                                }
+                            }
                         }
                     }
-                }))
+                }
             }
             (quick)
             @if actor.is_admin() { h2 { "Add a server with an SSH key" } }
@@ -636,7 +662,13 @@ pub async fn overview(
         "Overview",
         html! {
             @match &facts {
-                Err(message) => p.error.pre role="alert" { span.badge.bad { "Unreachable" } (message) }
+                Err(message) => {
+                    div.bar {
+                        span.badge.bad { "Unreachable" }
+                        a.button.quiet href=(format!("/servers/{id}/monitoring")) { "Monitoring" }
+                    }
+                    p.error.pre role="alert" { (message) }
+                }
                 Ok((text, found)) => {
                     div.bar {
                         span.badge.good { "Online" }

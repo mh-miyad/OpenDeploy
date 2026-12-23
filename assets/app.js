@@ -118,19 +118,28 @@ if (tabs.length > 0) {
 				? name.slice(9)
 				: null;
 		const settings = Boolean(section) || name === "settings";
-		if (settings) name = "settings";
-		if (settings && !document.getElementById("tab-settings")) return;
+		const target = settings ? "advanced" : name;
+		const panel = settings
+			? document.getElementById("tab-advanced") || document.getElementById("tab-settings")
+			: null;
+		if (settings && !panel) return;
 		if (!settings && !tabs.some((tab) => tab.dataset.tab === name)) return;
+		const chosenTab =
+			settings &&
+			!tabs.some((tab) => tab.dataset.tab === "advanced") &&
+			tabs.some((tab) => tab.dataset.tab === "settings")
+				? "settings"
+				: target;
 		for (const tab of tabs) {
-			const chosen = tab.dataset.tab === name;
+			const chosen = tab.dataset.tab === chosenTab;
 			document
 				.getElementById(`tab-${tab.dataset.tab}`)
 				?.classList.toggle("on", chosen);
 			if (chosen) tab.setAttribute("aria-current", "page");
 			else tab.removeAttribute("aria-current");
 		}
-		if (settings) document.getElementById("tab-settings").classList.add("on");
-		sessionStorage.setItem(key, name);
+		if (settings) panel.classList.add("on");
+		sessionStorage.setItem(key, target);
 		if (section)
 			document.getElementById(`settings-${section}`)?.scrollIntoView();
 	};
@@ -269,8 +278,10 @@ for (const form of document.querySelectorAll("[data-passkey]")) {
 	const message = form.querySelector("[role=alert]");
 	const button = form.querySelector("button");
 	if (!window.PublicKeyCredential) {
-		if (form.dataset.passkey === "add") {
-			button.disabled = true;
+		form.hidden = false;
+		document.querySelector(".auth-divider")?.removeAttribute("hidden");
+		if (button) button.disabled = true;
+		if (message) {
 			message.textContent =
 				"This browser offers passkeys only on pages with HTTPS.";
 			message.hidden = false;
@@ -278,6 +289,7 @@ for (const form of document.querySelectorAll("[data-passkey]")) {
 		continue;
 	}
 	form.hidden = false;
+	document.querySelector(".auth-divider")?.removeAttribute("hidden");
 	form.addEventListener("submit", async (event) => {
 		event.preventDefault();
 		message.hidden = true;

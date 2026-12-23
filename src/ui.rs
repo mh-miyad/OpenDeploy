@@ -388,8 +388,8 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
         html! {
             a.skip href="#main" { "Skip to the content" }
             nav #menu popover aria-label="Main" data-scope=(format!("{}-{}", actor.id,actor.org_id)) {
-                a.brand href="/" { span.logo {} span { "OpenDeploy" } }
                 div.org-row {
+                    span.org-logo aria-hidden="true" { span.logo {} }
                     form.organization method="post" action="/organizations/switch" {
                         select name="id" aria-label="Active organization" data-autosubmit {
                             @for (id, name) in &actor.orgs {
@@ -563,27 +563,23 @@ fn tabs_of(kind: Service) -> &'static [(&'static str, &'static str)] {
     match kind {
         Service::Application => &[
             ("general", "General"),
-            ("source", "Source"),
-            ("build", "Build settings"),
             ("environment", "Environment"),
             ("/domains", "Domains"),
             ("deployments", "Deployments"),
+            ("/previews", "Preview Deployments"),
             ("/logs", "Logs"),
+            ("/patches", "Patches"),
             ("/monitoring", "Monitoring"),
-            ("storage", "Storage"),
-            ("networking", "Networking"),
             ("advanced", "Advanced"),
         ],
         Service::Compose => &[
             ("general", "General"),
-            ("source", "Source"),
             ("environment", "Environment"),
             ("domains", "Domains"),
             ("deployments", "Deployments"),
             ("/logs", "Logs"),
+            ("/patches", "Patches"),
             ("/monitoring", "Monitoring"),
-            ("storage", "Storage"),
-            ("networking", "Networking"),
             ("advanced", "Advanced"),
         ],
         Service::Database => &[
@@ -591,8 +587,6 @@ fn tabs_of(kind: Service) -> &'static [(&'static str, &'static str)] {
             ("environment", "Environment"),
             ("/logs", "Logs"),
             ("/monitoring", "Monitoring"),
-            ("storage", "Storage"),
-            ("networking", "Networking"),
             ("advanced", "Advanced"),
         ],
     }
@@ -600,9 +594,9 @@ fn tabs_of(kind: Service) -> &'static [(&'static str, &'static str)] {
 
 fn tab_of(title: &str) -> &'static str {
     match title {
-        "Source" => "source",
+        "Source" | "Provider" => "source",
         "Build" | "Build server and registry" => "build",
-        "Connection" | "Service overview" | "Automatic deployment" => "general",
+        "Connection" | "Service overview" | "Automatic deployment" | "Deploy Settings" => "general",
         "Storage" | "Files" | "Volumes" => "storage",
         "Outside access" | "Published ports" | "Networks" | "Network" | "Isolation and names" => {
             "networking"
@@ -614,7 +608,7 @@ fn tab_of(title: &str) -> &'static str {
     }
 }
 
-fn is_settings_tab(tab: &str) -> bool {
+fn is_advanced_tab(tab: &str) -> bool {
     matches!(tab, "source" | "build" | "storage" | "networking" | "advanced")
 }
 
@@ -622,23 +616,23 @@ fn service_tabs(kind: Service, base: &str, path: &str, sections: &[Section]) -> 
     let first = path == base;
     let first_operational = tabs_of(kind)
         .iter()
-        .filter(|t| !t.0.starts_with('/') && !is_settings_tab(t.0))
+        .filter(|t| !t.0.starts_with('/') && !is_advanced_tab(t.0))
         .find(|t| sections.iter().any(|s| tab_of(s.0) == t.0))
         .map(|t| t.0);
-    // Slash pages carry their own sections, not the main page's, so keep Settings there like the other anchor tabs.
-    let show_settings = sections.iter().any(|s| is_settings_tab(tab_of(s.0)))
-        || (!first && tabs_of(kind).iter().any(|t| is_settings_tab(t.0)));
+    // Slash pages carry their own sections, not the main page's, so keep Advanced there like the other anchor tabs.
+    let show_advanced = sections.iter().any(|s| is_advanced_tab(tab_of(s.0))) || !first;
     html! {
         nav.tabs aria-label="Service" {
             @for (tab, label) in tabs_of(kind).iter() {
                 @if tab.starts_with('/') {
                     a href=(format!("{base}{tab}")) aria-current=[(path[base.len()..] == **tab).then_some("page")] { (label) }
-                } @else if !is_settings_tab(*tab) && (!first || sections.iter().any(|s|tab_of(s.0) == *tab)) {
+                } @else if *tab == "advanced" {
+                    @if show_advanced {
+                        a href=(format!("{base}#advanced")) data-tab=[first.then_some(tab)] { (label) }
+                    }
+                } @else if !first || sections.iter().any(|s|tab_of(s.0) == *tab) {
                     a href=(format!("{base}#{tab}")) data-tab=[first.then_some(tab)] aria-current=[(first && first_operational == Some(*tab)).then_some("page")] { (label) }
                 }
-            }
-            @if show_settings {
-                a href=(format!("{base}#settings")) data-tab=[first.then_some("settings")] { "Settings" }
             }
         }
     }
@@ -647,20 +641,13 @@ fn service_tabs(kind: Service, base: &str, path: &str, sections: &[Section]) -> 
 fn panels(kind: Service, sections: &[Section]) -> Html {
     let operational: Vec<_> = tabs_of(kind)
         .iter()
-        .filter(|t| !t.0.starts_with('/') && !is_settings_tab(t.0))
+        .filter(|t| !t.0.starts_with('/') && !is_advanced_tab(t.0))
         .filter(|t| sections.iter().any(|s| tab_of(s.0) == t.0))
         .collect();
-    let mut settings: Vec<&'static str> = tabs_of(kind)
-        .iter()
-        .map(|t| t.0)
-        .filter(|tab| is_settings_tab(*tab) && sections.iter().any(|s| tab_of(s.0) == *tab))
+    let advanced: Vec<&'static str> = ["source", "build", "storage", "networking", "advanced"]
+        .into_iter()
+        .filter(|tab| sections.iter().any(|s| tab_of(s.0) == *tab))
         .collect();
-    for section in sections {
-        let tab = tab_of(section.0);
-        if is_settings_tab(tab) && !settings.contains(&tab) {
-            settings.push(tab);
-        }
-    }
     html! {
         @for (i, (tab, _)) in operational.iter().copied().enumerate() {
             div.panel.on[i == 0] id=(format!("tab-{tab}")) {
@@ -668,9 +655,9 @@ fn panels(kind: Service, sections: &[Section]) -> Html {
                 (cards(&own))
             }
         }
-        @if !settings.is_empty() {
-            div.panel.on[operational.is_empty()] id="tab-settings" {
-                @for tab in settings.iter().copied() {
+        @if !advanced.is_empty() {
+            div.panel.on[operational.is_empty()] id="tab-advanced" {
+                @for tab in advanced.iter().copied() {
                     div id=(format!("settings-{tab}")) {
                         @let own: Vec<_> = sections.iter().copied().filter(|s| tab_of(s.0) == tab).collect();
                         (cards(&own))

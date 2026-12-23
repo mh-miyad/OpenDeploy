@@ -327,6 +327,8 @@ pub struct SetupInput {
     name: String,
     email: String,
     password: String,
+    #[serde(default)]
+    confirm_password: String,
     setup_token: String,
 }
 
@@ -346,6 +348,7 @@ pub async fn setup_form(
     Ok(ui::bare_page(
         "Create the owner account",
         html! {
+            p.muted { "Create the first account for this OpenDeploy workspace. This person becomes its owner." }
             form method="post" action="/setup" {
                 @if query.token.is_empty() {
                     label { "Setup token" input name="setup_token" type="password" required autocomplete="off"; }
@@ -356,6 +359,7 @@ pub async fn setup_form(
                 label { "Name" input name="name" required autocomplete="name"; }
                 label { "Email" input name="email" type="email" required autocomplete="username"; }
                 label { "Password" input name="password" type="password" required minlength="8" autocomplete="new-password"; }
+                label { "Confirm password" input name="confirm_password" type="password" required minlength="8" autocomplete="new-password"; }
                 button { "Create account" }
             }
         },
@@ -376,6 +380,9 @@ pub async fn setup(
     let email = input.email.trim().to_lowercase();
     if !email.contains('@') || input.name.trim().is_empty() {
         return bad("Enter your name and a valid email address.");
+    }
+    if input.password != input.confirm_password {
+        return bad("The passwords do not match.");
     }
     let hash = hash_password(input.password).await?;
     let org_id = random(21);
@@ -459,6 +466,7 @@ fn login_page(error: Option<&str>, invitation: &str) -> maud::Html {
     ui::bare_page(
         "Sign in",
         html! {
+            p.muted { "Sign in to your OpenDeploy workspace to continue." }
             @if let Some(e) = error { p.error role="alert" { (e) } }
             form method="post" action="/login" {
                 @if !invitation.is_empty() { input type="hidden" name="invitation" value=(invitation); }
@@ -466,9 +474,15 @@ fn login_page(error: Option<&str>, invitation: &str) -> maud::Html {
                 label { "Password" input name="password" type="password" required autocomplete="current-password"; }
                 button { "Sign in" }
             }
+            div.auth-divider hidden aria-hidden="true" { hr; span { "or" } hr; }
             form method="post" action="/login/passkey/start" data-passkey="use" data-invitation=(invitation) hidden {
                 p.error role="alert" hidden {}
-                button.quiet { "Sign in with a passkey" }
+                button { "Sign in with a passkey" }
+            }
+            @if !invitation.is_empty() {
+                p { a href=(format!("/invitation?token={invitation}")) { "Back to your invitation" } }
+            } @else {
+                p.muted { "New here? Ask a workspace administrator for an invitation." }
             }
         },
     )

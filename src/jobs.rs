@@ -436,10 +436,38 @@ pub async fn stop(
     Ok(Redirect::to(&format!("/jobs/{id}")))
 }
 
+fn relative(epoch: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(epoch);
+    let secs = (now - epoch).max(0);
+    let ago = |n: i64, one: &str| format!("{n} {one}{} ago", if n == 1 { "" } else { "s" });
+    if secs < 60 {
+        "just now".to_string()
+    } else if secs < 3600 {
+        ago(secs / 60, "minute")
+    } else if secs < 86400 {
+        format!("about {}", ago(secs / 3600, "hour"))
+    } else if secs < 30 * 86400 {
+        ago(secs / 86400, "day")
+    } else if secs < 365 * 86400 {
+        ago(secs / (30 * 86400), "month")
+    } else {
+        ago(secs / (365 * 86400), "year")
+    }
+}
+
 pub async fn recent(app: &App, actor: &Actor, count: i64) -> AppResult<Html> {
     let rows = sqlx::query(AssertSqlSafe(format!(
-        "select id, title, status, user_email, to_char(created_at at time zone 'utc', 'YYYY-MM-DD HH24:MI')
-         from opendeploy.job j where organization_id = $1 and {VISIBLE} order by created_at desc limit $4"
+        "with svc as ({}) select j.id, j.title, j.status, j.user_email, to_char(j.created_at at time zone 'utc', 'YYYY-MM-DD HH24:MI'), extract(epoch from coalesce(j.finished_at,now())-j.created_at)::bigint, coalesce(srv.name,'This server'), p.name, e.name, extract(epoch from j.created_at)::bigint
+         from opendeploy.job j left join deployment d on d.\"logPath\" = 'job:' || j.id
+         left join svc on svc.id = coalesce(d.\"applicationId\",d.\"composeId\")
+         left join server srv on srv.\"serverId\" = svc.\"serverId\"
+         left join environment e on e.\"environmentId\" = svc.\"environmentId\"
+         left join project p on p.\"projectId\" = e.\"projectId\"
+         where j.organization_id = $1 and {VISIBLE} order by j.created_at desc limit $4",
+        crate::runs::SERVICES
     )))
     .bind(&actor.org_id)
     .bind(actor.services())
@@ -454,14 +482,17 @@ pub async fn recent(app: &App, actor: &Actor, count: i64) -> AppResult<Html> {
         ul.recent-list {
             @for r in &rows {
                 @let status: String = r.get(2);
-                li {
-                    span class=(format!("dot {status}")) aria-hidden="true" {}
+                @let dot = match status.as_str() { "done" => "done", "running" => "running", "error" | "interrupted" => "error", _ => "idle" };
+                @let sub = match (r.get::<Option<String>, _>(7), r.get::<Option<String>, _>(8)) { (Some(project), Some(environment)) => format!("{project} · {environment}"), _ => r.get::<String, _>(3) };
+                li title=(format!("{}s", r.get::<i64, _>(5))) {
+                    span class=(format!("dot {dot}")) aria-hidden="true" {}
                     div.recent-main {
                         a href=(format!("/jobs/{}", r.get::<String, _>(0))) { (r.get::<String, _>(1)) }
-                        span.sub { (r.get::<String, _>(3)) }
+                        span.sub { (sub) }
                     }
+                    span.recent-server.muted { (ui::icon("server")) " " (r.get::<String, _>(6)) }
                     span.recent-status { (ui::badge(&status)) }
-                    time.muted datetime=(r.get::<String, _>(4)) { (r.get::<String, _>(4)) }
+                    time.muted datetime=(r.get::<String, _>(4)) { (relative(r.get::<i64, _>(9))) }
                     a href=(format!("/jobs/{}", r.get::<String, _>(0))) { "logs →" }
                 }
             }
@@ -471,5 +502,5 @@ pub async fn recent(app: &App, actor: &Actor, count: i64) -> AppResult<Html> {
 
 pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
     let rows = recent(&app, &actor, 200).await?;
-    Ok(ui::page(&actor, "Activity", rows))
+    Ok(ui::page(&actor, "Deployments", rows))
 }

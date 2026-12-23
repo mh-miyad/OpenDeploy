@@ -222,20 +222,30 @@ pub async fn show(
         &actor,
         s.name(),
         html! {
-            p.muted { a href=(format!("/projects/{}", s.project.id)) { (s.project.name) } " / " (s.environment.name) " " (ui::badge(status)) " " (icons::link(&base, s.text("icon"))) }
-            div.actions {
+            p.muted { a href=(format!("/projects/{}", s.project.id)) { (s.project.name) } " / " (s.environment.name) " " (ui::badge(status)) }
+            div.service-head {
+                @let icon_text = if s.text("icon").is_empty() { "Add an icon" } else { "Change icon" };
+                @let dot = if status.is_empty() { "idle" } else { status };
+                a.service-icon href=(format!("{base}/icon")) title=(icon_text) aria-label=(icon_text) {
+                    @if s.text("icon").is_empty() { (icons::of_kind("application")) } @else { (icons::image(&base)) }
+                    span class=(format!("dot {dot}")) aria-hidden="true" {}
+                }
+                div { span.muted { (s.text("appName")) } }
+                span.server-pill { (server) }
+                a.button.quiet.round href=(format!("{base}#source")) title="Configure source" aria-label="Configure source" { (ui::icon("pencil")) }
+                a.button.quiet.round href=(format!("{base}#advanced")) title="Name and place" aria-label="Name and place" { (ui::icon("arrow-right")) }
+                @if actor.may("delete_services") { a.button.quiet.round href=(format!("{base}#advanced")) title="Delete" aria-label="Delete" { (ui::icon("trash-2")) } }
+            }
+            h2 { "Deploy Settings" }
+            div.deploy-actions {
                 @if let Some(url)=&address { a.button.quiet href=(url) rel="noreferrer" target="_blank" { "Open application" } }
                 @if let Some(job)=job.filter(|_|matches!(last,Some("running"|"queued"))) {
                     a.button href=(format!("/jobs/{job}")) { @if last==Some("queued") { "View queue status" } @else { "View deployment" } }
                 } @else { (ui::main_action(&format!("{base}/deploy"), deploy, None)) }
-                details.popup {
-                    summary.button.quiet { "More" }
-                    div.flyout {
-                        (ui::action(&format!("{base}/start"), "Start", None, &[]))
-                        (ui::action(&format!("{base}/restart"), "Restart", Some("Restart this application?"), &[]))
-                        (ui::action(&format!("{base}/stop"), "Stop", Some("Stop this application?"), &[]))
-                    }
-                }
+                (ui::action(&format!("{base}/start"), "Start", None, &[]))
+                (ui::action(&format!("{base}/restart"), "Restart", Some("Restart this application?"), &[]))
+                (ui::action(&format!("{base}/stop"), "Stop", Some("Stop this application?"), &[]))
+                a.button.quiet href=(format!("/servers/{}/terminal", s.server_id())) { "Open Terminal" }
             }
             h2 { "Service overview" }
             dl.facts {
@@ -276,7 +286,8 @@ pub async fn show(
 
             (history_section(&base, deployments.len()))
 
-            h2 { "Source" }
+            h2 { "Provider" }
+            p.muted { "Select the source of your code" }
             @match source {
                 "docker" => form method="post" action=(format!("{base}/docker")) {
                     label { "Docker image" input name="image" value=(s.text("dockerImage")) required autocapitalize="off"; }

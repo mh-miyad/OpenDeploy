@@ -312,10 +312,11 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
         html! {
             p { "An assistant explains logs and suggests services. What you send it goes to the service that you set up here, and logs can hold private data." }
             @if ready { p { a href="/ai/suggest" { "Suggest a service" } } }
+            @if assistants.is_empty() { (ui::empty("bot", "No assistants yet", "Add an assistant to explain logs and suggest services.")) }
             @for a in &assistants {
                 h2 { (a.name) }
-                p { @if a.model.is_empty() { "No model yet" } @else { (a.model) } " at " (a.url) " " @if !a.enabled { (ui::badge("off")) } }
-                a href=(format!("/ai/{}/models", a.id)) { "Models" } " "
+                p.muted { @if a.model.is_empty() { "No model yet" } @else { (a.model) } " at " (a.url) " " @if !a.enabled { (ui::badge("off")) } }
+                a.button.quiet href=(format!("/ai/{}/models", a.id)) { "Models" } " "
                 (ui::action(&format!("/ai/{}/test", a.id), "Test", None, &[]))
                 details {
                     summary { "Edit" }
@@ -811,9 +812,18 @@ pub async fn suggest_form(State(app): State<App>, actor: Actor) -> AppResult<Htm
         &actor,
         "Suggest a service",
         html! {
-            @if assistants.is_empty() { p { a href="/ai" { "Set up an assistant" } " first." } }
-            @else if environments.is_empty() { p { a href="/projects" { "Create a project" } " first." } }
-            @else if servers.is_empty() { p { a href="/servers" { "Add a server" } " first." } }
+            @if assistants.is_empty() {
+                (ui::empty("bot", "No assistant yet", "Set up an assistant to explain logs and suggest services."))
+                a.button href="/ai" { "Set up an assistant" }
+            }
+            @else if environments.is_empty() {
+                (ui::empty("folder", "No project yet", "Create a project and an environment to suggest a service into."))
+                a.button href="/projects" { "Create a project" }
+            }
+            @else if servers.is_empty() {
+                (ui::empty("server", "No server yet", "Add a server to run the suggested service on."))
+                a.button href="/servers" { "Add a server" }
+            }
             @else {
                 form method="post" action="/ai/suggest" {
                     label { "What do you need?" textarea name="request" rows="4" required maxlength="4000" placeholder="A blog for my shop, or the name of a program" {} }
@@ -932,7 +942,7 @@ pub async fn suggestions(
             @if let Some(job) = &job { (jobs::live_log(&saved.job, job)) }
             @for (n, s) in saved.suggestions.iter().enumerate() {
                 h2 { (s.name) }
-                p { (s.description) }
+                p.muted { (s.description) }
                 @let powers = powers(&s.docker_compose);
                 @if !powers.is_empty() {
                     p.error { "This file gives its containers " (powers.join(", ")) ". Use it only if you trust the images." }

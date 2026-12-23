@@ -18,6 +18,16 @@ pub struct Filter {
     view: String,
     #[serde(default)]
     q: String,
+    #[serde(default)]
+    project: String,
+    #[serde(default, rename = "type")]
+    ty: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    server: String,
+    #[serde(default)]
+    sort: String,
 }
 
 /// All statuses, because the list of services does not hold them.
@@ -35,17 +45,56 @@ fn time(text: Option<String>) -> String {
     text.map(|t| t.replace('T', " ")).unwrap_or_default()
 }
 
+fn relative(epoch: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(epoch);
+    let secs = (now - epoch).max(0);
+    let ago = |n: i64, one: &str| format!("{n} {one}{} ago", if n == 1 { "" } else { "s" });
+    if secs < 60 {
+        "just now".to_string()
+    } else if secs < 3600 {
+        ago(secs / 60, "minute")
+    } else if secs < 86400 {
+        ago(secs / 3600, "hour")
+    } else if secs < 30 * 86400 {
+        ago(secs / 86400, "day")
+    } else if secs < 365 * 86400 {
+        ago(secs / (30 * 86400), "month")
+    } else {
+        ago(secs / (365 * 86400), "year")
+    }
+}
+
 fn services_sql() -> String {
     format!(
         r#"with svc as ({SERVICES}), statuses as ({STATUSES})
            select svc.kind as type, svc.id, svc.name, p."projectId", p.name as "projectName", e.name as "environmentName",
              coalesce(s.name, 'This server') as "serverName", coalesce(t.status, '') as status,
-             (select left(max(d."createdAt"), 16) from deployment d where d."applicationId" = svc.id or d."composeId" = svc.id) as "deployedAt"
+             (select left(max(d."createdAt"), 16) from deployment d where d."applicationId" = svc.id or d."composeId" = svc.id) as "deployedAt",
+             extract(epoch from (select min(x.created) from (
+               select "createdAt" as created from application where "applicationId" = svc.id
+               union all select "createdAt" from compose where "composeId" = svc.id
+               union all select "createdAt" from postgres where "postgresId" = svc.id
+               union all select "createdAt" from mysql where "mysqlId" = svc.id
+               union all select "createdAt" from mariadb where "mariadbId" = svc.id
+               union all select "createdAt" from mongo where "mongoId" = svc.id
+               union all select "createdAt" from redis where "redisId" = svc.id
+               union all select "createdAt" from libsql where "libsqlId" = svc.id
+             ) x)::timestamptz)::bigint as "createdEpoch"
            from svc join environment e on e."environmentId" = svc."environmentId" join project p on p."projectId" = e."projectId"
              join statuses t on t.id = svc.id left join server s on s."serverId" = svc."serverId"
            where svc."organizationId" = $1 and ($2::text[] is null or svc.id = any($2))
              and concat_ws(' ', svc.kind, svc.name, svc."appName", p.name, e.name, coalesce(s.name, 'This server'), t.status) ilike $3
-           order by (t.status = 'error') desc, lower(svc.name)"#
+             and ($4 = '' or p.name = $4)
+             and ($5 = '' or svc.kind = $5 or ($5 = 'database' and svc.kind not in ('application', 'compose')))
+             and ($6 = '' or coalesce(t.status, '') = $6 or ($6 = 'idle' and coalesce(t.status, '') = ''))
+             and ($7 = '' or coalesce(s.name, 'This server') = $7)
+           order by case when $8 = 'name' then lower(svc.name) end asc nulls last,
+             case when $8 = 'created' then "createdEpoch" end desc nulls last,
+             case when $8 = 'recent' then "deployedAt" end desc nulls last,
+             lower(svc.name)"#
     )
 }
 
@@ -92,31 +141,57 @@ pub fn like(search: &str) -> String {
 
 /// The same lists for the public API.
 pub async fn json(app: &App, actor: &Actor, view: &str, search: &str) -> AppResult<Value> {
-    let sql = match view {
-        "backups" => backups_sql(),
-        "domains" => domains_sql(),
-        _ => services_sql(),
-    };
-    Ok(sqlx::query_scalar(AssertSqlSafe(format!(
-        "select coalesce(jsonb_agg(to_jsonb(r)), '[]') from ({sql}) r"
-    )))
-    .bind(&actor.org_id)
-    .bind(actor.services())
-    .bind(like(search))
-    .fetch_one(&app.pool)
-    .await?)
+    if matches!(view, "backups" | "domains") {
+        let sql = if view == "backups" {
+            backups_sql()
+        } else {
+            domains_sql()
+        };
+        Ok(sqlx::query_scalar(AssertSqlSafe(format!(
+            "select coalesce(jsonb_agg(to_jsonb(r)), '[]') from ({sql}) r"
+        )))
+        .bind(&actor.org_id)
+        .bind(actor.services())
+        .bind(like(search))
+        .fetch_one(&app.pool)
+        .await?)
+    } else {
+        let sql = services_sql();
+        Ok(sqlx::query_scalar(AssertSqlSafe(format!(
+            "select coalesce(jsonb_agg(to_jsonb(r)), '[]') from ({sql}) r"
+        )))
+        .bind(&actor.org_id)
+        .bind(actor.services())
+        .bind(like(search))
+        .bind("")
+        .bind("")
+        .bind("")
+        .bind("")
+        .bind("recent")
+        .fetch_one(&app.pool)
+        .await?)
+    }
 }
 
-async fn services(app: &App, actor: &Actor, like: &str) -> AppResult<Html> {
+async fn services(app: &App, actor: &Actor, f: &Filter) -> AppResult<Html> {
+    let sort = match f.sort.as_str() {
+        s @ ("name" | "created") => s,
+        _ => "recent",
+    };
     let rows = sqlx::query(AssertSqlSafe(services_sql()))
         .bind(&actor.org_id)
         .bind(actor.services())
-        .bind(like)
+        .bind(like(f.q.trim()))
+        .bind(&f.project)
+        .bind(&f.ty)
+        .bind(&f.status)
+        .bind(&f.server)
+        .bind(sort)
         .fetch_all(&app.pool)
         .await?;
     let text = |i: usize, r: &sqlx::postgres::PgRow| r.get::<String, _>(i);
     Ok(ui::table(
-        &["Service", "Type", "Status", "Server", "Last Deploy"],
+        &["Service", "Type", "Status", "Server", "Created", "Last Deploy"],
         html! {
             @for r in &rows {
                 @let status = text(7, r);
@@ -130,6 +205,10 @@ async fn services(app: &App, actor: &Actor, like: &str) -> AppResult<Html> {
                     td.muted { (text(0, r)) }
                     td { span class=(format!("dot {dot}")) aria-hidden="true" {} span.sr-only { (status) } }
                     td.muted { (ui::icon("server")) " " (text(6, r)) }
+                    td.muted { @match r.get::<Option<i64>, _>(9) {
+                        Some(epoch) => (relative(epoch)),
+                        None => "—",
+                    } }
                     td.muted { (time(r.get(8))) }
                 }
             }
@@ -198,10 +277,27 @@ pub async fn show(
         v @ ("backups" | "domains") => v,
         _ => "services",
     };
+    let projects: Vec<String> = sqlx::query_scalar(
+        r#"select distinct p.name from project p where p."organizationId" = $1
+             and ($2::text[] is null or p."projectId" = any($2)) order by p.name"#,
+    )
+    .bind(&actor.org_id)
+    .bind(actor.projects())
+    .fetch_all(&app.pool)
+    .await?;
+    let servers: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+        r#"with svc as ({SERVICES}) select distinct coalesce(s.name, 'This server') from svc
+             left join server s on s."serverId" = svc."serverId"
+           where svc."organizationId" = $1 and ($2::text[] is null or svc.id = any($2)) order by 1"#
+    )))
+    .bind(&actor.org_id)
+    .bind(actor.services())
+    .fetch_all(&app.pool)
+    .await?;
     let table = match view {
         "backups" => backups(&app, &actor, &like).await?,
         "domains" => domains(&app, &actor, &like).await?,
-        _ => services(&app, &actor, &like).await?,
+        _ => services(&app, &actor, &f).await?,
     };
     Ok(ui::page(
         &actor,
@@ -215,7 +311,33 @@ pub async fn show(
             }
             form.filter method="get" action="/overview" {
                 input type="hidden" name="view" value=(view);
-                label { "Search" input name="q" type="search" value=(search); }
+                label { (ui::icon("search")) input name="q" type="search" placeholder="Filter services..." aria-label="Search" value=(search); }
+                label { "Project" select name="project" data-autosubmit {
+                    option value="" selected[f.project.is_empty()] { "All projects" }
+                    @for name in &projects { option value=(name) selected[*name == f.project] { (name) } }
+                } }
+                label { "Type" select name="type" data-autosubmit {
+                    option value="" selected[f.ty.is_empty()] { "All types" }
+                    option value="application" selected[f.ty == "application"] { "Application" }
+                    option value="compose" selected[f.ty == "compose"] { "Compose" }
+                    option value="database" selected[f.ty == "database"] { "Database" }
+                } }
+                label { "Status" select name="status" data-autosubmit {
+                    option value="" selected[f.status.is_empty()] { "All statuses" }
+                    option value="done" selected[f.status == "done"] { "Done" }
+                    option value="running" selected[f.status == "running"] { "Running" }
+                    option value="error" selected[f.status == "error"] { "Error" }
+                    option value="idle" selected[f.status == "idle"] { "Idle" }
+                } }
+                label { "Server" select name="server" data-autosubmit {
+                    option value="" selected[f.server.is_empty()] { "All servers" }
+                    @for name in &servers { option value=(name) selected[*name == f.server] { (name) } }
+                } }
+                label { "Sort" select name="sort" data-autosubmit {
+                    option value="recent" selected[f.sort != "name" && f.sort != "created"] { "Recently deployed" }
+                    option value="name" selected[f.sort == "name"] { "Name" }
+                    option value="created" selected[f.sort == "created"] { "Recently created" }
+                } }
                 button.quiet { "Search" }
             }
             (table)

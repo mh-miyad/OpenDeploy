@@ -929,6 +929,7 @@ pub async fn list(
         "Secrets",
         html! {
             p { "Variables can take their value from a vault at every deployment, so that the secret itself is not saved in OpenDeploy. Write " code { "PASSWORD=${{vault.NAME.SECRET}}" } "." }
+            @if vaults.is_empty() { (ui::empty("vault", "No vaults yet", "You don't have any secrets providers configured. Add a vault to reference its secrets.")) }
             @for v in &vaults {
                 h2 { (v.name) }
                 p { (v.kind.name) ". Example: " code { "${{vault." (v.name) "." (v.kind.example) "}}" } }
@@ -1152,7 +1153,7 @@ pub async fn names(
         &format!("Secrets in {}", vault.name),
         html! {
             p { a href="/vaults" { "All vaults" } }
-            @if names.is_empty() { p.muted { "No secrets were found." } }
+            @if names.is_empty() { (ui::empty("key-round", "No secrets found", "The vault returned no secret names.")) }
             @if names.len() >= MAX_NAMES { p.muted { "Only the first " (MAX_NAMES) " are listed." } }
             ul { @for name in &names { li { code { "${{vault." (vault.name) "." (name) "}}" } } } }
         },

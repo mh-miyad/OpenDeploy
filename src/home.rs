@@ -57,8 +57,8 @@ pub async fn show(
     };
     let servers = remote + i64::from(actor.local);
     let d = sqlx::query(AssertSqlSafe(format!(
-        r#"with svc as ({SERVICES}) select count(*) filter (where d."createdAt" > now() - interval '7 days'),
-             count(*) filter (where d."createdAt" <= now() - interval '7 days' and d."createdAt" > now() - interval '14 days')
+        r#"with svc as ({SERVICES}) select count(*) filter (where d."createdAt"::timestamptz > now() - interval '7 days'),
+             count(*) filter (where d."createdAt"::timestamptz <= now() - interval '7 days' and d."createdAt"::timestamptz > now() - interval '14 days')
            from deployment d join svc on svc.id = coalesce(d."applicationId", d."composeId")
            where svc."organizationId" = $1 and ($2::text[] is null or svc.id = any($2))"#
     )))
@@ -73,7 +73,7 @@ pub async fn show(
         format!("{:+}% vs prev 7d", (last7 - prev7) * 100 / prev7)
     };
     let recent = jobs::recent(&app, &actor, 10).await?;
-    let display: String = sqlx::query_scalar(r#"select name from "user" where id = $1"#)
+    let display: String = sqlx::query_scalar(r#"select coalesce("firstName", '') from "user" where id = $1"#)
         .bind(&actor.id)
         .fetch_optional(&app.pool)
         .await?

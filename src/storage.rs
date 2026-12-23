@@ -170,6 +170,7 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
         html! {
             p { a href="/backups" { "Back to backups" } }
             p.muted { "Backups go to an S3 bucket, for example at AWS, Cloudflare R2, Wasabi or your own MinIO." }
+            @if all.is_empty() { (ui::empty("hard-drive", "No S3 destinations yet", "To create a backup it is required to set at least 1 provider.")) }
             @for s in &all {
                 @let base = format!("/storage/{}", s.text("destinationId"));
                 section {

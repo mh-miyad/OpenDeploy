@@ -64,14 +64,17 @@ pub async fn list(State(app): State<App>, actor: Actor, headers: HeaderMap) -> A
         &actor,
         "Users",
         html! {
+            h2 { "Users" }
             p.muted { "Admins can do everything in this organization. Members see only what you give them." }
             (ui::table(&["Name", "Email", "Role", "Two-factor", ""], html! {
                 @for m in &members {
                     @let id: String = m.get(0);
+                    @let name: String = m.get(2);
                     @let email: String = m.get(3);
                     @let role: String = m.get(4);
+                    @let initial = name.chars().next().or_else(|| email.chars().next()).unwrap_or('?').to_ascii_uppercase();
                     tr {
-                        td { @if role == "member" { a href=(format!("/members/{id}")) { (m.get::<String, _>(2)) } } @else { (m.get::<String, _>(2)) } }
+                        td { span.avatar-sm aria-hidden="true" { (initial) } @if role == "member" { a href=(format!("/members/{id}")) { (name) } } @else { (name) } }
                         td { (email) }
                         td {
                             @if may_change(&actor, &m.get::<String, _>(1), &role) {
@@ -567,6 +570,7 @@ pub async fn invitation(
                     label { "Email" input type="email" value=(i.email) readonly autocomplete="username"; }
                     label { "Name" input name="name" required maxlength="100" autocomplete="name"; }
                     label { "Password" input name="password" type="password" required minlength="8" autocomplete="new-password"; }
+                    label { "Confirm password" input name="confirm_password" type="password" required minlength="8" autocomplete="new-password"; }
                     button { "Create account" }
                 }
             }
@@ -607,6 +611,7 @@ pub struct RegisterInput {
     token: String,
     name: String,
     password: String,
+    confirm_password: String,
 }
 
 pub async fn register(
@@ -617,6 +622,9 @@ pub async fn register(
     let i = open_invitation(&app, &input.token).await?;
     if i.has_account {
         return bad("There is already an account for this email address. Sign in to join.");
+    }
+    if input.password != input.confirm_password {
+        return bad("The passwords do not match.");
     }
     let name = clean_name(&input.name)?;
     let hash = auth::hash_password(input.password).await?;

@@ -158,8 +158,11 @@ pub async fn list(
                                 a href=(format!("/templates/{}", e.id)) { (e.name) }
                             }
                             @if !e.description.is_empty() { p.muted { (e.description) } }
-                            @if marked.contains(&e.id) {
-                                div.tile-foot { span.badge.plain { "Bookmark" } }
+                            @if !e.tags.is_empty() || marked.contains(&e.id) {
+                                div.tile-foot {
+                                    @for t in &e.tags { span.tag { (t) } }
+                                    @if marked.contains(&e.id) { span.badge.plain { "Bookmark" } }
+                                }
                             }
                         }
                     }
@@ -185,16 +188,27 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
         &actor,
         &id,
         html! {
-            @if environments.is_empty() { p { a href="/projects" { "Create a project" } " first." } }
-            @else if servers.is_empty() { p { a href="/servers" { "Add a server" } " first." } }
+            @if environments.is_empty() {
+                (ui::empty("folder", "No project yet", "Create a project and an environment to deploy this template into."))
+                a.button href="/projects" { "Create a project" }
+            }
+            @else if servers.is_empty() {
+                (ui::empty("server", "No server yet", "Add a server to deploy this template on."))
+                a.button href="/servers" { "Add a server" }
+            }
             @else {
+                h2 { "Deploy this template" }
                 form method="post" action=(format!("/templates/{id}")) {
                     (place(&servers, &environments))
                     button { "Create service" }
                 }
                 p.muted { "Creates the service with new passwords and a test domain. You can change everything before you deploy it." }
             }
-            (ui::action(&format!("/templates/{id}/bookmark"), if marked { "Remove bookmark" } else { "Bookmark" }, None, &[]))
+            div.actions {
+                form.inline method="post" action=(format!("/templates/{id}/bookmark")) {
+                    button.quiet { (ui::icon("star")) @if marked { "Remove bookmark" } @else { "Bookmark" } }
+                }
+            }
             h2 { "Compose file" }
             pre.log { (file) }
         },

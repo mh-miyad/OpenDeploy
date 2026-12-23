@@ -48,7 +48,9 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
         "SSH Keys",
         html! {
             p.muted { "Add the public key to ~/.ssh/authorized_keys on each server you want to manage." }
-            @if !rows.is_empty() {
+            @if rows.is_empty() {
+                (ui::empty("key-round", "No SSH keys yet", "Create a key for the servers and private repositories you manage."))
+            } @else {
                 (ui::table(&["Name", "Public key", ""], html! {
                     @for r in &rows {
                         @let name: String = r.get(1);
