@@ -398,6 +398,10 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
     let all = || groups.iter().flat_map(|g| &g.1).filter(|e| e.shown);
     let here = current(all().map(|e| e.url), &actor.path);
     let entry = all().find(|e| e.url == here);
+    let group_name = groups
+        .iter()
+        .find(|g| g.1.iter().any(|e| e.url == here))
+        .map(|g| g.0);
     let org = actor
         .orgs
         .iter()
@@ -468,7 +472,8 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
                     div.sheet {
                         div.head {
                             div {
-                                h1 { @if let Some(e) = entry { (icon(e.icon)) } (title) }
+                                @if let Some(g) = group_name { p.app-label { (g) } }
+                                h1 { (title) }
                                 @if own { (raw(place)) (raw("</p>")) }
                                 @else if let Some(e) = entry && e.url == actor.path && !e.about.is_empty() { p.muted { (e.about) } }
                             }
