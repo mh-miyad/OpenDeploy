@@ -62,10 +62,10 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
                     }
                 }))
             }
-            h2 { "New Compose service" }
-            @if !actor.may("create_services") { p.muted { (ASK) } }
-            @else if environments.is_empty() { p { a href="/projects" { "Create a project" } " first." } }
-            @else if servers.is_empty() { p { a href="/servers" { "Add a server" } " first." } }
+            @if !actor.may("create_services") { p.muted { (ASK) } } @else {
+                h2 { "New Compose service" }
+                @if environments.is_empty() { p { a href="/projects" { "Create a project" } " first." } }
+            @else if servers.is_empty() { @if actor.is_admin(){p { a href="/servers#new" { "Add a server" } " first." }} @else {p { "Ask an administrator to connect a server." }} }
             @else {
                 form method="post" action="/compose" {
                     label { "Name" input name="name" required maxlength="100"; }
@@ -80,6 +80,7 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
                     } }
                     button { "Create service" }
                 }
+            }
             }
         },
     ))
@@ -230,6 +231,13 @@ pub async fn show(
             (ui::action(&format!("{base}/stop"), "Stop", Some("Stop all containers of this service?"), &[]))
             }
 
+            h2 { "Service overview" }
+            dl.facts {
+                div { dt { "Source" } dd { (source) } }
+                div { dt { "Configuration" } dd { @if is_stack(&s) { "Swarm stack" } @else { "Docker Compose" } } }
+                div { dt { "Domains" } dd { (domains.len()) } }
+            }
+            a.button.quiet href=(format!("{base}#source")) { "Configure source" }
             h2 { "Deployments" }
             @if deployments.is_empty() { p.muted { "Not deployed yet." } } @else {
                 (ui::table(&["Version", "Status", "Started (UTC)", ""], html! {

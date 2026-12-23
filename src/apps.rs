@@ -47,6 +47,7 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
         &actor,
         "Applications",
         html! {
+            @if actor.may("create_services") { p { a.button.quiet href="/deploy" { (ui::icon("git-branch")) "Deploy from Git" } } }
             @if rows.is_empty() { p.muted { "No applications yet." } } @else {
                 (ui::table(&["Name", "Status", "Server", "Project"], html! {
                     @for r in &rows {
@@ -59,14 +60,12 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
                     }
                 }))
             }
-            h2 { "New application" }
-            p { "Is the code in a Git repository? " a href="/deploy" { "Deploy it in one step" } ". Use this form for a Docker image, a zip file or your own settings." }
-            @if !actor.may("create_services") {
-                p.muted { (ASK) }
-            } @else if environments.is_empty() {
+            @if !actor.may("create_services") { p.muted { (ASK) } } @else {
+                h2 { "New application" }
+                @if environments.is_empty() {
                 p { a href="/projects" { "Create a project" } " first." }
             } @else if servers.is_empty() {
-                p { a href="/servers" { "Add a server" } " first." }
+                @if actor.is_admin(){p { a href="/servers#new" { "Add a server" } " first." }} @else {p { "Ask an administrator to connect a server." }}
             } @else {
                 form method="post" action="/applications" {
                     label { "Name" input name="name" required maxlength="100"; }
@@ -79,6 +78,7 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
                     } }
                     button { "Create application" }
                 }
+            }
             }
         },
     ))
@@ -191,18 +191,64 @@ pub async fn show(
     let place = copies::section(&app, &actor, &s, &base).await?;
     let networks = networks::section(&app, &s, &base).await?;
     let found = auto::known(&app, &s.id).await?;
+    let address = auto::address(&app, &s).await?;
+    let branch = git::kind(source)
+        .map(|k| s.text(k.branch))
+        .unwrap_or_else(|| {
+            if source == "git" {
+                s.text("customGitBranch")
+            } else {
+                ""
+            }
+        });
+    let server: Option<String> = sqlx::query_scalar(
+        r#"select name from server where "serverId"=$1 and "organizationId"=$2"#,
+    )
+    .bind(s.server_id())
+    .bind(&actor.org_id)
+    .fetch_optional(&app.pool)
+    .await?;
+    let server = server.as_deref().unwrap_or("This server");
+    let last = deployments.first().map(|r| r.get::<&str, _>(3));
+    let job = deployments
+        .first()
+        .and_then(|r| r.get::<&str, _>(4).strip_prefix("job:"));
+    let deploy = match last {
+        None => "Deploy",
+        Some("error" | "failed" | "interrupted") => "Retry deployment",
+        _ => "Redeploy",
+    };
     Ok(ui::page(
         &actor,
         s.name(),
         html! {
             p.muted { a href=(format!("/projects/{}", s.project.id)) { (s.project.name) } " / " (s.environment.name) " " (ui::badge(status)) " " (icons::link(&base, s.text("icon"))) }
             div.actions {
-            (ui::main_action(&format!("{base}/deploy"), "Deploy", None))
-            (ui::action(&format!("{base}/start"), "Start", None, &[]))
-            (ui::action(&format!("{base}/restart"), "Restart", Some("Restart this application?"), &[]))
-            (ui::action(&format!("{base}/stop"), "Stop", Some("Stop this application?"), &[]))
+                @if let Some(url)=&address { a.button.quiet href=(url) rel="noreferrer" target="_blank" { "Open application" } }
+                @if let Some(job)=job.filter(|_|matches!(last,Some("running"|"queued"))) {
+                    a.button href=(format!("/jobs/{job}")) { @if last==Some("queued") { "View queue status" } @else { "View deployment" } }
+                } @else { (ui::main_action(&format!("{base}/deploy"), deploy, None)) }
+                details.popup {
+                    summary.button.quiet { "More" }
+                    div.flyout {
+                        (ui::action(&format!("{base}/start"), "Start", None, &[]))
+                        (ui::action(&format!("{base}/restart"), "Restart", Some("Restart this application?"), &[]))
+                        (ui::action(&format!("{base}/stop"), "Stop", Some("Stop this application?"), &[]))
+                    }
+                }
             }
-
+            h2 { "Service overview" }
+            dl.facts {
+                div { dt { "Server" } dd { (server) } }
+                div { dt { "Source" } dd { (source) @if !branch.is_empty(){ " / " (branch) } } }
+                div { dt { "Build" } dd { @if source=="docker" { (s.text("dockerImage")) } @else { (s.text("buildType")) } } }
+                @if !found.name.is_empty() { div { dt { "Detected framework" } dd { (found.name) " · port " (found.port) } } }
+            }
+            div.actions {
+                a.button.quiet href=(format!("{base}#source")) { "Configure source" }
+                a.button.quiet href=(format!("{base}/domains#new")) { "Add domain" }
+                @if let Some(job)=job { a.button.quiet href=(format!("/jobs/{job}")) { "Latest deployment log" } }
+            }
             h2 { "Deployments" }
             @if deployments.is_empty() { p.muted { "Not deployed yet." } } @else {
                 (ui::table(&["Version", "Status", "Started (UTC)", ""], html! {
@@ -834,6 +880,7 @@ async fn start(app: &App, actor: &Actor, plan: Plan) -> AppResult<String> {
             if let Some(p) = &plan.preview {
                 previews::begin(&app_, &actor_, &s, p, &job).await?;
             }
+            job.line("Preparing deployment.");
             let mut script = plan.script;
             let turn = match plan.built {
                 true => Some(jobs::turn(&app_, build_server(&s), &job).await?),
@@ -841,7 +888,9 @@ async fn start(app: &App, actor: &Actor, plan: Plan) -> AppResult<String> {
             };
             if let Some((later, push)) = &plan.automatic {
                 let place = plan.builder.as_ref().map_or(&target, |(builder, _)| builder);
+                job.line("Fetching source.");
                 place.root_secret_job(&script, &job).await?;
+                job.line("Detecting framework.");
                 let made = later.prepare(&app_, &actor_, &mut s, place, plan.preview.is_some(), &job).await?;
                 script = format!("{made}\n{push}");
                 spec = build_spec(&s, &plan.image)?;
@@ -856,6 +905,7 @@ async fn start(app: &App, actor: &Actor, plan: Plan) -> AppResult<String> {
                 target.root_secret_job(&format!("{script}\n{files}"), &job).await?;
                 drop(turn);
             }
+            job.line("Starting service.");
             swarm::deploy(&target, spec, plan.auth.as_ref(), &job).await?;
             if plan.automatic.is_some() && plan.preview.is_none() {
                 auto::follow_port(&app_, &actor_, &s, &target, &job).await?;

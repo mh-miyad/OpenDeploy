@@ -205,13 +205,12 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
                     }
                 }))
             }
-            h2 { "New database" }
-            @if !actor.may("create_services") {
-                p.muted { (ASK) }
-            } @else if environments.is_empty() {
+            @if !actor.may("create_services") { p.muted { (ASK) } } @else {
+                h2 { "New database" }
+                @if environments.is_empty() {
                 p { a href="/projects" { "Create a project" } " first." }
             } @else if servers.is_empty() {
-                p { a href="/servers" { "Add a server" } " first." }
+                @if actor.is_admin(){p { a href="/servers#new" { "Add a server" } " first." }} @else {p { "Ask an administrator to connect a server." }}
             } @else {
                 form method="post" action="/databases" {
                     label { "Type" select name="kind" {
@@ -236,6 +235,7 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
                     p.muted { "Redis uses neither the database name nor the user, and MongoDB and libSQL use only the user. A strong password is generated for you." }
                     button { "Create and deploy" }
                 }
+            }
             }
         },
     ))

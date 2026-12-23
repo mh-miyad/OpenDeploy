@@ -64,6 +64,8 @@ function enhanceForm(form) {
 			const response = await fetch(form.action, {method:"POST",body:new URLSearchParams(data)});
 			const url = new URL(response.url);
 			if (response.redirected && url.origin === location.origin && url.pathname !== "/login") {
+				if (["/applications","/compose"].includes(form.getAttribute("action"))) url.hash = "source";
+				sessionStorage.setItem("sent",button.textContent.trim());
 				location.assign(url.href);
 				return;
 			}

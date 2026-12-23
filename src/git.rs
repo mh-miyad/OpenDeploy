@@ -3,6 +3,9 @@
 //! registered there.
 
 pub mod api;
+mod catalog;
+use catalog::allowed;
+pub use catalog::{catalog, connected, source_options};
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -456,9 +459,9 @@ impl<'a> Client<'a> {
         Ok(list)
     }
 
-    async fn repositories(&self) -> AppResult<Vec<String>> {
+    fn listing(&self) -> (String, &'static str) {
         let account = self.account;
-        let (path, field) = match account.kind.id {
+        match account.kind.id {
             "github" => ("/installation/repositories".to_string(), "repositories"),
             "gitlab" => ("/projects?membership=true".into(), ""),
             "gitea" => ("/user/repos".into(), ""),
@@ -469,27 +472,16 @@ impl<'a> Client<'a> {
                 };
                 (format!("/repositories/{}", encode(owner)), "")
             }
-        };
-        let groups = account.text("group_name").to_lowercase();
-        let groups: Vec<&str> = groups
-            .split(',')
-            .map(str::trim)
-            .filter(|g| !g.is_empty())
-            .collect();
-        let shown = |r: &Value| {
-            let space = &r["namespace"];
-            let path = space["full_path"].as_str().unwrap_or("").to_lowercase();
-            match account.kind.id {
-                "gitlab" if groups.is_empty() => space["kind"] == "user",
-                "gitlab" => groups.iter().any(|g| path.starts_with(g)),
-                _ => true,
-            }
-        };
+        }
+    }
+
+    async fn repositories(&self) -> AppResult<Vec<String>> {
+        let (path, field) = self.listing();
         let mut list: Vec<String> = self
             .all(&path, field)
             .await?
             .iter()
-            .filter(|r| shown(r))
+            .filter(|r| allowed(self.account, r))
             .filter_map(|r| {
                 r["path_with_namespace"]
                     .as_str()
@@ -519,6 +511,9 @@ impl<'a> Client<'a> {
                 self.repository_path(path)?
             ))
             .await?;
+        if !allowed(self.account, &r) {
+            return Err(AppError::NotFound);
+        }
         let text = |v: &Value| v.as_str().unwrap_or("").to_string();
         let gitlab = self.account.kind.id == "gitlab";
         let path = text(
@@ -1249,14 +1244,16 @@ pub async fn repositories(
     Path(id): Path<String>,
 ) -> AppResult<Html> {
     let a = find(&app, &actor, &id).await?;
-    let list = Client::new(&app, &a).await?.repositories().await?;
     Ok(ui::page(
         &actor,
         &a.name,
         html! {
             p { a href="/git-accounts" { "Git accounts" } }
-            p { "OpenDeploy can read " (list.len()) " " @if list.len() == 1 { "repository" } @else { "repositories" } " through this account." }
-            ul { @for r in &list { li { (r) } } }
+            form method="get" action="/deploy" {
+                input type="hidden" name="account" value=(a.id);
+                label { "Search repositories" input name="repository" data-git-repo required autocomplete="off" placeholder="owner/name"; }
+                @if actor.may("create_services") { button { "Configure deployment" } }
+            }
         },
     ))
 }
@@ -1472,21 +1469,15 @@ async fn choose_page(
         .filter(Account::ready)
         .collect();
     let account = accounts.iter().find(|a| a.id == q.account);
-    let client = match account {
-        Some(a) => Some(Client::new(&app, a).await?),
-        None => None,
+    let chosen = if let Some(a) = account.filter(|_| !q.repository.is_empty()) {
+        let r = Client::new(&app, a)
+            .await?
+            .repository(&q.repository)
+            .await?;
+        Some(r)
+    } else {
+        None
     };
-    let mut repositories = Vec::new();
-    let mut chosen = None;
-    if let Some(client) = &client {
-        if q.repository.is_empty() {
-            repositories = client.repositories().await?;
-        } else {
-            let r = client.repository(&q.repository).await?;
-            let branches = client.branches(&r.path).await?;
-            chosen = Some((r, branches));
-        }
-    }
     let here = format!("{base}/repository");
     Ok(ui::page(
         &actor,
@@ -1495,15 +1486,15 @@ async fn choose_page(
             p { a href=(base) { "Back" } }
             @if accounts.is_empty() {
                 p { "No Git account is connected. " @if actor.may("git") { a href="/git-accounts" { "Connect one" } " first." } @else { "Ask an owner or admin of the organization to share one." } }
-            } @else if let (Some(a), Some((r, branches))) = (account, &chosen) {
+            } @else if let (Some(a), Some(r)) = (account, &chosen) {
                 @let kind = a.kind;
                 @let current = s.text(kind.branch);
-                @let wanted = if branches.iter().any(|b| b == current) { current } else { &r.default_branch };
+                @let wanted = if !current.is_empty() && service_path(&s,kind).ok().as_ref()==Some(&r.path) { current } else { &r.default_branch };
                 p { strong { (r.path) } " at " (a.name) " " a href=(format!("{here}?account={}", a.id)) { "Change" } }
                 form method="post" action=(here) {
                     input type="hidden" name="account" value=(a.id);
                     input type="hidden" name="repository" value=(r.path);
-                    label { "Branch" select name="branch" required { @for b in branches { option value=(b) selected[b == wanted] { (b) } } } }
+                    label { "Branch" input name="branch" data-git-branch required value=(wanted) autocomplete="off"; }
                     @if table == "application" {
                         label { "Folder in the repository" input name="folder" value=(s.text(kind.folder)) placeholder="/" autocapitalize="off"; }
                     } @else {
@@ -1521,9 +1512,7 @@ async fn choose_page(
             } @else if let Some(a) = account {
                 form method="get" action=(here) {
                     input type="hidden" name="account" value=(a.id);
-                    label { "Repository" input name="repository" list="repositories" required autocomplete="off" autocapitalize="off" placeholder="owner/name"; }
-                    datalist id="repositories" { @for r in &repositories { option value=(r) {} } }
-                    p.muted { (repositories.len()) " found. Start typing to see them." }
+                    label { "Repository" input name="repository" data-git-repo required autocomplete="off" autocapitalize="off" placeholder="owner/name"; }
                     button { "Continue" }
                 }
                 p { a href=(here) { "Use another account" } }

@@ -18,6 +18,8 @@ use crate::{App, apps, auto, crypto, databases, domains, git, projects, servers,
 #[derive(Default, Deserialize)]
 pub struct Asked {
     #[serde(default)]
+    account: String,
+    #[serde(default)]
     repository: String,
     #[serde(default)]
     environment: String,
@@ -25,6 +27,11 @@ pub struct Asked {
 
 #[derive(Deserialize)]
 pub struct Input {
+    #[serde(default)]
+    account: String,
+    #[serde(default)]
+    port: String,
+    build_type: Option<String>,
     repository: String,
     #[serde(default)]
     branch: String,
@@ -109,42 +116,68 @@ pub async fn form(State(app): State<App>, actor: Actor, Query(q): Query<Asked>) 
     .bind(&actor.org_id)
     .fetch_all(&app.pool)
     .await?;
+    let options = git::source_options(&app, &actor, &q.account).await?;
     Ok(ui::page(
         &actor,
-        "Deploy a repository",
+        "Deploy application",
         html! {
-            p.muted { "OpenDeploy finds the framework, builds the code and sets up its databases and a free web address." }
             @if servers.is_empty() {
-                p { a.button href="/servers" { "Connect a server" } }
-                p.muted { "Your applications run there. Any VPS will do." }
+                @if actor.is_admin(){ a.button href="/servers#new" { "Connect a server" } }
+                @else { p { "An administrator needs to connect a deployment server." } }
+            } @else if environments.is_empty() && !actor.may("create_projects") {
+                p { "Ask an administrator for access to a project environment." }
             } @else {
-                form.big method="post" action="/deploy" {
-                    label { "Repository" input name="repository" value=(q.repository) required autofocus autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/name"; }
-                    @if servers.len() > 1 { label { "Server" select name="server" { @for (id, name) in &servers { option value=(id) { (name) } } } } }
-                    (apps::check("services", true, "Set up the databases that the code needs"))
-                    (apps::check("address", true, "Give it a free web address"))
-                    details {
-                        summary { "More settings" }
-                        label { "Name (empty for the name of the repository)" input name="name" maxlength="100"; }
-                        label { "Project" select name="environment" {
-                            @if actor.may("create_projects") { option value="" { "A new project" } }
-                            @for (id, name) in &environments { option value=(id) selected[*id == q.environment] { (name) } }
-                        } }
-                        label { "Branch (empty for the default one)" input name="branch" autocapitalize="off"; }
-                        label { "Folder in the repository" input name="folder" autocapitalize="off" placeholder="/"; }
-                        label { "SSH key, for a private repository" select name="key" {
+                form.wizard method="post" action="/deploy" {
+                    section data-stage="Source" {
+                        h2 { "Choose a source" }
+                        (options)
+                        p.muted { "Use an account for private repositories or paste a Git address in the next step." }
+                        div.actions {
+                            @for (source,title) in [("docker","Docker image"),("drop","ZIP upload")] {
+                                a.button.quiet href=(format!("/applications?source={source}&environment={}#new",q.environment)) { (ui::icon("box")) (title) }
+                            }
+                        }
+                        p.muted { "For Docker and ZIP, create an application first, then configure the image or upload the archive under Source." }
+                    }
+                    section data-stage="Repository" {
+                        h2 { "Repository & branch" }
+                        label { "Repository" input name="repository" data-git-repo value=(q.repository) required autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/name"; }
+                        label { "Branch" input name="branch" data-git-branch autocomplete="off" autocapitalize="off" placeholder="Default branch"; }
+                        label { "SSH key" select name="key" {
                             option value="" { "None" }
                             @for k in &keys { option value=(k.get::<String, _>(0)) { (k.get::<String, _>(1)) } }
                         } }
-                        label { "Variables, one NAME=value per line" textarea name="env" rows="6" spellcheck="false" autocapitalize="off" {} }
+                        p.muted { "Keep credentials out of the URL. A blank branch uses the repository default." }
                     }
-                    button { "Deploy" }
+                    section data-stage="Configuration" {
+                        h2 { "Configure application" }
+                        label { "Application name" input name="name" maxlength="100" placeholder="Repository name"; }
+                        div.pair {
+                            label { "Project / environment" select name="environment" {
+                                @if actor.may("create_projects") { option value="" { "New project / production" } }
+                                @for (id, name) in &environments { option value=(id) selected[*id == q.environment] { (name) } }
+                            } }
+                            label { "Server" select name="server" { @for (id, name) in &servers { option value=(id) { (name) } } } }
+                            label { "Root directory" input name="folder" autocapitalize="off" placeholder="/"; }
+                            label { "Build method" select name="build_type" {
+                                @for (value,label) in build::TYPES { option value=(value) { (label) } }
+                            } }
+                        }
+                        label { "Application port (PORT)" input type="number" name="port" min="1" max="65535" placeholder="Auto-detect"; }
+                        label { "Environment variables" textarea.short name="env" placeholder="NAME=value" autocomplete="off" spellcheck="false" autocapitalize="off" {} }
+                        (apps::check("services",true,"Detect and create databases with automatic builds"))
+                        (apps::check("address",true,"Request a free web address"))
+                    }
+                    section data-stage="Review" hidden {
+                        h2 { "Review deployment" }
+                        dl.facts {}
+                        p.muted { "This creates an application and starts its first deployment. Follow the build in Activity." }
+                    }
+                    footer.actions {
+                        a.button.quiet href="/projects" { "Cancel" }
+                        button type="submit" { (ui::icon("rocket")) "Deploy Application" }
+                    }
                 }
-            }
-            p.muted {
-                "For private repositories, "
-                @if actor.may("git") { a href="/git-accounts" { "connect GitHub, GitLab, Gitea or Bitbucket" } } @else { "ask an admin to connect the Git account" }
-                " once. You can also deploy " a href="/applications" { "a Docker image or a zip file" } ", " a href="/compose" { "a Compose file" } " or " a href="/templates" { "a template" } "."
             }
         },
     ))
@@ -189,7 +222,36 @@ pub async fn create(
     if !actor.may("create_services") {
         return Err(AppError::Forbidden(ASK));
     }
-    let mut place = Place::read(&i.repository)?;
+    let mut actor = actor;
+    let build_type = i.build_type.as_deref().unwrap_or("auto");
+    if !build::TYPES.iter().any(|(t, _)| *t == build_type) {
+        return bad("Choose a supported build method.");
+    }
+    let mut env = i.env.replace('\r', "");
+    let port = if i.port.trim().is_empty() {
+        None
+    } else {
+        let Ok(port @ 1..=65535) = i.port.parse::<u16>() else {
+            return bad("Enter a port from 1 to 65535.");
+        };
+        if crate::envs::parse(&env).iter().any(|(k, _)| k == "PORT") {
+            return bad("Set PORT only once, in the application port field or in variables.");
+        }
+        env.push_str(&format!("\nPORT={port}"));
+        Some(port)
+    };
+    let (mut place, explicit) = if i.account.is_empty() {
+        (Place::read(&i.repository)?, None)
+    } else {
+        if !i.key.is_empty() {
+            return bad("Choose an account or an SSH key.");
+        }
+        let (url, found) = git::connected(&app, &actor, &i.account, &i.repository).await?;
+        (Place::read(&url)?, Some(found))
+    };
+    if build::is_http_url(&place.url) && place.url.contains('@') {
+        return bad("Use a connected account instead of credentials in the URL.");
+    }
     for (given, own) in [
         (&i.branch, &mut place.branch),
         (&i.folder, &mut place.folder),
@@ -217,9 +279,13 @@ pub async fn create(
     servers::check(&app, &actor, &server).await?;
     let (_, target) = servers::open(&app, &actor, &server).await?;
 
-    let account = match i.key.is_empty() && build::is_http_url(&place.url) {
-        true => git::account_for(&app, &actor, &place.url).await?,
-        false => None,
+    let account = if explicit.is_some() {
+        explicit
+    } else {
+        match i.key.is_empty() && build::is_http_url(&place.url) {
+            true => git::account_for(&app, &actor, &place.url).await?,
+            false => None,
+        }
     };
     if place.branch.is_empty() {
         place.branch = match &account {
@@ -247,55 +313,71 @@ pub async fn create(
             if !actor.may("create_projects") {
                 return bad("Choose a project.");
             }
-            projects::insert(&app, &actor, name, "").await?.1
+            let (_, environment) = projects::insert(&app, &actor, name, "").await?;
+            actor = crate::api::fresh(&app, actor).await?;
+            environment
         }
         id => id.to_string(),
     };
     let id = apps::insert(&app, &actor, name, &server, &environment, "git").await?;
+    actor = crate::api::fresh(&app, actor).await?;
     let base = format!("/applications/{id}");
-    match account {
-        Some(found) => {
-            let choice = git::ChooseInput {
-                account: found.account,
-                repository: found.path,
-                branch: place.branch,
-                folder: place.folder,
-                trigger: "push".into(),
-                submodules: Some("yes".into()),
-            };
-            git::choose(&app, &actor, "application", &id, choice).await?;
+    // Once saved, keep retries on this application's page.
+    let launch: AppResult<Redirect> = async {
+        match account {
+            Some(found) => {
+                let choice = git::ChooseInput {
+                    account: found.account,
+                    repository: found.path,
+                    branch: place.branch,
+                    folder: place.folder,
+                    trigger: "push".into(),
+                    submodules: Some("yes".into()),
+                };
+                git::choose(&app, &actor, "application", &id, choice).await?;
+            }
+            None => {
+                let folder = (!place.folder.is_empty()).then_some(&place.folder);
+                let key = (!i.key.is_empty()).then_some(&i.key);
+                swarm::update(&app, "application", &id, &json!({
+                    "customGitUrl": place.url, "customGitBranch": place.branch, "customGitBuildPath": folder,
+                    "customGitSSHKeyId": key, "enableSubmodules": true,
+                }))
+                .await?;
+            }
         }
-        None => {
-            let folder = (!place.folder.is_empty()).then_some(&place.folder);
-            let key = (!i.key.is_empty()).then_some(&i.key);
-            swarm::update(&app, "application", &id, &json!({
-                "customGitUrl": place.url, "customGitBranch": place.branch, "customGitBuildPath": folder,
-                "customGitSSHKeyId": key, "enableSubmodules": true,
-            }))
-            .await?;
+        let s = swarm::load(&app, &actor, "application", &id).await?;
+        s.check(&env)?;
+        swarm::update(
+            &app,
+            "application",
+            &id,
+            &json!({"env": crypto::encrypt(&env),"buildType":build_type}),
+        )
+        .await?;
+        auto::set_services(&app, &id, i.services.is_some()).await?;
+        if let Some(port) = port {
+            sqlx::query("update opendeploy.automatic set port=$1 where application_id=$2")
+                .bind(i32::from(port))
+                .bind(&id)
+                .execute(&app.pool)
+                .await?;
         }
-    }
-    let s = swarm::load(&app, &actor, "application", &id).await?;
-    let env = i.env.replace('\r', "");
-    s.check(&env)?;
-    swarm::update(
-        &app,
-        "application",
-        &id,
-        &json!({"env": crypto::encrypt(&env)}),
-    )
-    .await?;
-    auto::set_services(&app, &id, i.services.is_some()).await?;
-    if i.address.is_some() {
-        // Without one, the application can still run, and its page says how to add an address.
-        if let Err(e) = domains::add_free(&app, &actor, &id).await {
-            tracing::warn!("no free address for {id}: {e:?}");
+        if i.address.is_some() {
+            // Without one, the application can still run, and its page says how to add an address.
+            if let Err(e) = domains::add_free(&app, &actor, &id).await {
+                tracing::warn!("no free address for {id}: {e:?}");
+            }
         }
-    }
-    match apps::start_deploy(&app, &actor, &id, Some("First deployment")).await {
-        Ok(job) => Ok(Redirect::to(&job)),
-        Err(AppError::NotFound) => Ok(Redirect::to(&base)),
-        Err(e) => Err(e),
+        let job = apps::start_deploy(&app, &actor, &id, Some("First deployment")).await?;
+        Ok(Redirect::to(&job))
+    }.await;
+    match launch {
+        Ok(next) => Ok(next),
+        Err(e) => {
+            tracing::warn!("deployment setup failed for {id}: {}", e.status());
+            Ok(Redirect::to(&format!("{base}?setup=failed#source")))
+        }
     }
 }
 

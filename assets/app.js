@@ -139,6 +139,13 @@ for (const select of document.querySelectorAll("[data-autosubmit]")) {
 	select.addEventListener("change", () => select.form.requestSubmit());
 }
 
+document.addEventListener("click", event => {
+    const link = event.target.closest('a[href*="#"]');
+    if (link && link.pathname===location.pathname && link.hash && !event.metaKey && !event.ctrlKey && !link.hasAttribute("data-tab")) {
+        const target = tabs.find(tab => tab.hash===link.hash);
+        if (target) {event.preventDefault();target.click();}
+    }
+});
 const log = document.getElementById("job-log");
 if (log && log.dataset.status === "running") {
 	let next = Number(log.dataset.next);

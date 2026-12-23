@@ -61,8 +61,8 @@ async fn fetch_bytes(path: &str) -> AppResult<Vec<u8>> {
 
 #[derive(Deserialize, serde::Serialize)]
 pub struct Entry {
-    pub(crate) id: String,
-    pub(crate) name: String,
+    id: String,
+    name: String,
     #[serde(default)]
     description: String,
     #[serde(default)]
