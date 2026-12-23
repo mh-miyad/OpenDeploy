@@ -564,6 +564,15 @@ for (const input of all("input[data-settings-search]")) {
 document.addEventListener("input", event => {
 	if (event.target.matches?.("input[data-settings-search]")) filterSettingsNav(event.target.value);
 });
+for (const box of all("[data-select-all]")) box.addEventListener("change", () => {
+	for (const tile of all("[data-node-id]", box.closest("section") || document))
+		for (const input of all('input[type="checkbox"][name="service"]', tile)) input.checked = box.checked;
+});
+for (const input of all("[data-filter-services]")) input.addEventListener("input", () => {
+	const scope = input.closest("section") || document;
+	const term = input.value.trim().toLowerCase();
+	for (const tile of all("[data-node-id]", scope)) tile.hidden = !!term && !tile.textContent.toLowerCase().includes(term);
+});
 const clockTime = one("[data-clock-time]");
 if (clockTime) {
 	const tickClock = () => { clockTime.textContent = new Date().toUTCString().slice(17, 25); };

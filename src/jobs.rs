@@ -448,21 +448,25 @@ pub async fn recent(app: &App, actor: &Actor, count: i64) -> AppResult<Html> {
     .fetch_all(&app.pool)
     .await?;
     if rows.is_empty() {
-        return Ok(html! { p.muted { "Nothing has run yet." } });
+        return Ok(html! { p.muted { "No deployments yet." } });
     }
-    Ok(ui::table(
-        &["Action", "Status", "By", "Started (UTC)"],
-        html! {
+    Ok(html! {
+        ul.recent-list {
             @for r in &rows {
-                tr {
-                    td { a href=(format!("/jobs/{}", r.get::<String, _>(0))) { (r.get::<String, _>(1)) } }
-                    td { (ui::badge(r.get(2))) }
-                    td { (r.get::<String, _>(3)) }
-                    td { (r.get::<String, _>(4)) }
+                @let status: String = r.get(2);
+                li {
+                    span class=(format!("dot {status}")) aria-hidden="true" {}
+                    div.recent-main {
+                        a href=(format!("/jobs/{}", r.get::<String, _>(0))) { (r.get::<String, _>(1)) }
+                        span.sub { (r.get::<String, _>(3)) }
+                    }
+                    span.recent-status { (ui::badge(&status)) }
+                    time.muted datetime=(r.get::<String, _>(4)) { (r.get::<String, _>(4)) }
+                    a href=(format!("/jobs/{}", r.get::<String, _>(0))) { "logs →" }
                 }
             }
-        },
-    ))
+        }
+    })
 }
 
 pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {

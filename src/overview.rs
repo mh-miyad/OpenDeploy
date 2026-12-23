@@ -116,23 +116,23 @@ async fn services(app: &App, actor: &Actor, like: &str) -> AppResult<Html> {
         .await?;
     let text = |i: usize, r: &sqlx::postgres::PgRow| r.get::<String, _>(i);
     Ok(ui::table(
-        &[
-            "Name",
-            "Type",
-            "Status",
-            "Project",
-            "Server",
-            "Deployed (UTC)",
-        ],
+        &["Service", "Type", "Status", "Server", "Last Deploy"],
         html! {
-            @for r in &rows { tr {
-                td { a href=(service_url(&text(0, r), text(1, r))) { (text(2, r)) } }
-                td { (text(0, r)) }
-                td { (ui::badge(&text(7, r))) }
-                td { a href=(format!("/projects/{}", text(3, r))) { (text(4, r)) } " / " (text(5, r)) }
-                td { (text(6, r)) }
-                td { (time(r.get(8))) }
-            } }
+            @for r in &rows {
+                @let status = text(7, r);
+                @let dot = if status.is_empty() { "idle" } else { status.as_str() };
+                tr {
+                    td {
+                        (ui::icon(match text(0, r).as_str() { "application" => "globe", "compose" => "layers", _ => "database" }))
+                        a href=(service_url(&text(0, r), text(1, r))) { (text(2, r)) }
+                        span.sub { a href=(format!("/projects/{}", text(3, r))) { (text(4, r)) } " / " (text(5, r)) }
+                    }
+                    td.muted { (text(0, r)) }
+                    td { span class=(format!("dot {dot}")) aria-hidden="true" {} span.sr-only { (status) } }
+                    td.muted { (ui::icon("server")) " " (text(6, r)) }
+                    td.muted { (time(r.get(8))) }
+                }
+            }
         },
     ))
 }
@@ -211,8 +211,9 @@ pub async fn show(
                 @for (id, label) in [("services", "Services"), ("backups", "Backups"), ("domains", "Domains")] {
                     a href=(format!("/overview?view={id}")) aria-current=[(view == id).then_some("page")] { (label) }
                 }
+                a href="/jobs" { "Deployments" }
             }
-            form method="get" action="/overview" {
+            form.filter method="get" action="/overview" {
                 input type="hidden" name="view" value=(view);
                 label { "Search" input name="q" type="search" value=(search); }
                 button.quiet { "Search" }

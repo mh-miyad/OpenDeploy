@@ -72,9 +72,6 @@ pub async fn list(
     .bind(actor.environments())
     .fetch_all(&app.pool)
     .await?;
-    let services: i64 = rows.iter().map(|r| r.get::<i64, _>(5)).sum();
-    let deployed: i64 = rows.iter().map(|r| r.get::<i64, _>(8)).sum();
-    let failed: i64 = rows.iter().map(|r| r.get::<i64, _>(9)).sum();
     Ok(ui::page(
         &actor,
         "Projects",
@@ -89,12 +86,6 @@ pub async fn list(
                 @if !filter.tag.is_empty() { p { "No matches for this tag. " a href="/projects" { "Clear tag" } } }
                 @else { (ui::empty("folder","No projects yet",if actor.may("create_projects") {"Create a project to group services and environments."} else {"Ask an administrator for project access."})) }
             } @else {
-                div.stats {
-                    div.stat { span { "Projects" } strong { (rows.len()) } small { "in this organization" } }
-                    div.stat { span { "Services" } strong { (services) } small { "across all environments" } }
-                    div.stat { span { "Deployed" } strong { (deployed) } small { "services with a successful deployment" } }
-                    div.stat { span { "Failed" } strong { (failed) } small { "services needing attention" } }
-                }
                 div.bar.browser-tools hidden {
                     strong data-count role="status" { (rows.len()) " projects" }
                     input type="search" placeholder="Search projects…" aria-label="Search projects";
@@ -106,8 +97,8 @@ pub async fn list(
                         option value="active" { "Deployed" }
                     }
                     select aria-label="Sort projects" {
-                        option value="recent" { "Last activity" }
-                        option value="name" { "Name A–Z" }
+                        option value="recent" { "Newest first" }
+                        option value="name" { "Name (A-Z)" }
                         option value="count" { "Most services" }
                     }
                     button.quiet type="button" aria-pressed="false" { (ui::icon("layout-grid")) span { "List view" } }
@@ -411,7 +402,14 @@ pub async fn show(
                         }
                     }
                 }
-                @if !rows.is_empty() { (bulk::list(&actor, &id, &rows)) } @else if actor.may("create_services") {
+                @if !rows.is_empty() {
+                    div.bar.services-tools {
+                        label.check { input type="checkbox" data-select-all; "Select All" }
+                        button.quiet type="submit" form=(format!("bulk-{}", rows[0].id)) { "Bulk Actions" }
+                        input type="search" placeholder="Filter services..." aria-label="Filter services" data-filter-services;
+                    }
+                    (bulk::list(&actor, &id, &rows))
+                } @else if actor.may("create_services") {
                     div.canvas-empty {
                         h3.muted { "Deploy your first service" }
                         div.grid {

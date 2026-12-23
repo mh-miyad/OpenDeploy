@@ -389,13 +389,16 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
             a.skip href="#main" { "Skip to the content" }
             nav #menu popover aria-label="Main" data-scope=(format!("{}-{}", actor.id,actor.org_id)) {
                 a.brand href="/" { span.logo {} span { "OpenDeploy" } }
-                form.organization method="post" action="/organizations/switch" {
-                    select name="id" aria-label="Active organization" data-autosubmit {
-                        @for (id, name) in &actor.orgs {
-                            option value=(id) selected[*id == actor.org_id] { (name) }
+                div.org-row {
+                    form.organization method="post" action="/organizations/switch" {
+                        select name="id" aria-label="Active organization" data-autosubmit {
+                            @for (id, name) in &actor.orgs {
+                                option value=(id) selected[*id == actor.org_id] { (name) }
+                            }
                         }
+                        noscript { button { "Switch" } }
                     }
-                    noscript { button { "Switch" } }
+                    a.quiet.round href="/notifications" aria-label="Notifications" { (icon("bell")) }
                 }
                 div.entries {
                     @for (name, entries) in &groups {
