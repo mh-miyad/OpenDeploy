@@ -7,6 +7,15 @@ const control = (label, run, className = "quiet") => {
 	b.addEventListener("click", run);
 	return b;
 };
+let toastTimer;
+function toast(message) {
+	const box = one(".toast[role=status]") || element("div",{className:"toast",role:"status"});
+	if (!box.isConnected) document.body.append(box);
+	box.textContent = message;
+	clearTimeout(toastTimer);
+	toastTimer = setTimeout(()=>box.remove(),3500);
+}
+window.toast = toast;
 const menu = one("#menu");
 if (menu) {
 	const collapse = one("[data-collapse]");
@@ -256,7 +265,11 @@ async function copyText(button,text) {
 	try {
 		await navigator.clipboard.writeText(text);
 		button.textContent = "Copied";
-	} catch { button.textContent = "Copy unavailable"; }
+		toast("Copied");
+	} catch {
+		button.textContent = "Copy unavailable";
+		toast("Copy unavailable");
+	}
 	setTimeout(()=>button.textContent="Copy",1800);
 }
 for (const code of all("[data-copy]")) {

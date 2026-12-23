@@ -462,9 +462,9 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
                         summary.avatar aria-label="User menu" { (actor.email.chars().next().unwrap_or('?').to_ascii_uppercase()) }
                         div.flyout {
                             strong { (actor.email) }
-                            a href="/account" { "Profile & security" }
-                            a href="/account/sessions" { "Sessions" }
-                            form.inline method="post" action="/logout" { button.quiet { "Sign out" } }
+                            a href="/account" { (icon("user")) "Profile & security" }
+                            a href="/account/sessions" { (icon("smartphone")) "Sessions" }
+                            form.inline method="post" action="/logout" { button.quiet { (icon("log-out")) "Sign out" } }
                         }
                     }
                 }

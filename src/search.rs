@@ -147,5 +147,45 @@ pub async fn commands(
             results.push(("Servers".into(),r.get(1),format!("/servers/{}{page}",r.get::<&str,_>(0))));
         }
     }
+    for r in sqlx::query(
+        r#"select "tagId", name from tag where "organizationId" = $1
+           and position($2 in lower(name)) > 0 order by lower(name), "tagId" limit 8"#,
+    )
+    .bind(&actor.org_id)
+    .bind(&q)
+    .fetch_all(&app.pool)
+    .await?
+    {
+        results.push((
+            "Tags".into(),
+            r.get(1),
+            format!("/projects?tag={}", r.get::<&str, _>(0)),
+        ));
+    }
+    if actor.may("create_services") {
+        if let Ok(entries) = crate::templates::entries().await {
+            // Catalog fields are private to templates.rs; read id and name from the serialized entries.
+            let mut found: Vec<(String, String)> = serde_json::to_value(entries)
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|e| {
+                    let name = e.get("name")?.as_str()?;
+                    let id = e.get("id")?.as_str()?;
+                    (crate::util::is_docker_name(id) && name.to_lowercase().contains(&q))
+                        .then(|| (name.to_string(), id.to_string()))
+                })
+                .collect();
+            found.sort_by(|a, b| {
+                a.0.to_lowercase()
+                    .cmp(&b.0.to_lowercase())
+                    .then_with(|| a.1.cmp(&b.1))
+            });
+            for (name, id) in found.into_iter().take(8) {
+                results.push(("Templates".into(), name, format!("/templates/{id}")));
+            }
+        }
+    }
     Ok(axum::Json(results))
 }

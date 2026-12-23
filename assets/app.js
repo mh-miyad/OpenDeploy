@@ -27,19 +27,23 @@ document.addEventListener("submit", (event) => {
 			element(
 				"form",
 				{ method: "dialog", className: "plain" },
-				element("p", { textContent: question }),
+				element("h2", { textContent: question }),
 				element("div", { className: "actions" }, cancel, go),
 			),
 		);
 		dialog.addEventListener("close", () => {
 			dialog.remove();
-			if (dialog.returnValue !== "yes") return;
+			if (dialog.returnValue !== "yes") {
+				button?.focus({ preventScroll: true });
+				return;
+			}
 			agreed.add(form);
 			form.requestSubmit(button);
 			agreed.delete(form);
 		});
 		document.body.append(dialog);
 		dialog.showModal();
+		cancel.focus();
 		return;
 	}
 	if (event.defaultPrevented || form.method !== "post") return;

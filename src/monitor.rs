@@ -425,6 +425,29 @@ pub fn chart(times: &[String], c: &Chart) -> Html {
     }
 }
 
+fn latest(values: &[Option<f32>]) -> Option<f32> {
+    values.iter().rev().flatten().next().copied()
+}
+
+fn stat_cards(charts: &[Chart]) -> Html {
+    html! {
+        div.stats {
+            @for c in charts {
+                @for (name, values) in &c.series {
+                    div.stat {
+                        span { (if c.series.len() > 1 { *name } else { c.title }) }
+                        strong { (latest(values).map_or("–".into(), |v| show_value(v, c.unit))) }
+                        small {
+                            @if let Some(limit) = c.limit { "limit " (show_value(limit, c.unit)) }
+                            @else { "now" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 const RANGES: [(i32, i32, &str); 4] = [
     (1, 60, "Last hour"),
     (24, 600, "Last day"),
@@ -563,6 +586,7 @@ pub async fn server(
         html! {
             (tabs(&base, hours, 720))
             @if empty { p.muted { "No measurements in this time yet. The first one takes about a minute." } }
+            @if !empty { (stat_cards(&charts)) }
             div.charts { @for c in &charts { (chart(&times, c)) } }
             p.muted { "Times are in UTC." }
             (data_table(&times, &charts))
@@ -725,6 +749,7 @@ async fn service(
             } @else {
                 (tabs(&format!("{base}/monitoring"), hours, 168))
                 @if empty { p.muted { "No measurements in this time. They exist while the service runs." } }
+                @if !empty { (stat_cards(&charts)) }
                 div.charts { @for c in &charts { (chart(&times, c)) } }
                 p.muted { "Times are in UTC." }
                 (data_table(&times, &charts))

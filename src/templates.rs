@@ -147,11 +147,24 @@ pub async fn list(
             }
             p { a href="/templates/import" { "Import a template" } " that you exported or got as text." }
             p.muted { (found.len()) " templates. They are written by the community, so check what one runs before you deploy it." }
-            (ui::table(&["Name", "Description"], html! {
-                @for e in &found {
-                    tr { td { a href=(format!("/templates/{}", e.id)) { (e.name) } @if marked.contains(&e.id) { " " span class="badge plain" { "Bookmark" } } } td { (e.description) } }
+            @if found.is_empty() {
+                (ui::empty("layout-grid", "No templates found", if query.is_empty() { "Import a template or try again later." } else { "Try another search." }))
+            } @else {
+                div.grid {
+                    @for e in &found {
+                        div.tile {
+                            div.tile-head {
+                                (ui::icon("layout-grid"))
+                                a href=(format!("/templates/{}", e.id)) { (e.name) }
+                            }
+                            @if !e.description.is_empty() { p.muted { (e.description) } }
+                            @if marked.contains(&e.id) {
+                                div.tile-foot { span.badge.plain { "Bookmark" } }
+                            }
+                        }
+                    }
                 }
-            }))
+            }
         },
     ))
 }
