@@ -110,6 +110,7 @@ try {
     await page.keyboard.press("Enter");
     await page.waitForURL(baseURL+project);
     await page.locator("[data-environment]").selectOption({label:"staging"});
+    await page.waitForURL(/\?environment=[^&]+/);
     assert.equal(await page.locator("[data-environment-id]:visible").count(),1);
     await page.locator("[data-theme-switch]").click();
     const theme=await page.locator("html").getAttribute("data-theme");

@@ -13,6 +13,28 @@ use crate::runs::SERVICES;
 use crate::util::{now_iso, random};
 use crate::{App, bulk, copies, crypto, envs, swarm, tags, ui};
 
+fn relative(epoch: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(epoch);
+    let secs = (now - epoch).max(0);
+    let ago = |n: i64, one: &str| format!("{n} {one}{} ago", if n == 1 { "" } else { "s" });
+    if secs < 60 {
+        "just now".to_string()
+    } else if secs < 3600 {
+        ago(secs / 60, "minute")
+    } else if secs < 86400 {
+        ago(secs / 3600, "hour")
+    } else if secs < 30 * 86400 {
+        ago(secs / 86400, "day")
+    } else if secs < 365 * 86400 {
+        ago(secs / (30 * 86400), "month")
+    } else {
+        ago(secs / (365 * 86400), "year")
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Filter {
     #[serde(default)]
@@ -34,7 +56,8 @@ pub async fn list(
              count(svc.id), count(*) filter(where svc.kind='application'),
              count(*) filter(where svc.kind not in ('application','compose')),
              count(*) filter(where status='done'),count(*) filter(where status='error'),
-             count(*) filter(where status='running'),coalesce(max(last_run),p."createdAt"),max(last_run) is null
+             count(*) filter(where status='running'),coalesce(max(last_run),p."createdAt"),max(last_run) is null,
+             extract(epoch from p."createdAt")::bigint
            from project p left join environment e on e."projectId"=p."projectId"
              and ($5::text[] is null or e."environmentId"=any($5))
            left join svc on svc."environmentId"=e."environmentId" and ($4::text[] is null or svc.id=any($4))
@@ -113,13 +136,9 @@ pub async fn list(
                             @if !r.get::<&str,_>(2).is_empty() { p.muted { (r.get::<&str,_>(2)) } }
                             @let own: Vec<String> = r.get(4);
                             @if !own.is_empty() { p { @for t in tags.iter().filter(|t| own.contains(&t.id)) { (t.label()) } } }
-                            div.totals { span { (n(3)) " env" } span { (n(6)) " apps" } span { (n(7)) " DB" } span { (n(5)-n(6)-n(7)) " Compose" } }
                             div.tile-foot {
-                                @if n(8)>0 { span.badge.good { (n(8)) " deployed" } }
-                                @if n(9)>0 { span.badge.bad { (n(9)) " failed" } }
-                                @if n(10)>0 { span.badge.busy { (n(10)) " deploying" } }
-                                @if n(8)+n(9)+n(10)==0 { span.muted { "Idle" } }
-                                time.muted datetime=(latest) { @if r.get::<bool,_>(12) { "Created " } (latest.get(..16).unwrap_or(&latest).replace('T'," ")) " UTC" }
+                                span.muted { "Created " (relative(r.get::<i64,_>(13))) }
+                                span.count { (n(5)) (if n(5) == 1 { " service" } else { " services" }) }
                             }
                         }
                     }
@@ -372,7 +391,7 @@ pub async fn show(
                     } }
                     noscript { button { "Switch" } }
                 }
-                a.button.quiet href="#settings" { "Project settings" }
+                a.button.quiet href="#settings" { "Project Environment" }
             }
             @for e in &selected_environments {
                 @let (eid, name): (String, String) = (e.get(0), e.get(1));

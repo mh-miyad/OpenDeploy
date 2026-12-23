@@ -19,16 +19,18 @@ window.toast = toast;
 const menu = one("#menu");
 if (menu) {
 	const collapse = one("[data-collapse]");
-	collapse.hidden = false;
-	const compact = () => {
-		const small = document.documentElement.classList.toggle("compact", localStorage.sidebar === "compact");
-		collapse.ariaLabel = small ? "Expand sidebar" : "Collapse sidebar";
-	};
-	compact();
-	collapse.onclick = () => {
-		localStorage.sidebar = localStorage.sidebar === "compact" ? "wide" : "compact";
+	if (collapse) {
+		collapse.hidden = false;
+		const compact = () => {
+			const small = document.documentElement.classList.toggle("compact", localStorage.sidebar === "compact");
+			collapse.ariaLabel = small ? "Expand sidebar" : "Collapse sidebar";
+		};
 		compact();
-	};
+		collapse.onclick = () => {
+			localStorage.sidebar = localStorage.sidebar === "compact" ? "wide" : "compact";
+			compact();
+		};
+	}
 	const current = all(".entries a").find(a => a.search && a.search === location.search && a.pathname === location.pathname);
 	if (current) {
 		one(".entries [aria-current]")?.removeAttribute("aria-current");
@@ -562,3 +564,10 @@ for (const input of all("input[data-settings-search]")) {
 document.addEventListener("input", event => {
 	if (event.target.matches?.("input[data-settings-search]")) filterSettingsNav(event.target.value);
 });
+const clockTime = one("[data-clock-time]");
+if (clockTime) {
+	const tickClock = () => { clockTime.textContent = new Date().toUTCString().slice(17, 25); };
+	tickClock();
+	setInterval(tickClock, 1000);
+}
+

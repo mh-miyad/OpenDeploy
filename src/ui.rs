@@ -63,7 +63,7 @@ struct Entry {
     shown: bool,
 }
 
-fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 4] {
+fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 2] {
     let admin = actor.is_admin();
     let here = actor.local && admin;
     let docker = actor.local && actor.may("docker");
@@ -77,7 +77,7 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 4] {
         shown,
     };
     let home = [
-        ("/home", "house", "Dashboard", "", true),
+        ("/home", "house", "Home", "", true),
         (
             "/projects",
             "folder",
@@ -159,7 +159,7 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 4] {
         (
             "/jobs",
             "rocket",
-            "Deployment activity",
+            "Deployments",
             "Everything OpenDeploy has run, with its log",
             true,
         ),
@@ -183,14 +183,14 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 4] {
         (
             "/servers",
             "server",
-            "Servers",
+            "Remote Servers",
             "Manage every VPS of this organization over SSH",
             servers,
         ),
         (
             "/members",
             "users",
-            "Members",
+            "Users",
             "Invite people and choose what they may do",
             admin,
         ),
@@ -275,12 +275,7 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 4] {
         ("/opendeploy-update", "download", "Updates", "", here),
         ("/settings", "settings", "Settings", "", true),
     ];
-    let mut groups: [(&'static str, Vec<Entry>); 4] = [
-        ("Workspace", vec![]),
-        ("Infrastructure", vec![]),
-        ("Configuration", vec![]),
-        ("Administration", vec![]),
-    ];
+    let mut groups: [(&'static str, Vec<Entry>); 2] = [("Home", vec![]), ("Settings", vec![])];
     let extra = [
         (
             "/templates",
@@ -308,21 +303,9 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 4] {
     {
         let group = match e.url {
             "/account" | "/account/sessions" | "/members" | "/organizations" | "/ssh-keys"
-            | "/opendeploy-update" => 3,
-            "/backups"
-            | "/schedules"
-            | "/git-accounts"
-            | "/registries"
-            | "/dns"
-            | "/storage"
-            | "/certificates"
-            | "/notifications"
-            | "/vaults"
-            | "/telemetry"
-            | "/tags"
-            | "/ai"
-            | "/settings"
-            | "/overview?view=domains" => 2,
+            | "/opendeploy-update" | "/backups" | "/schedules" | "/git-accounts"
+            | "/registries" | "/dns" | "/storage" | "/certificates" | "/notifications"
+            | "/vaults" | "/telemetry" | "/tags" | "/ai" | "/settings" | "/jobs" => 1,
             url if url.starts_with("/servers") => 1,
             _ => 0,
         };
@@ -400,15 +383,6 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
     let all = || groups.iter().flat_map(|g| &g.1).filter(|e| e.shown);
     let here = current(all().map(|e| e.url), &actor.path);
     let entry = all().find(|e| e.url == here);
-    let group_name = groups
-        .iter()
-        .find(|g| g.1.iter().any(|e| e.url == here))
-        .map(|g| g.0);
-    let org = actor
-        .orgs
-        .iter()
-        .find(|o| o.0 == actor.org_id)
-        .map_or("", |o| o.1.as_str());
     shell(
         title,
         html! {
@@ -435,20 +409,27 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
                         }
                     }
                 }
+                @if actor.local && actor.is_admin() {
+                    a.button.quiet.update-btn href="/opendeploy-update" { (icon("download")) "Update Available" span class="dot done" aria-hidden="true" {} }
+                }
                 div.person {
-                    a href="/account" title=(actor.email) { (icon("user")) span { (actor.email) } }
+                    a href="/account" title=(actor.email) {
+                        span.avatar-sm aria-hidden="true" { (actor.email.chars().next().unwrap_or('?').to_ascii_uppercase()) }
+                        span.person-stack { strong { "Account" } span { (actor.email) } }
+                    }
                     form.inline method="post" action="/logout" { button.quiet.round title="Sign out" aria-label="Sign out" { (icon("log-out")) } }
                 }
+                p.version { "Version v" (env!("CARGO_PKG_VERSION")) }
             }
             div.inset {
                 header.top {
                     button.quiet.round.menu type="button" popovertarget="menu" aria-label="Menu" { (icon("menu")) }
-                    button.quiet.round.collapse type="button" data-collapse aria-label="Collapse sidebar" hidden { (icon("menu")) }
+                    button.quiet.round.collapse type="button" data-collapse aria-label="Collapse sidebar" hidden { (icon("panel-left")) }
                     nav.crumbs aria-label="Breadcrumb" {
-                        a.place href="/organizations" { (org) }
-                        @if let Some(e) = entry { span { "/" } a.place href=(e.url) { (e.label) } }
+                        @if let Some(e) = entry { a.place href=(e.url) { (e.label) } }
                         @if entry.is_none_or(|e|e.url != actor.path) { span { "/" } strong.place { (title) } }
                     }
+                    time.clock data-clock aria-hidden="true" { "Server Time: " span data-clock-time { "--:--:--" } " " span.muted { "UTC | UTC+00:00" } }
                     form.search method="get" action="/search" role="search" {
                         (icon("search"))
                         input type="search" name="q" placeholder="Search" aria-label="Search";
@@ -474,7 +455,6 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
                     div.sheet {
                         div.head {
                             div {
-                                @if let Some(g) = group_name { p.app-label { (g) } }
                                 h1 { (title) }
                                 @if own { (raw(place)) (raw("</p>")) }
                                 @else if let Some(e) = entry && e.url == actor.path && !e.about.is_empty() { p.muted { (e.about) } }
@@ -681,7 +661,7 @@ fn panels(kind: Service, sections: &[Section]) -> Html {
     html! {
         @for (i, (tab, _)) in operational.iter().copied().enumerate() {
             div.panel.on[i == 0] id=(format!("tab-{tab}")) {
-                @let own: Vec<_> = sections.iter().copied().filter(|s| tab_of(s.0) == tab).collect();
+                @let own: Vec<_> = sections.iter().copied().filter(|s| tab_of(s.0) == *tab).collect();
                 (cards(&own))
             }
         }

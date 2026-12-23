@@ -56,11 +56,38 @@ pub async fn show(
         n(6)
     };
     let servers = remote + i64::from(actor.local);
+    let d = sqlx::query(AssertSqlSafe(format!(
+        r#"with svc as ({SERVICES}) select count(*) filter (where d."createdAt" > now() - interval '7 days'),
+             count(*) filter (where d."createdAt" <= now() - interval '7 days' and d."createdAt" > now() - interval '14 days')
+           from deployment d join svc on svc.id = coalesce(d."applicationId", d."composeId")
+           where svc."organizationId" = $1 and ($2::text[] is null or svc.id = any($2))"#
+    )))
+    .bind(&actor.org_id)
+    .bind(actor.services())
+    .fetch_one(&app.pool)
+    .await?;
+    let (last7, prev7): (i64, i64) = (d.get(0), d.get(1));
+    let deploy_note = if prev7 == 0 {
+        if last7 > 0 { "+100% vs prev 7d".to_string() } else { "no deploys yet".to_string() }
+    } else {
+        format!("{:+}% vs prev 7d", (last7 - prev7) * 100 / prev7)
+    };
     let recent = jobs::recent(&app, &actor, 10).await?;
+    let display: String = sqlx::query_scalar(r#"select name from "user" where id = $1"#)
+        .bind(&actor.id)
+        .fetch_optional(&app.pool)
+        .await?
+        .unwrap_or_default();
+    let first = display.split_whitespace().next().unwrap_or("");
+    let title = if first.is_empty() {
+        "Welcome back".to_string()
+    } else {
+        format!("Welcome back, {first}")
+    };
 
     Ok(ui::page(
         &actor,
-        "Dashboard",
+        &title,
         html! {
             @if actor.local && actor.is_admin() && !quick_connect::confidential(peer, &headers) {
                 p.muted { "This connection is not encrypted. " a href="/servers/local/web" { "Open OpenDeploy with HTTPS" } }
@@ -69,14 +96,11 @@ pub async fn show(
                 a.stat href="/projects" { span { "Projects" } strong { (projects) } small { (count(p.get(1), "environment", "environments")) } }
                 a.stat href="/overview" { span { "Services" } strong { (services) }
                     small { (count(apps, "app", "apps")) ", " (compose) " compose, " (count(services - apps - compose, "database", "databases")) } }
-                @if actor.is_admin() {
-                    a.stat href="/servers" { span { "Servers" } strong { (servers) } small { (remote) " remote" } }
-                }
+                a.stat href="/jobs" { span { "Deploys / 7d" } strong { (last7) } small { (deploy_note) } }
                 div.stat { span { "Status" }
                     ul {
-                        li.good { strong { (deployed) } " deployed" }
-                        @if deploying > 0 { li.busy { strong { (deploying) } " deploying" } }
-                        li.bad { strong { (failed) } " failed" }
+                        li.good { strong { (deployed + deploying) } " running" }
+                        li.bad { strong { (failed) } " errored" }
                         li { strong { (services - deployed - deploying - failed) } " idle" }
                     }
                 }
@@ -93,7 +117,10 @@ pub async fn show(
                     }
                 }
             }
-            h2 { "Recent activity" }
+            div.bar {
+                h2 { "Recent deployments" }
+                a href="/jobs" { "view all →" }
+            }
             (recent)
         },
     ))
