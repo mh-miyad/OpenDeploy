@@ -88,3 +88,64 @@ pub async fn show(
         },
     ))
 }
+
+/// Suggestions use the same visibility predicates as the destination pages.
+pub async fn commands(
+    State(app): State<App>,
+    actor: Actor,
+    Query(i): Query<Wanted>,
+) -> AppResult<axum::Json<Vec<(String, String, String)>>> {
+    let q = i.q.trim().to_lowercase();
+    let mut results: Vec<(String, String, String)> = vec![];
+    if q.is_empty() || q.len() > 256 {
+        return Ok(axum::Json(results));
+    }
+    let rows = sqlx::query(AssertSqlSafe(format!(r#"
+        with svc as (select * from ({SERVICES}) s where "organizationId"=$1 and ($2::text[] is null or id=any($2))),
+        matches as (
+          select 'Projects' as kind, name, '/projects/' || "projectId" as href, concat_ws(' ',name,description) as words
+            from project where "organizationId"=$1 and ($3::text[] is null or "projectId"=any($3))
+          union all select kind,name, id,concat_ws(' ', name,id,"appName") from svc
+          union all select 'Domains',host, case when kind='compose' then '/compose/'||id||'#domains' else '/applications/'||id||'/domains' end,host
+            from svc join domain d on svc.id in (d."applicationId",d."composeId")
+        )
+        select kind,name,href from matches where position($4 in lower(words))>0 order by name,href limit 40
+    "#))).bind(&actor.org_id).bind(actor.services()).bind(actor.projects()).bind(&q).fetch_all(&app.pool).await?;
+    for row in rows {
+        let kind: &str = row.get(0);
+        let id: String = row.get(2);
+        let (group, url) = match kind {
+            "Projects" | "Domains" => (kind, id),
+            "application" => ("Applications", service_url(kind, id)),
+            "compose" => ("Compose", service_url(kind, id)),
+            _ => ("Databases", service_url(kind, id)),
+        };
+        results.push((group.into(), row.get(1), url));
+    }
+    let visible = crate::jobs::VISIBLE;
+    let jobs = sqlx::query(AssertSqlSafe(format!(
+        "select id,title from opendeploy.job j where organization_id=$1 and {visible}
+        and position($4 in lower(concat_ws(' ',title,id,status)))>0 order by created_at desc limit 8"
+    ))).bind(&actor.org_id).bind(actor.services()).bind(&actor.email).bind(&q).fetch_all(&app.pool).await?;
+    for r in jobs {
+        results.push((
+            "Activity".into(),
+            r.get(1),
+            format!("/jobs/{}", r.get::<&str, _>(0)),
+        ));
+    }
+    if actor.may("docker") || actor.may("traefik_files") {
+        let page = if actor.is_admin() {
+            ""
+        } else if actor.may("docker") {
+            "/docker"
+        } else {
+            "/web/files"
+        };
+        for r in sqlx::query(r#"select "serverId",name from server where "organizationId"=$1 and position($2 in lower(name))>0 order by name limit 8"#)
+            .bind(&actor.org_id).bind(&q).fetch_all(&app.pool).await? {
+            results.push(("Servers".into(),r.get(1),format!("/servers/{}{page}",r.get::<&str,_>(0))));
+        }
+    }
+    Ok(axum::Json(results))
+}

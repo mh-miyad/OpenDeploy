@@ -227,7 +227,10 @@ fn router(app: App) -> Router {
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "text/css")],
-                    include_str!("../assets/style.css"),
+                    concat!(
+                        include_str!("../assets/style.css"),
+                        include_str!("../assets/workspace.css")
+                    ),
                 )
             }),
         )
@@ -236,7 +239,11 @@ fn router(app: App) -> Router {
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../assets/app.js"),
+                    concat!(
+                        include_str!("../assets/app.js"),
+                        include_str!("../assets/workspace.js"),
+                        include_str!("../assets/deploy.js")
+                    ),
                 )
             }),
         )
@@ -593,6 +600,7 @@ fn router(app: App) -> Router {
         .route("/databases/{kind}/{id}/move", post(transfer::move_database))
         .route("/overview", get(overview::show))
         .route("/search", get(search::show))
+        .route("/search/commands", get(search::commands))
         .route("/tags", get(tags::list).post(tags::create))
         .route("/tags/{id}", post(tags::update))
         .route("/tags/{id}/delete", post(tags::delete))

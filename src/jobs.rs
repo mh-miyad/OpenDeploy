@@ -290,7 +290,7 @@ pub struct Snapshot {
 }
 
 /// A member sees what they started themselves and the runs of services they may use.
-const VISIBLE: &str = r#"($2::text[] is null or j.user_email = $3 or exists (
+pub(crate) const VISIBLE: &str = r#"($2::text[] is null or j.user_email = $3 or exists (
     select 1 from deployment d
       left join backup b on b."backupId" = d."backupId"
       left join volume_backup v on v."volumeBackupId" = d."volumeBackupId"

@@ -32,8 +32,8 @@ pub fn bare_page(title: &str, body: Html) -> Html {
         html! {
             div.entry {
                 aside {
-                    a.brand href="/" { span.logo {} "OpenDeploy" }
-                    p { "The Open Source alternative to Netlify, Vercel, Heroku." }
+                    a.brand href="/" { span.logo {} span { "OpenDeploy" } }
+                    p { "Applications, databases and servers in one workspace." }
                 }
                 main { h1 { (title) } (body) }
             }
@@ -63,8 +63,7 @@ struct Entry {
     shown: bool,
 }
 
-/// The two groups of the menu.
-fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 2] {
+fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 4] {
     let admin = actor.is_admin();
     let here = actor.local && admin;
     let docker = actor.local && actor.may("docker");
@@ -78,7 +77,7 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 2] {
         shown,
     };
     let home = [
-        ("/home", "house", "Home", "", true),
+        ("/home", "house", "Dashboard", "", true),
         (
             "/projects",
             "folder",
@@ -160,7 +159,7 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 2] {
         (
             "/jobs",
             "rocket",
-            "Activity",
+            "Deployment activity",
             "Everything OpenDeploy has run, with its log",
             true,
         ),
@@ -184,14 +183,14 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 2] {
         (
             "/servers",
             "server",
-            "Remote Servers",
+            "Servers",
             "Manage every VPS of this organization over SSH",
             servers,
         ),
         (
             "/members",
             "users",
-            "Users",
+            "Members",
             "Invite people and choose what they may do",
             admin,
         ),
@@ -220,7 +219,7 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 2] {
         (
             "/git-accounts",
             "git-branch",
-            "Git",
+            "Git providers",
             "Connect GitHub, GitLab, Gitea or Bitbucket",
             actor.may("git"),
         ),
@@ -275,16 +274,96 @@ fn entries(actor: &Actor) -> [(&'static str, Vec<Entry>); 2] {
         ),
         ("/opendeploy-update", "download", "Updates", "", here),
     ];
-    [
-        ("Home", home.map(entry).into()),
-        ("Settings", settings.map(entry).into()),
-    ]
+    let mut groups: [(&'static str, Vec<Entry>); 4] = [
+        ("Workspace", vec![]),
+        ("Infrastructure", vec![]),
+        ("Configuration", vec![]),
+        ("Administration", vec![]),
+    ];
+    let extra = [
+        (
+            "/templates",
+            "layout-grid",
+            "Templates",
+            "",
+            actor.may("create_services"),
+        ),
+        ("/servers/local/networks", "boxes", "Networks", "", here),
+        (
+            "/servers/local/terminal",
+            "scroll-text",
+            "Terminal",
+            "",
+            here,
+        ),
+        ("/overview?view=domains", "globe", "Domains", "", true),
+    ];
+    for e in home
+        .into_iter()
+        .chain(settings)
+        .chain(extra)
+        .map(entry)
+        .filter(|e| e.shown)
+    {
+        let group = match e.url {
+            "/account" | "/account/sessions" | "/members" | "/organizations" | "/ssh-keys"
+            | "/opendeploy-update" => 3,
+            "/backups"
+            | "/schedules"
+            | "/git-accounts"
+            | "/registries"
+            | "/dns"
+            | "/storage"
+            | "/certificates"
+            | "/notifications"
+            | "/vaults"
+            | "/telemetry"
+            | "/tags"
+            | "/ai"
+            | "/overview?view=domains" => 2,
+            url if url.starts_with("/servers") => 1,
+            _ => 0,
+        };
+        if e.url == "/servers" {
+            groups[group].1.insert(0, e)
+        } else {
+            groups[group].1.push(e)
+        }
+    }
+    if !matches!(actor.role.as_str(), "member" | "owner" | "admin") {
+        for (_, group) in &mut groups {
+            group.retain(|e| e.url.starts_with("/account") || e.url == "/organizations");
+        }
+    }
+    groups
+}
+
+fn shortcuts(actor: &Actor) -> Html {
+    html! {
+        @if actor.may("create_projects") {
+            a href="/projects#new" { (icon("folder")) "Create project" }
+        }
+        @if actor.may("create_services") {
+            a href="/deploy" { (icon("git-branch")) "Deploy repository" }
+            a href="/applications#new" { (icon("box")) "Create application" }
+            a href="/databases#new" { (icon("database")) "Create database" }
+            a href="/compose#new" { (icon("layers")) "Create Compose service" }
+            a href="/templates" { (icon("layout-grid")) "Use a template" }
+        }
+        @if actor.is_admin() {
+            a href="/servers#new" { (icon("server")) "Connect server" }
+        }
+    }
+}
+
+pub fn empty(icon_name: &str, title: &str, hint: &str) -> Html {
+    html! { div.empty { (icon(icon_name)) h2 { (title) } p.muted { (hint) } } }
 }
 
 /// The address of the entry that is the longest beginning of `path`.
 fn current<'a>(urls: impl Iterator<Item = &'a str>, path: &str) -> &'a str {
     let path = match path.split('/').nth(1).unwrap_or("") {
-        "templates" => "/compose",
+        "templates" => "/templates",
         "volume-backups" | "opendeploy-backup" => "/backups",
         _ => path,
     };
@@ -302,11 +381,14 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
     let (lead, sections) = split(&body);
     let service = service(&actor.path);
     let own = service.is_some_and(|(_, base)| base == actor.path);
-    let (new, sections): (Vec<_>, Vec<_>) = sections
-        .into_iter()
-        .partition(|(title, _)| !own && (title.starts_with("New ") || title.starts_with("Add ")));
+    let (new, sections): (Vec<_>, Vec<_>) = sections.into_iter().partition(|(title, _)| {
+        !own && (title.starts_with("New ")
+            || title.starts_with("Add ")
+            || *title == "Quick Connect"
+            || *title == "Create Project")
+    });
     // An empty list leaves nothing to do but to create the first entry.
-    let empty = !lead.contains("<table") && !lead.contains("class=\"grid") && sections.is_empty();
+    let empty = lead.trim().is_empty() && sections.is_empty();
     // The first paragraph of a service says where it is and how it is doing.
     let (place, lead) = match lead.split_once("</p>") {
         Some((place, lead)) if own => (place, lead),
@@ -316,12 +398,17 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
     let all = || groups.iter().flat_map(|g| &g.1).filter(|e| e.shown);
     let here = current(all().map(|e| e.url), &actor.path);
     let entry = all().find(|e| e.url == here);
+    let org = actor
+        .orgs
+        .iter()
+        .find(|o| o.0 == actor.org_id)
+        .map_or("", |o| o.1.as_str());
     shell(
         title,
         html! {
             a.skip href="#main" { "Skip to the content" }
-            nav #menu popover aria-label="Main" {
-                a.brand href="/" { span.logo {} "OpenDeploy" }
+            nav #menu popover aria-label="Main" data-scope=(format!("{}-{}", actor.id,actor.org_id)) {
+                a.brand href="/" { span.logo {} span { "OpenDeploy" } }
                 form.organization method="post" action="/organizations/switch" {
                     select name="id" aria-label="Active organization" data-autosubmit {
                         @for (id, name) in &actor.orgs {
@@ -332,9 +419,13 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
                 }
                 div.entries {
                     @for (name, entries) in &groups {
-                        p { (name) }
-                        @for e in entries.iter().filter(|e| e.shown) {
-                            a href=(e.url) aria-current=[(e.url == here).then_some("page")] { (icon(e.icon)) (e.label) }
+                        @if !entries.is_empty() {
+                            details open {
+                                summary { (name) }
+                                @for e in entries {
+                                    a href=(e.url) title=(e.label) aria-label=(e.label) aria-current=[(e.url == here).then_some("page")] { (icon(e.icon)) span { (e.label) } }
+                                }
+                            }
                         }
                     }
                 }
@@ -346,12 +437,32 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
             div.inset {
                 header.top {
                     button.quiet.round.menu type="button" popovertarget="menu" aria-label="Menu" { (icon("menu")) }
-                    @if let Some(e) = entry { a.place href=(e.url) { (e.label) } }
+                    button.quiet.round.collapse type="button" data-collapse aria-label="Collapse sidebar" hidden { (icon("menu")) }
+                    nav.crumbs aria-label="Breadcrumb" {
+                        a.place href="/organizations" { (org) }
+                        @if let Some(e) = entry { span { "/" } a.place href=(e.url) { (e.label) } }
+                        @if entry.is_none_or(|e|e.url != actor.path) { span { "/" } strong.place { (title) } }
+                    }
                     form.search method="get" action="/search" role="search" {
                         (icon("search"))
                         input type="search" name="q" placeholder="Search" aria-label="Search";
                     }
+                    @if actor.may("create_projects") || actor.may("create_services") {
+                        details.popup.quick {
+                            summary.button aria-label="Quick create" { (icon("plus")) span { "Create" } }
+                            div.flyout { (shortcuts(actor)) }
+                        }
+                    }
                     button.quiet.round type="button" data-theme-switch aria-label="Switch between light and dark" hidden { (icon("sun")) (icon("moon")) }
+                    details.popup {
+                        summary.avatar aria-label="User menu" { (actor.email.chars().next().unwrap_or('?').to_ascii_uppercase()) }
+                        div.flyout {
+                            strong { (actor.email) }
+                            a href="/account" { "Profile & security" }
+                            a href="/account/sessions" { "Sessions" }
+                            form.inline method="post" action="/logout" { button.quiet { "Sign out" } }
+                        }
+                    }
                 }
                 main #main {
                     div.sheet {
@@ -361,8 +472,9 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
                                 @if own { (raw(place)) (raw("</p>")) }
                                 @else if let Some(e) = entry && e.url == actor.path && !e.about.is_empty() { p.muted { (e.about) } }
                             }
+                            @if own { div.lead { (raw(lead)) } }
                             @for (title, body) in &new {
-                                details.create open[empty] {
+                                details.create open[empty] id=[(*title == new[0].0).then_some("new")] {
                                     summary.button { (icon("plus")) (raw(title)) }
                                     div.card { (raw(body)) }
                                 }
@@ -370,8 +482,7 @@ pub fn page(actor: &Actor, title: &str, body: Html) -> Html {
                         }
                         div.content {
                             @if let Some((kind, base)) = service {
-                                @if own { div.lead { (raw(lead)) } }
-                                (service_tabs(kind, base, &actor.path))
+                                (service_tabs(kind, base, &actor.path, &sections))
                                 @if own { (panels(kind, &sections)) } @else { div.lead { (raw(lead)) } (cards(&sections)) }
                             } @else {
                                 div.lead { (raw(lead)) }
@@ -462,20 +573,27 @@ fn tabs_of(kind: Service) -> &'static [(&'static str, &'static str)] {
     match kind {
         Service::Application => &[
             ("general", "General"),
+            ("source", "Source"),
+            ("build", "Build settings"),
             ("environment", "Environment"),
             ("/domains", "Domains"),
             ("deployments", "Deployments"),
             ("/logs", "Logs"),
             ("/monitoring", "Monitoring"),
+            ("storage", "Storage"),
+            ("networking", "Networking"),
             ("advanced", "Advanced"),
         ],
         Service::Compose => &[
             ("general", "General"),
+            ("source", "Source"),
             ("environment", "Environment"),
             ("domains", "Domains"),
             ("deployments", "Deployments"),
             ("/logs", "Logs"),
             ("/monitoring", "Monitoring"),
+            ("storage", "Storage"),
+            ("networking", "Networking"),
             ("advanced", "Advanced"),
         ],
         Service::Database => &[
@@ -483,6 +601,8 @@ fn tabs_of(kind: Service) -> &'static [(&'static str, &'static str)] {
             ("environment", "Environment"),
             ("/logs", "Logs"),
             ("/monitoring", "Monitoring"),
+            ("storage", "Storage"),
+            ("networking", "Networking"),
             ("advanced", "Advanced"),
         ],
     }
@@ -490,7 +610,13 @@ fn tabs_of(kind: Service) -> &'static [(&'static str, &'static str)] {
 
 fn tab_of(title: &str) -> &'static str {
     match title {
-        "Source" | "Build" | "Automatic deployment" | "Connection" | "Outside access" => "general",
+        "Source" => "source",
+        "Build" | "Build server and registry" => "build",
+        "Connection" | "Service overview" | "Automatic deployment" => "general",
+        "Storage" | "Files" | "Volumes" => "storage",
+        "Outside access" | "Published ports" | "Networks" | "Network" | "Isolation and names" => {
+            "networking"
+        }
         "Deployments" => "deployments",
         "Environment variables" => "environment",
         "Domains" => "domains",
@@ -498,14 +624,14 @@ fn tab_of(title: &str) -> &'static str {
     }
 }
 
-fn service_tabs(kind: Service, base: &str, path: &str) -> Html {
+fn service_tabs(kind: Service, base: &str, path: &str, sections: &[Section]) -> Html {
     let first = path == base;
     html! {
         nav.tabs aria-label="Service" {
             @for (i, (tab, label)) in tabs_of(kind).iter().enumerate() {
                 @if tab.starts_with('/') {
                     a href=(format!("{base}{tab}")) aria-current=[(path[base.len()..] == **tab).then_some("page")] { (label) }
-                } @else {
+                } @else if !first || sections.iter().any(|s|tab_of(s.0) == *tab) {
                     a href=(format!("{base}#{tab}")) data-tab=[first.then_some(tab)] aria-current=[(first && i == 0).then_some("page")] { (label) }
                 }
             }
@@ -514,7 +640,9 @@ fn service_tabs(kind: Service, base: &str, path: &str) -> Html {
 }
 
 fn panels(kind: Service, sections: &[Section]) -> Html {
-    let tabs = tabs_of(kind).iter().filter(|t| !t.0.starts_with('/'));
+    let tabs = tabs_of(kind)
+        .iter()
+        .filter(|t| !t.0.starts_with('/') && sections.iter().any(|s| tab_of(s.0) == t.0));
     html! {
         @for (i, (tab, _)) in tabs.enumerate() {
             div.panel.on[i == 0] id=(format!("tab-{tab}")) {
@@ -591,6 +719,11 @@ pub fn action(url: &str, label: &str, confirm: Option<&str>, fields: &[(&str, &s
     let harmless = [
         "Restart", "Redeploy", "Start", "Go back", "Update", "Enable", "Turn on",
     ];
+    let confirm = confirm.or_else(|| {
+        label
+            .starts_with("Delete")
+            .then_some("Delete this item? This cannot be undone.")
+    });
     let danger = confirm.is_some() && !harmless.iter().any(|w| label.starts_with(w));
     html! {
         form.inline method="post" action=(url) data-confirm=[confirm] {
@@ -648,6 +781,7 @@ mod tests {
             "/servers/local/web",
             "/servers/local/web/files",
             "/compose",
+            "/templates",
         ];
         let current = |path| current(entries.into_iter(), path);
         assert_eq!(current("/servers/x/web"), "/servers");
@@ -656,7 +790,7 @@ mod tests {
             "/servers/local/web/files"
         );
         assert_eq!(current("/servers/local/website"), "/servers");
-        assert_eq!(current("/templates/1"), "/compose");
+        assert_eq!(current("/templates/1"), "/templates");
         assert_eq!(current("/other"), "");
     }
 }

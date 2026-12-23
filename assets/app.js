@@ -43,19 +43,27 @@ document.addEventListener("submit", (event) => {
 		return;
 	}
 	if (event.defaultPrevented || form.method !== "post") return;
-	const silent = "passkey" in form.dataset || "step" in form.dataset || form.closest("#menu");
+	if (form.dataset.busy) { event.preventDefault(); return; }
+    form.dataset.busy = "true";
+    form.setAttribute("aria-busy", "true");
+    const silent = "passkey" in form.dataset || "step" in form.dataset || form.closest("#menu");
 	if (button && !silent && document.getElementById("menu")) {
 		sessionStorage.setItem("sent", button.textContent.trim());
 	}
 	// Later, because a disabled button would not be sent with the form.
 	setTimeout(() => {
-		if (button && !form.dataset.passkey) button.disabled = true;
+		if (button && !form.dataset.passkey) { button.disabled = true; button.dataset.pending = "true"; }
 	});
 });
 // A page that comes back from the history would keep its buttons switched off.
 addEventListener("pageshow", (event) => {
 	if (!event.persisted) return;
-	for (const button of document.querySelectorAll("form button:disabled")) {
+	for (const form of document.querySelectorAll("form[data-busy]")) {
+        delete form.dataset.busy;
+        form.removeAttribute("aria-busy");
+    }
+    for (const button of document.querySelectorAll("form button[data-pending]")) {
+        delete button.dataset.pending;
 		button.disabled = false;
 	}
 });
@@ -93,17 +101,6 @@ if (themeSwitch) {
 		root.dataset.theme = dark ? "light" : "dark";
 		localStorage.setItem("theme", root.dataset.theme);
 	});
-}
-
-const create = document.querySelector(".create");
-if (create && location.hash === "#new") {
-	create.open = true;
-	const place = new URLSearchParams(location.search).get("environment");
-	const choice = create.querySelector("select[name=environment]");
-	if (place && choice?.querySelector(`option[value="${CSS.escape(place)}"]`)) {
-		choice.value = place;
-	}
-	create.querySelector("input:not([type=hidden])")?.focus();
 }
 
 const tabs = [...document.querySelectorAll("a[data-tab]")];

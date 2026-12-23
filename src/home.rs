@@ -60,9 +60,9 @@ pub async fn show(
 
     Ok(ui::page(
         &actor,
-        "Welcome back",
+        "Dashboard",
         html! {
-            @if actor.local && !quick_connect::confidential(peer, &headers) {
+            @if actor.local && actor.is_admin() && !quick_connect::confidential(peer, &headers) {
                 p.muted { "This connection is not encrypted. " a href="/servers/local/web" { "Open OpenDeploy with HTTPS" } }
             }
             div.stats {
@@ -88,8 +88,8 @@ pub async fn show(
                     @else if actor.may("create_services") { p { a.button href="/deploy" { "Deploy a repository" } } p.muted { "Paste a Git address. OpenDeploy finds the framework, builds it, sets up its databases and gives it an address." } }
                     ol.steps {
                         @if actor.is_admin() && !actor.local { li.done[servers > 0] { a href="/servers" { "Add a server" } p.muted { "Any VPS, with its IP address and password." } } }
-                        li.done[projects > 0] { a href="/projects" { "Create a project" } p.muted { "It keeps services that belong together in one place." } }
-                        li { a href="/applications" { "Deploy an application" } ", " a href="/databases" { "a database" } " or " a href="/templates" { "a template" } p.muted { "From Git, a Docker image or a zip file." } }
+                        @if actor.may("create_projects") { li.done[projects > 0] { a href="/projects#new" { "Create a project" } p.muted { "It keeps services that belong together in one place." } } }
+                        @if actor.may("create_services") { li { a href="/applications" { "Deploy an application" } ", " a href="/databases" { "a database" } " or " a href="/templates" { "a template" } p.muted { "From Git, a Docker image or a zip file." } } }
                     }
                 }
             }

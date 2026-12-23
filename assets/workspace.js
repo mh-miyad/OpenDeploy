@@ -1,0 +1,263 @@
+
+// Shared enhancements. Native forms and disclosure controls work independently.
+const one = (selector, parent = document) => parent.querySelector(selector);
+const all = (selector, parent = document) => [...parent.querySelectorAll(selector)];
+const control = (label, run, className = "quiet") => {
+	const b = element("button", {type:"button", textContent:label, className});
+	b.addEventListener("click", run);
+	return b;
+};
+const menu = one("#menu");
+if (menu) {
+	const collapse = one("[data-collapse]");
+	collapse.hidden = false;
+	const compact = () => {
+		const small = document.documentElement.classList.toggle("compact", localStorage.sidebar === "compact");
+		collapse.ariaLabel = small ? "Expand sidebar" : "Collapse sidebar";
+	};
+	compact();
+	collapse.onclick = () => {
+		localStorage.sidebar = localStorage.sidebar === "compact" ? "wide" : "compact";
+		compact();
+	};
+	const current = all(".entries a").find(a => a.search && a.search === location.search && a.pathname === location.pathname);
+	if (current) {
+		one(".entries [aria-current]")?.removeAttribute("aria-current");
+		current.setAttribute("aria-current","page");
+	}
+	for (const group of all(".entries details")) {
+		const key = "group:" + group.firstElementChild.textContent;
+		group.open = !!one("[aria-current]",group) || localStorage.getItem(key) !== "closed";
+		group.ontoggle = () => localStorage.setItem(key, group.open ? "open" : "closed");
+	}
+	one(".entries [aria-current]")?.scrollIntoView({block:"nearest"});
+	matchMedia("(min-width:60rem)").onchange = () => {
+		if (menu.matches(":popover-open")) menu.hidePopover();
+	};
+}
+document.addEventListener("click", event => {
+	for (const popup of all(".popup[open]")) {
+		if (!popup.contains(event.target) || event.target.closest("a")) popup.open = false;
+	}
+});
+document.addEventListener("keydown", event => {
+	if (event.key !== "Escape") return;
+	for (const popup of all(".popup[open]")) {
+		popup.open = false;
+		one("summary", popup).focus();
+	}
+});
+
+// Keep validation feedback and user input in the form. Follow only same-origin redirects.
+function enhanceForm(form) {
+	const error = element("div",{role:"alert", className:"error",hidden:true,tabIndex:-1});
+	form.append(error);
+	form.addEventListener("submit", async event => {
+		event.preventDefault();
+		if (form.hasAttribute("aria-busy")) return;
+		const button = event.submitter || one("button:not([type=button])",form);
+		const data = new FormData(form,event.submitter || undefined);
+		error.hidden = true;
+		form.setAttribute("aria-busy","true");
+		button.disabled = true;
+		try {
+			const response = await fetch(form.action, {method:"POST",body:new URLSearchParams(data)});
+			const url = new URL(response.url);
+			if (response.redirected && url.origin === location.origin && url.pathname !== "/login") {
+				location.assign(url.href);
+				return;
+			}
+			const doc = new DOMParser().parseFromString(await response.text(),"text/html");
+			error.textContent = url.pathname === "/login" ? "Session expired. Sign in again." :
+				one("[role=alert]",doc)?.textContent || "Request failed (" + response.status + "). Check the fields and try again.";
+		} catch {
+			error.textContent = "Connection interrupted. Check activity before submitting again.";
+		}
+		button.disabled = false;
+		form.removeAttribute("aria-busy");
+		error.hidden = false;
+		error.focus();
+	});
+}
+
+for (const entry of all("details.create")) {
+	const trigger = one("summary",entry);
+	const card = one(".card",entry);
+	const title = trigger.textContent.trim();
+	const dialog = element("dialog", {ariaLabel:title,className:"editor"});
+	const dismiss = control("Cancel", () => dialog.close());
+	dialog.append(element("div",{className:"bar"},element("h2",{textContent:title}),dismiss),card);
+	document.body.append(dialog);
+	trigger.setAttribute("aria-haspopup","dialog");
+	entry.open = false;
+	const form = one("form",card);
+	if (form?.method === "post" && !form.hasAttribute("data-confirm") &&
+		["/projects","/applications","/compose","/databases"].includes(form.getAttribute("action"))) enhanceForm(form);
+	const open = () => {
+		const params = new URLSearchParams(location.search);
+		for (const name of ["environment","source"]) {
+			const select = one("select[name="+name+"]",card);
+			const value = params.get(name);
+			if (select && value && [...select.options].some(o => o.value === value)) select.value = value;
+		}
+		dialog.showModal();
+		one("input[name=name]",card)?.focus();
+	};
+	trigger.onclick = e => { e.preventDefault(); open(); };
+	dialog.oncancel = event => {
+		if (one("[aria-busy=true]",card)) event.preventDefault();
+	};
+	dialog.onclose = () => {
+		trigger.focus({preventScroll:true});
+		if (location.hash === "#new") history.replaceState(null,"",location.pathname+location.search);
+	};
+	if (entry.id === "new") {
+		if (location.hash === "#new") open();
+		addEventListener("hashchange", () => { if (location.hash === "#new" && !dialog.open) open(); });
+	}
+}
+
+// Use only text nodes for results, even when labels come from a Git provider.
+function listbox(input, list, choose) {
+	let index = -1;
+	input.setAttribute("role","combobox");
+	input.setAttribute("aria-controls",list.id);
+	input.setAttribute("aria-autocomplete","list");
+	list.setAttribute("role","listbox");
+	const close = () => {
+		index = -1;
+		input.ariaExpanded = "false";
+		input.removeAttribute("aria-activedescendant");
+		list.hidden = true;
+	};
+	const draw = rows => {
+		close();
+		list.replaceChildren();
+		let group;
+		for (const [heading,label,value,meta] of rows) {
+			if (heading && group !== heading) {
+				list.append(element("div",{className:"group",textContent:heading,role:"presentation"}));
+				group = heading;
+			}
+			const option = element("div",{role:"option",id:list.id+"-"+list.childElementCount},label);
+			if (meta) option.append(element("small",{textContent:meta}));
+			option.onmousedown = e => e.preventDefault();
+			option.onclick = () => {close();choose(value,label);};
+			list.append(option);
+		}
+		list.hidden = !rows.length;
+		input.ariaExpanded = String(!!rows.length);
+	};
+	input.addEventListener("keydown",event => {
+		if (list.hidden) return;
+		const items = all("[role=option]",list);
+		if (event.key === "Escape" && !list.closest(".palette")) {
+			event.preventDefault();
+			close();
+		} else if (event.key === "Enter" && !event.isComposing) {
+			event.preventDefault();
+			items[Math.max(index,0)]?.click();
+		} else if (["ArrowDown","ArrowUp"].includes(event.key)) {
+			event.preventDefault();
+			const delta = event.key === "ArrowDown" ? 1 : -1;
+			index = index === -1 && delta === -1 ? items.length-1 : (index+delta+items.length)%items.length;
+			for (const option of items) option.ariaSelected = String(option === items[index]);
+			input.setAttribute("aria-activedescendant",items[index].id);
+			items[index].scrollIntoView({block:"nearest"});
+		}
+	});
+	close();
+	return {draw,close};
+}
+
+function palette() {
+	const search = one("form.search");
+	const input = element("input",{type:"search",placeholder:"Find a project, service, server or action…",ariaLabel:"Search workspace",autocomplete:"off"});
+	const list = element("div",{id:"commands",className:"choices"});
+	const status = element("small",{role:"status"});
+	const dialog = element("dialog",{className:"palette",ariaLabel:"Command palette"},
+		input,list,element("div",{className:"bar"},status,control("Close",()=>dialog.close())));
+	document.body.append(dialog);
+	const key = "recent:"+menu.dataset.scope;
+	const history = () => JSON.parse(sessionStorage.getItem(key)||"[]");
+	const links = all(".quick a,.entries a").map(a=>[a.closest(".quick")?"Quick actions":"Navigation",a.textContent.trim(),a.getAttribute("href")]);
+	links.sort((a,b)=>b[0].localeCompare(a[0]));
+	let controller,timer;
+	const box = listbox(input,list,(url,label) => {
+		const q = input.value.trim();
+		if (!url) {
+			input.value = label;
+			refresh();
+			input.focus();
+			return;
+		}
+		if (q) sessionStorage.setItem(key,JSON.stringify([[q,url],...history().filter(r=>r[0]!==q)].slice(0,5)));
+		location.assign(url);
+		dialog.close();
+	});
+	const refresh = () => {
+		controller?.abort();
+		clearTimeout(timer);
+		const q = input.value.trim();
+		const local = links.filter(a=>a[1].toLowerCase().includes(q.toLowerCase()));
+		if (!q) {
+			box.draw([...history().map(([term])=>["Recent searches",term,""]),...local]);
+			status.textContent = "↑ ↓ Navigate   ·   Enter Open   ·   Esc Close";
+			return;
+		}
+		box.draw(local);
+		status.textContent = "Searching…";
+		controller = new AbortController();
+		const {signal} = controller;
+		timer = setTimeout(async () => {
+			try {
+				const res = await fetch("/search/commands?"+new URLSearchParams({q}),{signal});
+				if (!res.ok || res.redirected) throw Error();
+				const rows = await res.json();
+				if (signal.aborted) return;
+				const recent = history().map(h=>h[1]);
+				rows.sort((a,b)=>a[0].localeCompare(b[0]));
+				const combined = [...rows.map(r=>recent.includes(r[2])?[...r,"Recent"]:r),...local];
+				if (one('.entries a[href="/templates"]')) combined.push(["Catalog","Search templates for “"+q+"”","/templates?"+new URLSearchParams({q})]);
+				box.draw(combined);
+				status.textContent = rows.length+local.length ? "Enter to open" : "No workspace matches";
+			} catch {
+				if (!signal.aborted) status.textContent = "Search unavailable. Check your session and try again.";
+			}
+		},220);
+	};
+	const open = () => {dialog.showModal();refresh();input.focus();input.select();};
+	dialog.onclose = () => { controller?.abort();clearTimeout(timer); };
+	input.oninput = refresh;
+	const button = control("Search",open,"quiet find");
+	button.prepend(one("svg",search));
+	button.append(element("kbd",{textContent:/Mac/.test(navigator.platform)?"⌘ K":"Ctrl K"}));
+	search.replaceWith(button);
+	document.addEventListener("keydown",e=>{
+		if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="k" && !one("dialog[open]")) {
+			e.preventDefault();open();
+		}
+	});
+}
+if (menu && one(".entries a[href='/home']")) palette();
+
+for (const field of all("input[type=password]:not([disabled])")) {
+	const wrap = element("div",{className:"secret"});
+	field.before(wrap);
+	const toggle = control("Show",()=>{
+		field.type = field.type === "password" ? "text" : "password";
+		toggle.textContent = field.type === "password" ? "Show" : "Hide";
+	});
+	wrap.append(field,toggle);
+}
+async function copyText(button,text) {
+	try {
+		await navigator.clipboard.writeText(text);
+		button.textContent = "Copied";
+	} catch { button.textContent = "Copy unavailable"; }
+	setTimeout(()=>button.textContent="Copy",1800);
+}
+for (const code of all("[data-copy]")) {
+	const copy = control("Copy",()=>copyText(copy,code.textContent));
+	code.after(copy);
+}
