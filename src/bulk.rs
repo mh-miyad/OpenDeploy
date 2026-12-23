@@ -28,12 +28,18 @@ pub struct Row {
     pub name: String,
     pub status: String,
     pub icon: bool,
+    pub server: String,
+    pub domain: Option<String>,
+    pub deployed: Option<String>,
+    pub source: Option<String>,
+    pub repo: Option<String>,
+    pub branch: Option<String>,
 }
 
 /// The services of one environment with a form to choose from them.
 pub fn list(actor: &Actor, project: &str, rows: &[Row]) -> Html {
     html! {
-        form.services method="post" action=(format!("/projects/{project}/services")) data-confirm="Do this with all chosen services?" {
+        @let group = format!("bulk-{}",rows[0].id);
             div.grid {
                 @for s in rows {
                     @let url = service_url(&s.kind, s.id.clone());
@@ -42,14 +48,33 @@ pub fn list(actor: &Actor, project: &str, rows: &[Row]) -> Html {
                             a href=(url) { (s.name) }
                             @if s.icon { (icons::image(&url)) } @else { (icons::of_kind(&s.kind)) }
                         }
+                        p.muted { (s.server) @if let Some(host)=&s.domain { " · " (host) } }
+                        @if let Some(repo)=s.repo.as_ref().or(s.source.as_ref()) { p.muted { (repo) @if let Some(branch)=&s.branch { " / " (branch) } } }
+                        @if let Some(at)=&s.deployed { small.muted { "Last deployment " (at.replace('T'," ")) " UTC" } }
                         div.tile-foot {
-                            input type="checkbox" name="service" value=(format!("{}:{}", s.kind, s.id)) aria-label=(format!("Choose {}", s.name));
+                            input type="checkbox" name="service" form=(group) value=(format!("{}:{}", s.kind, s.id)) aria-label=(format!("Choose {}", s.name));
                             span.muted { (s.kind) }
                             (ui::badge(&s.status))
+                        }
+                        div.actions {
+                            @if s.status!="running" {
+                                (ui::action(&format!("{url}/deploy"),if s.status=="done"{"Redeploy"}else{"Deploy"},Some("Deploy this service now?"),&[]))
+                            }
+                            a.button.quiet href=(format!("{url}/logs")) { "Logs" }
+                            details.popup {
+                                summary.button.quiet aria-label=(format!("Manage {}",s.name)) { "•••" }
+                                div.flyout {
+                                    a href=(url) { "Settings" }
+                                    @if matches!(s.kind.as_str(),"application"|"compose") { (ui::action(&format!("{url}/start"),"Start",None,&[])) }
+                                    (ui::action(&format!("{url}/restart"),"Restart",Some("Restart this service?"),&[]))
+                                    (ui::action(&format!("{url}/stop"),"Stop",Some("Stop this service?"),&[]))
+                                }
+                            }
                         }
                     }
                 }
             }
+        form.services id=(group) method="post" action=(format!("/projects/{project}/services")) data-confirm="Do this with all chosen services?" {
             details {
                 summary { "Change several at once" }
                 label { "With the chosen services" select name="action" {

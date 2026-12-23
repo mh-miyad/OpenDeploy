@@ -64,7 +64,7 @@ try {
   await rename.locator("button").click();
   await page.getByRole("heading",{name:"Checkout",exact:true}).first().waitFor();
   await page.getByText("New environment",{exact:true}).first().click();
-  await fill("name","staging");
+  await page.locator('form[action$="/environments"] [name=name]').fill("staging");
   await click("Create environment");
   await page.waitForLoadState("load");
   const routes = ["/home","/projects",project,"/deploy","/applications","/databases","/compose","/servers","/jobs","/account","/git-accounts","/members","/overview"];

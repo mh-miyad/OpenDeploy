@@ -400,14 +400,14 @@ pub fn environment_forms(actor: &Actor, project: &str, id: &str, name: &str, fir
 
 pub fn project_forms(actor: &Actor, id: &str, name: &str, description: &str) -> Html {
     html! {
-        h2 { "Project" }
-        form method="post" action=(format!("/projects/{id}/rename")) {
+        h2 { "Project settings" }
+        form #settings method="post" action=(format!("/projects/{id}/rename")) {
             label { "Name" input name="name" required maxlength="100" value=(name); }
             label { "Description" input name="description" maxlength="500" value=(description); }
             button { "Save" }
         }
         @if actor.may("create_projects") {
-            details {
+            details #duplicate {
                 summary { "Copy the project" }
                 form method="post" action=(format!("/projects/{id}/copy")) {
                     label { "Name of the copy" input name="name" required maxlength="100" value=(format!("{name} (copy)")); }

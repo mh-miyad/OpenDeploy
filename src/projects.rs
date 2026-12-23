@@ -26,18 +26,27 @@ pub async fn list(
 ) -> AppResult<Html> {
     let tags = tags::all(&app, &actor.org_id).await?;
     let rows = sqlx::query(AssertSqlSafe(format!(
-        r#"with svc as ({SERVICES}) select p."projectId", p.name, coalesce(p.description, ''),
-             (select string_agg(e.name, ', ' order by e."createdAt") from environment e where e."projectId" = p."projectId"),
+        r#"with svc as ({SERVICES}), statuses as ({STATUSES}),
+           activity as (select coalesce("applicationId","composeId") as sid,max("createdAt") as last_run
+             from deployment where "applicationId" is not null or "composeId" is not null group by 1)
+           select p."projectId", p.name, coalesce(p.description, ''),count(distinct e."environmentId"),
              array(select t."tagId" from project_tag t where t."projectId" = p."projectId"),
-             (select count(*) from svc join environment e on e."environmentId" = svc."environmentId"
-              where e."projectId" = p."projectId" and ($4::text[] is null or svc.id = any($4)))
-           from project p where p."organizationId" = $1 and ($2::text[] is null or p."projectId" = any($2))
-             and ($3 = '' or exists (select 1 from project_tag t where t."projectId" = p."projectId" and t."tagId" = $3)) order by p."createdAt" desc"#
+             count(svc.id), count(*) filter(where svc.kind='application'),
+             count(*) filter(where svc.kind not in ('application','compose')),
+             count(*) filter(where status='done'),count(*) filter(where status='error'),
+             count(*) filter(where status='running'),coalesce(max(last_run),p."createdAt"),max(last_run) is null
+           from project p left join environment e on e."projectId"=p."projectId"
+             and ($5::text[] is null or e."environmentId"=any($5))
+           left join svc on svc."environmentId"=e."environmentId" and ($4::text[] is null or svc.id=any($4))
+           left join statuses t on t.id=svc.id left join activity on sid=svc.id
+           where p."organizationId" = $1 and ($2::text[] is null or p."projectId" = any($2))
+             and ($3 = '' or exists (select 1 from project_tag t where t."projectId" = p."projectId" and t."tagId" = $3)) group by p."projectId" order by p."createdAt" desc"#
     )))
     .bind(&actor.org_id)
     .bind(actor.projects())
     .bind(&filter.tag)
     .bind(actor.services())
+    .bind(actor.environments())
     .fetch_all(&app.pool)
     .await?;
     Ok(ui::page(
@@ -50,19 +59,58 @@ pub async fn list(
                     @for t in &tags { a href=(format!("/projects?tag={}", t.id)) aria-current=[(t.id == filter.tag).then_some("page")] { (t.label()) } }
                 }
             }
-            @if rows.is_empty() { p.muted { "No projects yet." } } @else {
-                div.grid {
+            @if rows.is_empty() {
+                @if !filter.tag.is_empty() { p { "No matches for this tag. " a href="/projects" { "Clear tag" } } }
+                @else { (ui::empty("folder","No projects yet",if actor.may("create_projects") {"Create a project to group services and environments."} else {"Ask an administrator for project access."})) }
+            } @else {
+                div.bar.browser-tools hidden {
+                    strong data-count role="status" { (rows.len()) " projects" }
+                    input type="search" placeholder="Search projects…" aria-label="Search projects";
+                    select aria-label="Filter projects" {
+                        option value="" { "All projects" }
+                        option value="empty" { "Empty" }
+                        option value="failed" { "With failures" }
+                        option value="deploying" { "Deploying" }
+                        option value="active" { "Deployed" }
+                    }
+                    select aria-label="Sort projects" {
+                        option value="recent" { "Last activity" }
+                        option value="name" { "Name A–Z" }
+                        option value="count" { "Most services" }
+                    }
+                    button.quiet type="button" aria-pressed="false" { (ui::icon("layout-grid")) span { "List view" } }
+                }
+                div.grid.projects {
                     @for r in &rows {
-                        @let (id, name): (String, String) = (r.get(0), r.get(1));
-                        @let services: i64 = r.get(5);
-                        div.tile {
-                            div.tile-head { a href=(format!("/projects/{id}")) { (name) } (ui::icon("folder")) }
-                            p.muted { (r.get::<String, _>(2)) }
+                        @let (id, name): (String,String) = (r.get(0),r.get(1));
+                        @let n = |i:usize|r.get::<i64,_>(i);
+                        @let latest:String = r.get(11);
+                        div.tile data-name=(name) data-recent=(latest) data-count=(n(5))
+                            data-status=(format!("{} {} {} {}",if n(5)==0 {"empty"}else{""},if n(8)>0 {"active"}else{""},if n(9)>0 {"failed"}else{""},if n(10)>0 {"deploying"}else{""})) {
+                            div.tile-head {
+                                (ui::icon("folder"))
+                                a href=(format!("/projects/{id}")) { (name) }
+                                details.popup {
+                                    summary.button.quiet aria-label=(format!("Actions for {name}")) { "•••" }
+                                    div.flyout {
+                                        a href=(format!("/projects/{id}")) { "Open" }
+                                        a href=(format!("/projects/{id}#settings")) { "Edit project" }
+                                        a href=(format!("/projects/{id}#environments")) { "Manage environments" }
+                                        @if actor.may("create_projects") { a href=(format!("/projects/{id}#duplicate")) { "Duplicate" } }
+                                        @if actor.may("delete_projects") { (ui::action(&format!("/projects/{id}/delete"), "Delete", Some(&format!("Delete the project {name}?")), &[])) }
+                                    }
+                                }
+                            }
+                            @if !r.get::<&str,_>(2).is_empty() { p.muted { (r.get::<&str,_>(2)) } }
                             @let own: Vec<String> = r.get(4);
                             @if !own.is_empty() { p { @for t in tags.iter().filter(|t| own.contains(&t.id)) { (t.label()) } } }
+                            div.totals { span { (n(3)) " env" } span { (n(6)) " apps" } span { (n(7)) " DB" } span { (n(5)-n(6)-n(7)) " Compose" } }
                             div.tile-foot {
-                                span.muted { (services) @if services == 1 { " service in " } @else { " services in " } (r.get::<Option<String>, _>(3).unwrap_or_default()) }
-                                @if actor.may("delete_projects") { (ui::action(&format!("/projects/{id}/delete"), "Delete", Some(&format!("Delete the project {name}?")), &[])) }
+                                @if n(8)>0 { span.badge.good { (n(8)) " deployed" } }
+                                @if n(9)>0 { span.badge.bad { (n(9)) " failed" } }
+                                @if n(10)>0 { span.badge.busy { (n(10)) " deploying" } }
+                                @if n(8)+n(9)+n(10)==0 { span.muted { "Idle" } }
+                                time.muted datetime=(latest) { @if r.get::<bool,_>(12) { "Created " } (latest.get(..16).unwrap_or(&latest).replace('T'," ")) " UTC" }
                             }
                         }
                     }
@@ -70,11 +118,12 @@ pub async fn list(
             }
             @if actor.is_admin() { p { a href="/tags" { "Manage tags" } } }
             @if actor.may("create_projects") {
-                h2 { "New project" }
+                h2 { "Create Project" }
                 form method="post" action="/projects" {
-                    label { "Name" input name="name" required maxlength="100"; }
+                    label { "Project name" input name="name" required maxlength="100" placeholder="Storefront"; }
                     label { "Description" input name="description" maxlength="500"; }
-                    button { "Create project" }
+                    label { "Initial environment" input name="initial" required maxlength="100" value="production"; }
+                    button { "Create Project" }
                 }
             }
         },
@@ -85,6 +134,7 @@ pub async fn list(
 pub struct ProjectInput {
     name: String,
     description: String,
+    initial: Option<String>,
 }
 
 pub async fn create(
@@ -92,7 +142,14 @@ pub async fn create(
     actor: Actor,
     Form(input): Form<ProjectInput>,
 ) -> AppResult<Redirect> {
-    let (id, _) = insert(&app, &actor, &input.name, &input.description).await?;
+    let (id, _) = insert_named(
+        &app,
+        &actor,
+        &input.name,
+        &input.description,
+        input.initial.as_deref().unwrap_or("production"),
+    )
+    .await?;
     Ok(Redirect::to(&format!("/projects/{id}")))
 }
 
@@ -103,6 +160,17 @@ pub async fn insert(
     name: &str,
     description: &str,
 ) -> AppResult<(String, String)> {
+    insert_named(app, actor, name, description, "production").await
+}
+
+async fn insert_named(
+    app: &App,
+    actor: &Actor,
+    name: &str,
+    description: &str,
+    initial: &str,
+) -> AppResult<(String, String)> {
+    let initial = clean_name(initial)?;
     let (id, environment, now) = (random(21), random(21), now_iso());
     let mut tx = app.pool.begin().await?;
     sqlx::query(
@@ -118,11 +186,12 @@ pub async fn insert(
     .await?;
     sqlx::query(
         r#"insert into environment ("environmentId", name, "createdAt", "projectId", "isDefault")
-           values ($1, 'production', $2, $3, true)"#,
+           values ($1, $4, $2, $3, true)"#,
     )
     .bind(&environment)
     .bind(&now)
     .bind(&id)
+    .bind(initial)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -185,7 +254,23 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
         r#"with svc as ({SERVICES}), statuses as ({STATUSES})
            select svc.kind, svc.id, svc.name, svc."environmentId", coalesce(t.status, ''),
              svc.id in (select "applicationId" from application where icon <> '' union all select "composeId" from compose where icon <> '')
+             ,coalesce(host.name,'This server'),
+             (select min(host) from domain d where d.enabled and svc.id in (d."applicationId",d."composeId")),
+             (select left(max(d."createdAt"),16) from deployment d where svc.id in (d."applicationId",d."composeId")),
+             info->>'sourceType',
+             case info->>'sourceType'
+              when 'github' then info->>'repository' when 'gitlab' then info->>'gitlabPathNamespace'
+              when 'gitea' then info->>'giteaRepository' when 'bitbucket' then info->>'bitbucketRepository'
+              when 'docker' then info->>'dockerImage'
+              when 'git' then regexp_replace(split_part(info->>'customGitUrl','?',1),'^.*/','') end,
+             case info->>'sourceType' when 'github' then info->>'branch' when 'gitlab' then info->>'gitlabBranch'
+               when 'gitea' then info->>'giteaBranch' when 'bitbucket' then info->>'bitbucketBranch'
+               when 'git' then info->>'customGitBranch' end
            from svc
+           left join application a on a."applicationId"=svc.id and svc.kind='application'
+           left join compose c on c."composeId"=svc.id and svc.kind='compose'
+           cross join lateral (select coalesce(to_jsonb(a),to_jsonb(c)) as info) metadata
+           left join server host on host."serverId"=svc."serverId"
            left join statuses t on t.id = svc.id
            join environment e on e."environmentId" = svc."environmentId"
            where e."projectId" = $1 and ($2::text[] is null or svc.id = any($2)) order by svc.name"#
@@ -202,6 +287,12 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
             name: s.get(2),
             status: s.get(4),
             icon: s.get(5),
+            server: s.get(6),
+            domain: s.get(7),
+            deployed: s.get(8),
+            source: s.get(9),
+            repo: s.get(10),
+            branch: s.get(11),
         })
         .collect()
     };
@@ -224,14 +315,27 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
         &actor,
         project.get(0),
         html! {
+            div.bar {
+                label.switcher hidden { "Environment" select data-environment {
+                    @for e in &environments { option value=(e.get::<&str,_>(0)) { (e.get::<&str,_>(1)) } }
+                } }
+                a.button.quiet href="#settings" { "Project settings" }
+            }
             @for e in &environments {
                 @let (eid, name): (String, String) = (e.get(0), e.get(1));
-                h2 { (name) }
                 @let rows = of_environment(&eid);
-                @if actor.may("create_services") {
-                    div.actions {
-                        @for (url, label) in [("applications", "New application"), ("compose", "New Compose service"), ("databases", "New database")] {
-                            a.button.quiet href=(format!("/{url}?environment={eid}#new")) { (ui::icon("plus")) (label) }
+                section.card data-environment-id=(eid) {
+                div.bar {
+                    h2 { (name) " " span.muted { (rows.len()) " services" } }
+                    @if actor.may("create_services") {
+                        details.popup {
+                            summary.button { (ui::icon("plus")) "Create Service" }
+                            div.flyout {
+                                @for (url,label) in [("applications","Application"),("databases","Database"),("compose","Docker Compose"),("applications?source=docker","Docker Image"),("templates","Template"),("deploy","Deploy Git Repository")] {
+                                    @let separator = if url.contains('?') {'&'} else {'?'};
+                                    a href=(format!("/{url}{separator}environment={eid}#new")) { (label) }
+                                }
+                            }
                         }
                     }
                 }
@@ -241,7 +345,10 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
                         (ui::action(&format!("/projects/{id}/environments/delete"), "Delete environment", Some(&format!("Delete the environment {name}?")), &[("id", &eid)]))
                     }
                 }
+                }
             }
+            div #environments {
+            h2 { "Manage environments" }
             @for e in &environments { @if !e.get::<bool, _>(3) || actor.may("create_environments") { (copies::environment_forms(&actor, &id, e.get(0), e.get(1), e.get(3))) } }
             @if actor.may("create_environments") {
                 details {
@@ -251,6 +358,7 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
                         button { "Create environment" }
                     }
                 }
+            }
             }
             @if !tags.is_empty() {
                 h2 { "Tags" }
@@ -358,7 +466,9 @@ pub async fn create_environment(
     actor
         .created(&app, Created::Environment, &environment)
         .await?;
-    Ok(Redirect::to(&format!("/projects/{id}")))
+    Ok(Redirect::to(&format!(
+        "/projects/{id}?environment={environment}"
+    )))
 }
 
 #[derive(Deserialize)]

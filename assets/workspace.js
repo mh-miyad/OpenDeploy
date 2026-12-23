@@ -261,3 +261,62 @@ for (const code of all("[data-copy]")) {
 	const copy = control("Copy",()=>copyText(copy,code.textContent));
 	code.after(copy);
 }
+
+const tools = one(".browser-tools");
+if (tools) {
+	tools.hidden = false;
+	const grid = one(".projects");
+	const cards = [...grid.children];
+	const [filter,sort] = all("select",tools);
+	const search = one("input",tools);
+	const apply = () => {
+		let visible = 0;
+		const key = sort.value;
+		cards.sort(({dataset:a},{dataset:b})=> key === "name" ? a.name.localeCompare(b.name) :
+			key === "count" ? b.count-a.count : b.recent.localeCompare(a.recent));
+		for (const card of cards) {
+			card.hidden = !card.dataset.status.includes(filter.value) ||
+				!card.textContent.toLowerCase().includes(search.value.toLowerCase().trim());
+			if (!card.hidden) visible++;
+		}
+		one("[data-count]",tools).textContent = visible ? visible+" of "+cards.length+" projects" : "No matches";
+		grid.replaceChildren(...cards);
+		const list = localStorage.projectView === "list";
+		grid.classList.toggle("rows",list);
+		one("button",tools).ariaPressed = String(list);
+		one("button span",tools).textContent = list ? "Grid view" : "List view";
+	};
+	one("button",tools).onclick = () => {
+		localStorage.projectView = localStorage.projectView === "list" ? "grid" : "list";
+		apply();
+	};
+	tools.oninput = apply;
+	apply();
+}
+const environment = one("[data-environment]");
+if (environment?.options.length) {
+	const url = new URL(location.href);
+	const choice = url.searchParams.get("environment");
+	if ([...environment.options].some(o=>o.value === choice)) environment.value = choice;
+	environment.parentElement.hidden = false;
+	const select = () => {
+		for (const panel of all("[data-environment-id]")) panel.hidden = panel.dataset.environmentId !== environment.value;
+	};
+	environment.onchange = () => {
+		url.searchParams.set("environment",environment.value);
+		url.hash = "";
+		history.replaceState(null,"",url);
+		select();
+	};
+	select();
+}
+if (location.hash === "#duplicate" && one("#duplicate")) one("#duplicate").open = true;
+if (location.pathname.startsWith("/templates")) {
+	const id = new URLSearchParams(location.search).get("environment");
+	if (id) {
+		for (const link of all('main a[href^="/templates/"]')) link.search = new URLSearchParams({environment:id});
+		const picker = one('main select[name=environment]');
+		if (picker && [...picker.options].some(o=>o.value===id)) picker.value = id;
+		one('main form[method=get]')?.append(element("input",{type:"hidden",name:"environment",value:id}));
+	}
+}
