@@ -106,6 +106,12 @@ function str(v: unknown): string {
   return "";
 }
 
+function domainRows(fields: Fields): Record<string, unknown>[] {
+  const raw = fields.domains;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((d): d is Record<string, unknown> => typeof d === "object" && d !== null);
+}
+
 // The catalog and choose endpoints key accounts by their kind-specific id
 // (githubId, gitlabId, ...), which /api/settings/git-accounts exposes as `id`.
 function accountId(a: AnyRecord): string {
@@ -339,6 +345,15 @@ export function ServiceComposePage() {
   const branchAbort = useRef<AbortController | null>(null);
   const pickerAccountRef = useRef(pickerAccount);
   pickerAccountRef.current = pickerAccount;
+  const [domainHost, setDomainHost] = useState("");
+  const [domainPort, setDomainPort] = useState("3000");
+  const [domainHttps, setDomainHttps] = useState("letsencrypt");
+  const [domainPath, setDomainPath] = useState("/");
+  const [domainInternal, setDomainInternal] = useState("/");
+  const [domainService, setDomainService] = useState("");
+  const [domainStrip, setDomainStrip] = useState(false);
+  const [domainBusy, setDomainBusy] = useState("");
+  const [domainMsg, setDomainMsg] = useState("");
 
   const loadRepos = useCallback((q: string, immediate = false) => {
     const run = async () => {
@@ -505,6 +520,7 @@ export function ServiceComposePage() {
   const isGitProviderSource =
     sourceType === "git" || (GIT_PROVIDER_KINDS as readonly string[]).includes(sourceType);
   const networks = joinedNetworks(fields);
+  const domains = domainRows(fields);
   const isolationMode = fieldBool(fields, "isolatedDeployment")
     ? "Yes, with a network of its own"
     : fieldBool(fields, "randomize")
@@ -552,6 +568,48 @@ export function ServiceComposePage() {
     body.set("folder", pickerFolder.trim());
     if (pickerSubmodules) body.set("submodules", "yes");
     await post(`${base}/repository`, body);
+  };
+
+  const addDomain = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (domainBusy) return;
+    setDomainBusy("add");
+    setDomainMsg("");
+    const body = new URLSearchParams({
+      service: domainService.trim(),
+      host: domainHost.trim(),
+      port: domainPort.trim() || "3000",
+      https: domainHttps,
+      path: domainPath.trim() || "/",
+      internal: domainInternal.trim() || "/",
+    });
+    if (domainStrip) body.set("strip", "yes");
+    try {
+      const res = await apiPost(`${base}/domains`, body);
+      if (!res.ok || res.url.includes("/login")) throw new Error("failed");
+      setDomainMsg("Domain added.");
+      void queryClient.invalidateQueries({ queryKey: ["service-compose", id] });
+    } catch {
+      setDomainMsg("Could not add this domain. Check the service name and retry.");
+    } finally {
+      setDomainBusy("");
+    }
+  };
+
+  const deleteDomain = async (domainId: string) => {
+    if (domainBusy) return;
+    setDomainBusy(domainId);
+    setDomainMsg("");
+    try {
+      const res = await apiPost(`${base}/domains/${domainId}/delete`, new URLSearchParams());
+      if (!res.ok || res.url.includes("/login")) throw new Error("failed");
+      setDomainMsg("Domain deleted.");
+      void queryClient.invalidateQueries({ queryKey: ["service-compose", id] });
+    } catch {
+      setDomainMsg("Could not delete this domain. Try again.");
+    } finally {
+      setDomainBusy("");
+    }
   };
 
   const providerButton = (value: string, label: string) => (
@@ -939,18 +997,185 @@ export function ServiceComposePage() {
         </TabsContent>
 
         <TabsContent value="domains">
-          <LinkOutCard
-            title="Domains"
-            description="Attach domains to a service in the Compose file and point them at a port."
-            href={`${base}#domains`}
-          />
+          <div className="flex flex-col gap-4 pt-2.5">
+            <Card>
+              <CardHeader>
+                <CardTitle>Domains</CardTitle>
+                <CardDescription>
+                  Public addresses that route traffic to a service in the Compose file. Leave the domain empty for a free test address.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                {domains.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No domains yet.</p>
+                ) : (
+                  <ul className="flex flex-col gap-3">
+                    {domains.map((d) => {
+                      const domainId = str(d.domainId);
+                      const host = str(d.host);
+                      const path = str(d.path) || "/";
+                      const https = d.https === true;
+                      return (
+                        <li
+                          key={domainId || host}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-4 py-3"
+                        >
+                          <div className="min-w-0">
+                            <a
+                              href={`${https ? "https" : "http"}://${host}${path}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-sm font-medium break-all hover:underline"
+                            >
+                              {host}
+                              {path === "/" ? "" : path.replace(/\/$/, "")}
+                            </a>
+                            <p className="text-sm text-muted-foreground">
+                              Service {str(d.serviceName) || "—"} · Port {str(d.port) || "—"} · {https ? "HTTPS" : "HTTP only"} ·{" "}
+                              {d.enabled === false ? "Off" : "Active"}
+                            </p>
+                          </div>
+                          {domainId && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={domainBusy !== ""}
+                              onClick={() => void deleteDomain(domainId)}
+                            >
+                              {domainBusy === domainId ? (
+                                <Loader2 className="size-4 animate-spin" />
+                              ) : (
+                                <Trash2 className="size-4" />
+                              )}
+                              Delete
+                            </Button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+
+                <form onSubmit={addDomain} className="flex flex-col gap-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1.5 text-sm font-medium">
+                      Service name in the Compose file
+                      <Input
+                        name="service"
+                        required
+                        value={domainService}
+                        onChange={(e) => setDomainService(e.target.value)}
+                        autoCapitalize="off"
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={domainBusy !== ""}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-sm font-medium">
+                      Domain
+                      <Input
+                        name="host"
+                        value={domainHost}
+                        onChange={(e) => setDomainHost(e.target.value)}
+                        autoCapitalize="off"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="shop.example.com"
+                        disabled={domainBusy !== ""}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-sm font-medium">
+                      Container port
+                      <Input
+                        name="port"
+                        type="number"
+                        min={1}
+                        max={65535}
+                        required
+                        value={domainPort}
+                        onChange={(e) => setDomainPort(e.target.value)}
+                        disabled={domainBusy !== ""}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-sm font-medium">
+                      HTTPS
+                      <select
+                        name="https"
+                        aria-label="HTTPS"
+                        value={domainHttps}
+                        onChange={(e) => setDomainHttps(e.target.value)}
+                        disabled={domainBusy !== ""}
+                        className={SELECT_CLS}
+                      >
+                        <option value="letsencrypt">Free certificate from Let&apos;s Encrypt</option>
+                        <option value="own">My own certificate</option>
+                        <option value="off">Off, only HTTP</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-sm font-medium">
+                      Only answer under this path
+                      <Input
+                        name="path"
+                        value={domainPath}
+                        onChange={(e) => setDomainPath(e.target.value)}
+                        autoCapitalize="off"
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={domainBusy !== ""}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-sm font-medium">
+                      Path inside the application
+                      <Input
+                        name="internal"
+                        value={domainInternal}
+                        onChange={(e) => setDomainInternal(e.target.value)}
+                        autoCapitalize="off"
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={domainBusy !== ""}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-sm font-medium">Remove that path before the application sees it</span>
+                    <Switch
+                      aria-label="Remove that path before the application sees it"
+                      checked={domainStrip}
+                      disabled={domainBusy !== ""}
+                      onCheckedChange={setDomainStrip}
+                    />
+                  </div>
+
+                  {domainMsg && (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      {domainMsg}
+                    </p>
+                  )}
+
+                  <div>
+                    <Button type="submit" disabled={domainBusy !== ""}>
+                      {domainBusy === "add" ? <Loader2 className="size-4 animate-spin" /> : null}
+                      Add domain
+                    </Button>
+                  </div>
+                </form>
+
+                <a href={`${base}#domains`} className="text-sm text-muted-foreground underline-offset-4 hover:underline">
+                  Edit, check DNS and turn domains off in the classic UI
+                </a>
+              </CardContent>
+            </Card>
+          </div>
         </TabsContent>
 
         <TabsContent value="deployments">
           <LinkOutCard
             title="Deployments"
-            description="See the deployments of this service, their versions and logs."
-            href={`${base}#deployments`}
+            description="Deployment jobs for all services. Search deployments by this service's name."
+            href="/jobs"
+            cta="Open deployments"
           />
         </TabsContent>
 
@@ -958,7 +1183,8 @@ export function ServiceComposePage() {
           <LinkOutCard
             title="Logs"
             description="Read the logs of the containers of this service."
-            href={`${base}/logs`}
+            href={`/logs/service/compose/${data.id || id}`}
+            cta="Open logs"
           />
         </TabsContent>
 
@@ -977,7 +1203,8 @@ export function ServiceComposePage() {
           <LinkOutCard
             title="Monitoring"
             description="CPU, memory and network usage of the containers of this service."
-            href={`${base}/monitoring`}
+            href={`/monitoring/service/compose/${data.id || id}`}
+            cta="Open monitoring"
           />
         </TabsContent>
 

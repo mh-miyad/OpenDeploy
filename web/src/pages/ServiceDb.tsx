@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowUpRight, Database, Loader2, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { PageFrame } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -145,6 +146,72 @@ function formatCpu(fields: Fields): string {
   return `${Number.isInteger(cores) ? cores : Number(cores.toFixed(3))} cores`;
 }
 
+const DEFAULT_IMAGE: Record<string, string> = {
+  postgres: "postgres:18",
+  mysql: "mysql:8",
+  mariadb: "mariadb:11",
+  mongo: "mongo:8",
+  redis: "redis:8",
+  libsql: "ghcr.io/tursodatabase/libsql-server:v0.24.32",
+};
+
+function mbInput(fields: Fields, key: string): string {
+  const bytes = fieldNum(fields, key);
+  if (bytes === undefined) return "";
+  const mb = bytes / (1024 * 1024);
+  return Number.isInteger(mb) ? String(mb) : String(Number(mb.toFixed(2)));
+}
+
+function coresInput(fields: Fields, key: string): string {
+  const nano = fieldNum(fields, key);
+  if (nano === undefined) return "";
+  const cores = nano / 1e9;
+  return Number.isInteger(cores) ? String(cores) : String(Number(cores.toFixed(3)));
+}
+
+function argsText(fields: Fields): string {
+  const args = fields.args;
+  if (Array.isArray(args)) return args.map(String).join("\n");
+  return fieldStr(fields, "args");
+}
+
+function stringList(fields: Fields, key: string): string[] {
+  const value = fields[key];
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) =>
+    typeof item === "string" || typeof item === "number" ? [String(item)] : []
+  );
+}
+
+interface OverlayNetwork {
+  id: string;
+  name: string;
+}
+
+function overlayNetworks(data: unknown): OverlayNetwork[] {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return [];
+  const rows = (data as Record<string, unknown>).items;
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((row) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return [];
+    const record = row as Record<string, unknown>;
+    if (record.overlay !== true && record.driver !== "overlay") return [];
+    const id =
+      typeof record.id === "string"
+        ? record.id
+        : typeof record.networkId === "string"
+          ? record.networkId
+          : "";
+    const name = typeof record.name === "string" ? record.name : "";
+    return id && name ? [{ id, name }] : [];
+  });
+}
+
+const TEXTAREA_CLS =
+  "min-h-40 w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30";
+const SELECT_CLS =
+  "h-10 w-full rounded-md border border-input bg-transparent px-3 text-sm dark:bg-input/30";
+
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b py-3 text-sm last:border-b-0">
@@ -195,7 +262,7 @@ function LinkOutCard({
         <CardContent className="flex flex-col items-start gap-3">
           <Button asChild variant="outline">
             <a href={href}>
-              Open in the classic UI
+              Open in classic UI
               <ArrowUpRight className="size-4" />
             </a>
           </Button>
@@ -207,10 +274,17 @@ function LinkOutCard({
 
 export function ServiceDbPage() {
   const { kind, id } = useParams({ from: "/services/database/$kind/$id" });
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data, isPending } = useQuery({
     queryKey: ["service-db", kind, id],
     queryFn: () => apiGet(`/api/services/${kind}/${id}`) as Promise<ServiceDbDetail>,
+  });
+  const serverIdForNetworks = data?.serverId ?? "";
+  const { data: networksData, isPending: networksPending } = useQuery({
+    queryKey: ["server-networks-for-db", serverIdForNetworks],
+    queryFn: () => apiGet(`/api/servers/${serverIdForNetworks}/networks`),
+    enabled: !!serverIdForNetworks,
   });
   const [tab, setTab] = useState("general");
   const [envText, setEnvText] = useState("");
@@ -218,11 +292,39 @@ export function ServiceDbPage() {
   const [newPassword, setNewPassword] = useState("");
   const [rootPassword, setRootPassword] = useState(false);
   const [pwBusy, setPwBusy] = useState(false);
+  const [resImage, setResImage] = useState("");
+  const [resMemory, setResMemory] = useState("");
+  const [resMemoryKept, setResMemoryKept] = useState("");
+  const [resCpu, setResCpu] = useState("");
+  const [resCpuKept, setResCpuKept] = useState("");
+  const [resCommand, setResCommand] = useState("");
+  const [resArgs, setResArgs] = useState("");
+  const [resBusy, setResBusy] = useState(false);
+  const [mountKind, setMountKind] = useState("volume");
+  const [mountSource, setMountSource] = useState("");
+  const [mountTarget, setMountTarget] = useState("");
+  const [mountContent, setMountContent] = useState("");
+  const [mountBusy, setMountBusy] = useState(false);
+  const [selectedNetworks, setSelectedNetworks] = useState<string[]>([]);
+  const [detachShared, setDetachShared] = useState(false);
+  const [netBusy, setNetBusy] = useState(false);
+  const [actionBusy, setActionBusy] = useState("");
+  const [deleteVolumes, setDeleteVolumes] = useState(false);
 
   useEffect(() => {
     if (!data) return;
-    setEnvText(fieldStr(data.fields ?? {}, "env") || data.env || "");
-  }, [data]);
+    const f = data.fields ?? {};
+    setEnvText(fieldStr(f, "env") || data.env || "");
+    setResImage(fieldStr(f, "dockerImage") || DEFAULT_IMAGE[kind] || "");
+    setResMemory(mbInput(f, "memoryLimit"));
+    setResMemoryKept(mbInput(f, "memoryReservation"));
+    setResCpu(coresInput(f, "cpuLimit"));
+    setResCpuKept(coresInput(f, "cpuReservation"));
+    setResCommand(fieldStr(f, "command"));
+    setResArgs(argsText(f));
+    setSelectedNetworks(stringList(f, "networkIds"));
+    setDetachShared(f.detachDokployNetwork === true);
+  }, [data, kind]);
 
   if (isPending || !data) {
     return (
@@ -290,6 +392,96 @@ export function ServiceDbPage() {
       setRootPassword(false);
       void queryClient.invalidateQueries({ queryKey: ["service-db", kind, id] });
     }
+  };
+
+  const networks = overlayNetworks(networksData);
+
+  async function postAndToast(path: string, body: URLSearchParams, success: string): Promise<boolean> {
+    try {
+      const res = await apiPost(path, body);
+      if (!res.ok || res.url.includes("/login")) throw new Error(`Request failed (${res.status})`);
+      toast(success);
+      return true;
+    } catch {
+      toast.error("Something went wrong. Please try again.");
+      return false;
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: ["service-db", kind, id] });
+    }
+  }
+
+  const saveResources = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (
+      !window.confirm(
+        "Save and restart this database? A newer version may change its files so that the old version cannot read them anymore. Make a backup first when you change the image."
+      )
+    ) {
+      return;
+    }
+    setResBusy(true);
+    await postAndToast(
+      `${base}/resources`,
+      new URLSearchParams({
+        image: resImage,
+        memory: resMemory,
+        memory_kept: resMemoryKept,
+        cpu: resCpu,
+        cpu_kept: resCpuKept,
+        command: resCommand,
+        args: resArgs,
+      }),
+      "Resources saved"
+    );
+    setResBusy(false);
+  };
+
+  const addMount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMountBusy(true);
+    const done = await postAndToast(
+      `${base}/mounts`,
+      new URLSearchParams({
+        kind: mountKind,
+        source: mountSource,
+        target: mountTarget,
+        content: mountKind === "file" ? mountContent : "",
+      }),
+      "Storage added"
+    );
+    setMountBusy(false);
+    if (done) {
+      setMountSource("");
+      setMountTarget("");
+      setMountContent("");
+    }
+  };
+
+  const saveNetworks = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const body = new URLSearchParams();
+    for (const networkId of selectedNetworks) body.append("network", networkId);
+    if (detachShared) body.append("detach", "yes");
+    setNetBusy(true);
+    await postAndToast(`${base}/networks`, body, "Networks saved");
+    setNetBusy(false);
+  };
+
+  const runDangerAction = async (name: string, path: string, success: string, confirmMsg?: string) => {
+    if (confirmMsg && !window.confirm(confirmMsg)) return;
+    setActionBusy(name);
+    await postAndToast(path, new URLSearchParams(), success);
+    setActionBusy("");
+  };
+
+  const deleteDb = async () => {
+    if (!window.confirm(`Delete the database ${data.name}?`)) return;
+    const body = new URLSearchParams();
+    if (deleteVolumes) body.set("volumes", "yes");
+    setActionBusy("delete");
+    const done = await postAndToast(`${base}/delete`, body, "Database deleted");
+    setActionBusy("");
+    if (done) void navigate({ to: "/projects" });
   };
 
   return (
@@ -480,53 +672,246 @@ export function ServiceDbPage() {
             <Card>
               <CardHeader>
                 <CardTitle>Resources</CardTitle>
+                <CardDescription>
+                  Memory limit now: {formatMemory(fields)}. CPU limit now: {formatCpu(fields)}.
+                  Saving restarts this database.
+                </CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-col gap-3">
-                <dl>
-                  <Fact label="Memory limit">{formatMemory(fields)}</Fact>
-                  <Fact label="CPU limit">{formatCpu(fields)}</Fact>
-                </dl>
-                <Button asChild variant="outline" size="sm" className="w-fit">
-                  <a href={`${base}#advanced`}>Edit resources</a>
-                </Button>
+              <CardContent>
+                <form onSubmit={saveResources} className="flex max-w-xl flex-col gap-3">
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    Image
+                    <Input
+                      name="image"
+                      required
+                      autoCapitalize="off"
+                      value={resImage}
+                      onChange={(e) => setResImage(e.target.value)}
+                    />
+                  </label>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1.5 text-sm font-medium">
+                      Memory limit in MB (empty for none)
+                      <Input
+                        name="memory"
+                        type="number"
+                        min="6"
+                        value={resMemory}
+                        onChange={(e) => setResMemory(e.target.value)}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-sm font-medium">
+                      CPU limit in cores (empty for none)
+                      <Input
+                        name="cpu"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={resCpu}
+                        onChange={(e) => setResCpu(e.target.value)}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-sm font-medium">
+                      Memory kept free for this service in MB
+                      <Input
+                        name="memory_kept"
+                        type="number"
+                        min="6"
+                        value={resMemoryKept}
+                        onChange={(e) => setResMemoryKept(e.target.value)}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1.5 text-sm font-medium">
+                      Cores kept free for this service
+                      <Input
+                        name="cpu_kept"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={resCpuKept}
+                        onChange={(e) => setResCpuKept(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    Start command (empty for the image&apos;s own)
+                    <Input
+                      name="command"
+                      autoCapitalize="off"
+                      value={resCommand}
+                      onChange={(e) => setResCommand(e.target.value)}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    Arguments, one per line
+                    <textarea
+                      name="args"
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      rows={4}
+                      value={resArgs}
+                      onChange={(e) => setResArgs(e.target.value)}
+                      className={TEXTAREA_CLS}
+                    />
+                  </label>
+                  <div>
+                    <Button type="submit" disabled={resBusy}>
+                      Save and redeploy
+                    </Button>
+                  </div>
+                </form>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader>
                 <CardTitle>Storage</CardTitle>
-                <CardDescription>Volumes, folders and files mounted into this database.</CardDescription>
+                <CardDescription>
+                  Volumes, folders and files mounted into this database. Changes take effect with
+                  the next deployment.
+                </CardDescription>
               </CardHeader>
-              <CardContent>
-                <Button asChild variant="outline" size="sm" className="w-fit">
-                  <a href={`${base}#advanced`}>Manage mounts</a>
-                </Button>
+              <CardContent className="flex flex-col gap-4">
+                <form onSubmit={addMount} className="flex max-w-xl flex-col gap-3">
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    Type
+                    <select
+                      name="kind"
+                      value={mountKind}
+                      onChange={(e) => setMountKind(e.target.value)}
+                      className={SELECT_CLS}
+                    >
+                      <option value="volume">Docker volume</option>
+                      <option value="bind">Folder on the server</option>
+                      <option value="file">File with the content below</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    Volume name, server folder or file name
+                    <Input
+                      name="source"
+                      required
+                      autoCapitalize="off"
+                      value={mountSource}
+                      onChange={(e) => setMountSource(e.target.value)}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    Path in the container
+                    <Input
+                      name="target"
+                      required
+                      autoCapitalize="off"
+                      placeholder="/data"
+                      value={mountTarget}
+                      onChange={(e) => setMountTarget(e.target.value)}
+                    />
+                  </label>
+                  {mountKind === "file" && (
+                    <label className="flex flex-col gap-1.5 text-sm font-medium">
+                      File content
+                      <textarea
+                        name="content"
+                        spellCheck={false}
+                        autoCapitalize="off"
+                        rows={6}
+                        value={mountContent}
+                        onChange={(e) => setMountContent(e.target.value)}
+                        className={TEXTAREA_CLS}
+                      />
+                    </label>
+                  )}
+                  <div>
+                    <Button type="submit" disabled={mountBusy}>
+                      Add storage
+                    </Button>
+                  </div>
+                </form>
+                <div className="flex flex-col items-start gap-2 border-t pt-3">
+                  <p className="text-sm text-muted-foreground">
+                    Existing mounts can be changed or detached in the classic UI.
+                  </p>
+                  <Button asChild variant="outline" size="sm" className="w-fit">
+                    <a href={`${base}#advanced`}>
+                      Open in classic UI
+                      <ArrowUpRight className="size-4" />
+                    </a>
+                  </Button>
+                </div>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader>
                 <CardTitle>Networks</CardTitle>
-                <CardDescription>Docker networks this database is attached to.</CardDescription>
+                <CardDescription>
+                  Docker networks this database is attached to. Networks take effect with the next
+                  deployment.
+                </CardDescription>
               </CardHeader>
-              <CardContent>
-                <Button asChild variant="outline" size="sm" className="w-fit">
-                  <a href={`${base}#advanced`}>Manage networks</a>
-                </Button>
+              <CardContent className="flex flex-col items-start gap-3">
+                {!serverIdForNetworks || (!networksPending && networks.length === 0) ? (
+                  <>
+                    <p className="text-sm text-muted-foreground">
+                      No overlay networks are available here.
+                    </p>
+                    <Button asChild variant="outline" size="sm" className="w-fit">
+                      <a href={`${base}#advanced`}>
+                        Open in classic UI
+                        <ArrowUpRight className="size-4" />
+                      </a>
+                    </Button>
+                  </>
+                ) : networksPending ? (
+                  <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                    Loading networks...
+                    <Loader2 className="size-4 animate-spin" />
+                  </p>
+                ) : (
+                  <form onSubmit={saveNetworks} className="flex w-full max-w-xl flex-col gap-3">
+                    {networks.map((network) => (
+                      <label key={network.id} className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          name="network"
+                          value={network.id}
+                          checked={selectedNetworks.includes(network.id)}
+                          onChange={(e) =>
+                            setSelectedNetworks((current) =>
+                              e.target.checked
+                                ? [...current, network.id]
+                                : current.filter((id) => id !== network.id)
+                            )
+                          }
+                        />
+                        {network.name}
+                      </label>
+                    ))}
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        name="detach"
+                        checked={detachShared}
+                        onChange={(e) => setDetachShared(e.target.checked)}
+                      />
+                      Leave the shared network. Domains and other services then no longer reach
+                      it.
+                    </label>
+                    <div>
+                      <Button type="submit" disabled={netBusy}>
+                        Save networks
+                      </Button>
+                    </div>
+                  </form>
+                )}
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader>
-                <CardTitle>Name and place</CardTitle>
-                <CardDescription>Rename this database or move it to another project.</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Button asChild variant="outline" size="sm" className="w-fit">
-                  <a href={base}>Name and place in the classic UI</a>
-                </Button>
-              </CardContent>
-            </Card>
+            <LinkOutCard
+              title="Name and place"
+              description="Rename this database or move it to another project."
+              href={base}
+            />
 
             <Card className="border-destructive/30">
               <CardHeader>
@@ -534,26 +919,117 @@ export function ServiceDbPage() {
               </CardHeader>
               <CardContent className="flex flex-col gap-5">
                 <div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={actionBusy !== ""}
+                      onClick={() =>
+                        void runDangerAction(
+                          "deploy",
+                          `${base}/deploy`,
+                          data.status === "done" ? "Redeploy started" : "Database started",
+                          data.status === "done"
+                            ? "Redeploy? The database is offline for a few seconds."
+                            : undefined
+                        )
+                      }
+                    >
+                      {actionBusy === "deploy" && <Loader2 className="size-4 animate-spin" />}
+                      {data.status === "done" ? "Redeploy" : "Start"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={actionBusy !== ""}
+                      onClick={() =>
+                        void runDangerAction(
+                          "restart",
+                          `${base}/restart`,
+                          "Restart started",
+                          "Restart this database? Applications lose their connections for a moment."
+                        )
+                      }
+                    >
+                      {actionBusy === "restart" && <Loader2 className="size-4 animate-spin" />}
+                      Restart
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={actionBusy !== ""}
+                      onClick={() =>
+                        void runDangerAction(
+                          "stop",
+                          `${base}/stop`,
+                          "Database stopped",
+                          "Stop this database? Its data is kept."
+                        )
+                      }
+                    >
+                      {actionBusy === "stop" && <Loader2 className="size-4 animate-spin" />}
+                      Stop
+                    </Button>
+                  </div>
+                </div>
+                <div>
                   <h3 className="text-sm font-medium">Start again empty</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
                     Deletes all data of this database for good and creates it again with the same
                     settings.
                   </p>
-                  <Button asChild variant="destructive" size="sm" className="mt-3">
-                    <a href={`${base}#advanced`}>Delete the data</a>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    className="mt-3"
+                    disabled={actionBusy !== ""}
+                    onClick={() =>
+                      void runDangerAction(
+                        "rebuild",
+                        `${base}/rebuild`,
+                        "Rebuilding started",
+                        `Delete all data of ${data.name}? This cannot be undone.`
+                      )
+                    }
+                  >
+                    {actionBusy === "rebuild" && <Loader2 className="size-4 animate-spin" />}
+                    Delete the data
                   </Button>
                 </div>
                 <div>
                   <h3 className="text-sm font-medium">Delete</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Delete this database in the classic UI.
+                    Deletes this database. Its data volumes are kept unless you choose otherwise.
                   </p>
-                  <Button asChild variant="destructive" size="sm" className="mt-3">
-                    <a href={`${base}#advanced`}>
-                      <Trash2 className="size-4" />
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void deleteDb();
+                    }}
+                    className="mt-3 flex flex-col items-start gap-3"
+                  >
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        name="volumes"
+                        value="yes"
+                        checked={deleteVolumes}
+                        onChange={(e) => setDeleteVolumes(e.target.checked)}
+                      />
+                      Also delete its data for good
+                    </label>
+                    <Button type="submit" variant="destructive" size="sm" disabled={actionBusy !== ""}>
+                      {actionBusy === "delete" ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="size-4" />
+                      )}
                       Delete database
-                    </a>
-                  </Button>
+                    </Button>
+                  </form>
                 </div>
               </CardContent>
             </Card>

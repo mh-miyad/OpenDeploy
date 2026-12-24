@@ -228,23 +228,15 @@ const LINK_TABS: {
   title: string;
   description: string;
   cta: string;
-  path: (base: string, spaBase: string) => string;
+  path: (base: string, spaBase: string, id: string) => string;
 }[] = [
-  {
-    value: "domains",
-    label: "Domains",
-    title: "Domains",
-    description: "Public addresses that route traffic to this application.",
-    cta: "Open domains",
-    path: (base: string) => `${base}/domains`,
-  },
   {
     value: "deployments",
     label: "Deployments",
     title: "Deployments",
-    description: "Deployment history for this application, with status and logs.",
+    description: "Deployment jobs for all services. Search deployments by this application's name.",
     cta: "Open deployments",
-    path: (base: string) => base,
+    path: () => "/jobs",
   },
   {
     value: "preview-deployments",
@@ -260,7 +252,7 @@ const LINK_TABS: {
     title: "Logs",
     description: "Runtime logs of this application's containers.",
     cta: "Open logs",
-    path: (base: string) => `${base}/logs`,
+    path: (_base: string, _spaBase: string, id: string) => `/logs/service/application/${id}`,
   },
   {
     value: "patches",
@@ -276,7 +268,7 @@ const LINK_TABS: {
     title: "Monitoring",
     description: "CPU, memory and network charts for this application.",
     cta: "Open monitoring",
-    path: (base: string) => `${base}/monitoring`,
+    path: (_base: string, _spaBase: string, id: string) => `/monitoring/service/application/${id}`,
   },
 ];
 
@@ -821,6 +813,12 @@ export function ServiceAppPage() {
   const [envText, setEnvText] = useState<string | null>(null);
   const [nameText, setNameText] = useState<string | null>(null);
   const [descriptionText, setDescriptionText] = useState<string | null>(null);
+  const [domainHost, setDomainHost] = useState("");
+  const [domainPort, setDomainPort] = useState("3000");
+  const [domainHttps, setDomainHttps] = useState("letsencrypt");
+  const [domainPath, setDomainPath] = useState("/");
+  const [domainInternal, setDomainInternal] = useState("/");
+  const [domainStrip, setDomainStrip] = useState(false);
 
   if (isPending) {
     return (
@@ -860,6 +858,9 @@ export function ServiceAppPage() {
     .map(String)
     .join(", ");
   const networkIds = fieldList(fields, "networkIds").map(String).join(", ");
+  const domains = fieldList(fields, "domains").filter(
+    (d): d is Record<string, unknown> => typeof d === "object" && d !== null
+  );
 
   async function act(name: string, path: string, entries: [string, string][], success: string) {
     setBusy(name);
@@ -946,6 +947,7 @@ export function ServiceAppPage() {
         <TabsList>
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="environment">Environment</TabsTrigger>
+          <TabsTrigger value="domains">Domains</TabsTrigger>
           {LINK_TABS.map((t) => (
             <TabsTrigger key={t.value} value={t.value}>
               {t.label}
@@ -1120,9 +1122,177 @@ export function ServiceAppPage() {
           </SectionCard>
         </TabsContent>
 
+        <TabsContent value="domains" className="flex flex-col gap-6">
+          <SectionCard
+            title="Domains"
+            description="Public addresses that route traffic to this application. Leave the domain empty for a free test address."
+          >
+            <div className="flex flex-col gap-4">
+              {domains.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No domains yet.</p>
+              ) : (
+                <ul className="flex flex-col gap-3">
+                  {domains.map((d) => {
+                    const domainId = fieldText(d, "domainId");
+                    const enabled = fieldFlag(d, "enabled");
+                    const https = fieldFlag(d, "https");
+                    const host = fieldText(d, "host");
+                    const path = fieldText(d, "path") || "/";
+                    return (
+                      <li
+                        key={domainId || host}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-4 py-3"
+                      >
+                        <div className="min-w-0">
+                          <a
+                            href={`${https ? "https" : "http"}://${host}${path}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-sm font-medium break-all hover:underline"
+                          >
+                            {host}
+                            {path === "/" ? "" : path.replace(/\/$/, "")}
+                          </a>
+                          <p className="text-sm text-muted-foreground">
+                            Port {fieldDisplay(d, "port")} · {https ? "HTTPS" : "HTTP only"} · {enabled ? "Active" : "Off"}
+                          </p>
+                        </div>
+                        {domainId && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busy !== ""}
+                            onClick={() =>
+                              void act(`domain-${domainId}`, `${base}/domains/${domainId}/delete`, [], "Domain deleted")
+                            }
+                          >
+                            {busy === `domain-${domainId}` ? (
+                              <Loader2 className="size-4 animate-spin" />
+                            ) : (
+                              <Trash2 className="size-4" />
+                            )}
+                            Delete
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              <form
+                method="post"
+                action={`${base}/domains`}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const entries: [string, string][] = [
+                    ["host", domainHost.trim()],
+                    ["port", domainPort.trim() || "3000"],
+                    ["https", domainHttps],
+                    ["path", domainPath.trim() || "/"],
+                    ["internal", domainInternal.trim() || "/"],
+                  ];
+                  if (domainStrip) entries.push(["strip", "yes"]);
+                  void act("domain-add", `${base}/domains`, entries, "Domain added");
+                }}
+                className="flex flex-col gap-4"
+              >
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    Domain
+                    <Input
+                      name="host"
+                      value={domainHost}
+                      onChange={(e) => setDomainHost(e.target.value)}
+                      autoCapitalize="off"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="shop.example.com"
+                      disabled={busy !== ""}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    Container port
+                    <Input
+                      name="port"
+                      type="number"
+                      min={1}
+                      max={65535}
+                      required
+                      value={domainPort}
+                      onChange={(e) => setDomainPort(e.target.value)}
+                      disabled={busy !== ""}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    HTTPS
+                    <select
+                      name="https"
+                      aria-label="HTTPS"
+                      value={domainHttps}
+                      onChange={(e) => setDomainHttps(e.target.value)}
+                      disabled={busy !== ""}
+                      className={SELECT_CLS}
+                    >
+                      <option value="letsencrypt">Free certificate from Let&apos;s Encrypt</option>
+                      <option value="own">My own certificate</option>
+                      <option value="off">Off, only HTTP</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    Only answer under this path
+                    <Input
+                      name="path"
+                      value={domainPath}
+                      onChange={(e) => setDomainPath(e.target.value)}
+                      autoCapitalize="off"
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={busy !== ""}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    Path inside the application
+                    <Input
+                      name="internal"
+                      value={domainInternal}
+                      onChange={(e) => setDomainInternal(e.target.value)}
+                      autoCapitalize="off"
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={busy !== ""}
+                    />
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-md border px-4 py-2">
+                  <span className="text-sm font-medium">Remove that path before the application sees it</span>
+                  <Switch
+                    aria-label="Remove that path before the application sees it"
+                    checked={domainStrip}
+                    disabled={busy !== ""}
+                    onCheckedChange={setDomainStrip}
+                  />
+                </div>
+
+                <div>
+                  <Button type="submit" disabled={busy !== ""}>
+                    {busy === "domain-add" ? <Loader2 className="size-4 animate-spin" /> : null}
+                    Add domain
+                  </Button>
+                </div>
+              </form>
+
+              <a href={`${base}/domains`} className="text-sm text-muted-foreground underline-offset-4 hover:underline">
+                Edit, check DNS, password protection and redirects in the classic UI
+              </a>
+            </div>
+          </SectionCard>
+        </TabsContent>
+
         {LINK_TABS.map((t) => (
           <TabsContent key={t.value} value={t.value}>
-            <LinkOutCard title={t.title} description={t.description} href={t.path(base, `/services/application/${data.id}`)} cta={t.cta} />
+            <LinkOutCard title={t.title} description={t.description} href={t.path(base, `/services/application/${data.id}`, data.id)} cta={t.cta} />
           </TabsContent>
         ))}
 

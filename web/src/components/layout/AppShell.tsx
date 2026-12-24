@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, Outlet, useLocation } from "@tanstack/react-router";
+import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   Activity,
   Archive,
@@ -22,6 +22,7 @@ import {
   HardDrive,
   House,
   KeyRound,
+  Layers,
   LayoutGrid,
   LayoutTemplate,
   LogOut,
@@ -50,6 +51,7 @@ import {
 } from "@/components/ui/breadcrumb";
 import {
   Command,
+  CommandDialog,
   CommandEmpty,
   CommandGroup,
   CommandInput,
@@ -84,6 +86,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { apiGet, apiPost, UnauthenticatedError, type Me } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 interface NavItem {
   title: string;
@@ -245,8 +248,30 @@ export function AppShell() {
     if (meError instanceof UnauthenticatedError) window.location.href = "/login";
   }, [meError]);
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
+  const [debouncedPaletteQuery, setDebouncedPaletteQuery] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedPaletteQuery(paletteQuery.trim()), 250);
+    return () => clearTimeout(t);
+  }, [paletteQuery]);
+  const { data: paletteData } = useQuery({
+    queryKey: ["palette-search", debouncedPaletteQuery],
+    queryFn: () =>
+      apiGet(`/api/search?q=${encodeURIComponent(debouncedPaletteQuery)}`) as Promise<{
+        projects?: { id: string; name: string; description?: string }[];
+        services?: {
+          kind: string;
+          id: string;
+          name: string;
+          project: string;
+          environment: string;
+          status?: string;
+        }[];
+      }>,
+    enabled: debouncedPaletteQuery.length > 0,
+  });
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
     const value = document.cookie
       .split("; ")
@@ -510,45 +535,113 @@ export function AppShell() {
         </div>
       </SidebarInset>
 
-      {paletteOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 pt-[10vh]"
-          role="dialog"
-          aria-label="Search"
-          onClick={() => setPaletteOpen(false)}
-        >
-          <div className="w-[min(38rem,calc(100vw-2rem))] rounded-xl border bg-popover p-2 shadow-lg" onClick={(e) => e.stopPropagation()}>
-            <input
-              autoFocus
-              value={paletteQuery}
-              onChange={(e) => setPaletteQuery(e.target.value)}
-              placeholder="Search services, projects or pages"
-              aria-label="Search workspace"
-              className="h-11 w-full bg-transparent px-3 text-base outline-none"
-            />
-            <div className="max-h-[50vh] overflow-y-auto">
-              {allItems
-                .filter((i) => i.title.toLowerCase().includes(paletteQuery.toLowerCase()))
-                .map((item) =>
-                  item.internal ? (
-                    <Link
-                      key={item.title}
-                      to={item.href as any}
-                      className="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                      onClick={() => setPaletteOpen(false)}
-                    >
-                      {item.icon} {item.title}
-                    </Link>
+      <CommandDialog
+        open={paletteOpen}
+        onOpenChange={(open) => {
+          setPaletteOpen(open);
+          if (!open) setPaletteQuery("");
+        }}
+        title="Search"
+        description="Search projects, services and pages"
+      >
+        <CommandInput
+          value={paletteQuery}
+          onValueChange={setPaletteQuery}
+          placeholder="Search services, projects or pages"
+          aria-label="Search workspace"
+        />
+        <CommandList>
+          <CommandEmpty>{debouncedPaletteQuery ? "No results found." : "Type to search."}</CommandEmpty>
+          <CommandGroup heading="Pages">
+            {allItems
+              .filter((i) => i.title.toLowerCase().includes(paletteQuery.toLowerCase()))
+              .map((item) => (
+                <CommandItem
+                  key={item.title}
+                  value={`page ${item.title}`}
+                  onSelect={() => {
+                    setPaletteOpen(false);
+                    setPaletteQuery("");
+                    if (item.internal) void navigate({ to: item.href as any });
+                    else window.location.href = item.href;
+                  }}
+                >
+                  {item.icon}
+                  <span>{item.title}</span>
+                </CommandItem>
+              ))}
+          </CommandGroup>
+          {(paletteData?.projects?.length ?? 0) > 0 && (
+            <CommandGroup heading="Projects">
+              {paletteData!.projects!.map((project) => (
+                <CommandItem
+                  key={project.id}
+                  value={`project ${project.name} ${project.description ?? ""}`}
+                  onSelect={() => {
+                    setPaletteOpen(false);
+                    setPaletteQuery("");
+                    void navigate({ to: `/projects/${project.id}` as any });
+                  }}
+                >
+                  <Folder className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{project.name}</span>
+                  {project.description && (
+                    <span className="truncate text-muted-foreground">{project.description}</span>
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+          {(paletteData?.services?.length ?? 0) > 0 && (
+            <CommandGroup heading="Services">
+              {paletteData!.services!.map((service) => (
+                <CommandItem
+                  key={`${service.kind}-${service.id}`}
+                  value={`service ${service.name} ${service.project} ${service.environment} ${service.kind}`}
+                  onSelect={() => {
+                    setPaletteOpen(false);
+                    setPaletteQuery("");
+                    const href =
+                      service.kind === "application"
+                        ? `/services/application/${service.id}`
+                        : service.kind === "compose"
+                          ? `/services/compose/${service.id}`
+                          : `/services/database/${service.kind}/${service.id}`;
+                    void navigate({ to: href as any });
+                  }}
+                >
+                  {service.kind === "application" ? (
+                    <Globe className="size-4 shrink-0 text-muted-foreground" />
+                  ) : service.kind === "compose" ? (
+                    <Layers className="size-4 shrink-0 text-muted-foreground" />
                   ) : (
-                    <a key={item.title} href={item.href} className="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent">
-                      {item.icon} {item.title}
-                    </a>
-                  )
-                )}
-            </div>
-          </div>
-        </div>
-      )}
+                    <Database className="size-4 shrink-0 text-muted-foreground" />
+                  )}
+                  <span className="truncate">{service.name}</span>
+                  <span className="truncate text-muted-foreground">
+                    {service.project} / {service.environment}
+                  </span>
+                  <span
+                    aria-label={service.status || undefined}
+                    className={cn(
+                      "ml-auto size-2 shrink-0 rounded-full",
+                      service.status === "done"
+                        ? "bg-emerald-500"
+                        : service.status === "running"
+                          ? "animate-pulse bg-amber-500"
+                          : service.status === "error" || service.status === "failed"
+                            ? "bg-red-500"
+                            : service.status === "cancelled"
+                              ? "bg-yellow-500"
+                              : "bg-muted-foreground/40",
+                    )}
+                  />
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+        </CommandList>
+      </CommandDialog>
       <Toaster />
     </SidebarProvider>
   );

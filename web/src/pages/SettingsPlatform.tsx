@@ -1,8 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
-import { Blocks, Database, Folder, Globe, Loader2, RefreshCw, Server, Terminal, Trash2 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { Blocks, ChevronDown, Database, Folder, Globe, HardDrive, Loader2, RefreshCw, Rocket, Server, Terminal, Trash2 } from "lucide-react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { toast } from "sonner";
 import { PageFrame } from "@/components/layout/AppShell";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -18,6 +30,35 @@ interface ServerItem {
 // Maud handlers use Axum Form, which expects urlencoded bodies, not multipart.
 function formBody(data: FormData) {
   return new URLSearchParams([...data.entries()].map(([k, v]) => [k, String(v)]));
+}
+
+// The dotted /api operations (settings.reloadTraefik, settings.clean*, settings.toggleDashboard,
+// settings.updateServerIp) need an x-api-key the SPA cannot send, so each action posts to the
+// classic form route that runs the same handler (see src/main.rs).
+interface PendingAction {
+  title: string;
+  description: string;
+  path: string;
+  body: URLSearchParams;
+  success: string;
+  destructive?: boolean;
+  needsIp?: boolean;
+}
+
+function ActionTile({ icon, title, description, children }: { icon: ReactNode; title: string; description: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col items-start gap-2 rounded-lg border p-4">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline">
+            {icon} {title} <ChevronDown className="size-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>{children}</DropdownMenuContent>
+      </DropdownMenu>
+      <p className="text-sm text-muted-foreground">{description}</p>
+    </div>
+  );
 }
 
 export function WebServerPage() {
@@ -39,6 +80,31 @@ export function WebServerPage() {
     setBusy(false);
     if (res?.ok) setStatus("Domain saved.");
     else setError("Could not save the domain.");
+  };
+
+  const [pending, setPending] = useState<PendingAction | null>(null);
+  const [ip, setIp] = useState("");
+  const [running, setRunning] = useState(false);
+
+  const clean = (what: string, title: string, description: string): PendingAction => ({
+    title,
+    description,
+    path: "/servers/local/docker/clean",
+    body: new URLSearchParams({ what }),
+    success: `${title} started.`,
+  });
+
+  const runPending = async () => {
+    if (!pending || running) return;
+    const action = pending;
+    setRunning(true);
+    const body = action.needsIp ? new URLSearchParams({ ip: ip.trim() }) : action.body;
+    const res = await apiPost(action.path, body).catch(() => null);
+    setRunning(false);
+    setPending(null);
+    setIp("");
+    if (res?.ok) toast.success(action.success);
+    else toast.error("Could not run that action. Open the classic page to see what went wrong.");
   };
 
   return (
@@ -115,22 +181,103 @@ export function WebServerPage() {
           <p className="mt-1 text-sm text-muted-foreground">Reload or clean the web server.</p>
         </div>
         <div className="grid gap-4 border-t pt-6 md:grid-cols-2">
-          <div className="flex flex-col items-start gap-2 rounded-lg border p-4">
-            <Button asChild variant="outline">
-              <a href="/servers/local/web">
-                <RefreshCw className="size-4" /> Reload web server
-              </a>
-            </Button>
-            <p className="text-sm text-muted-foreground">Restart Traefik from the classic web server page. Websites are briefly offline.</p>
-          </div>
-          <div className="flex flex-col items-start gap-2 rounded-lg border p-4">
-            <Button asChild variant="outline">
-              <a href="/servers/local/web">
-                <Trash2 className="size-4" /> Clean web server
-              </a>
-            </Button>
-            <p className="text-sm text-muted-foreground">Manage certificates, files and cleanup on the classic web server page.</p>
-          </div>
+          <ActionTile icon={<Server className="size-4" />} title="Server" description="The public address of this server, and its web server settings.">
+            <DropdownMenuItem
+              onSelect={() =>
+                setPending({
+                  title: "Update server IP",
+                  description: "Set the public address used to reach this server. Leave the classic web server page for anything else.",
+                  path: "/panel-address",
+                  body: new URLSearchParams(),
+                  success: "Server IP saved.",
+                  destructive: false,
+                  needsIp: true,
+                })
+              }
+            >
+              Update server IP
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() =>
+                setPending({
+                  title: "Detect server IP",
+                  description: "Find the public address of this server and save it.",
+                  path: "/panel-address/detect",
+                  body: new URLSearchParams(),
+                  success: "Server IP detected and saved.",
+                  destructive: false,
+                })
+              }
+            >
+              Detect server IP
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <a href="/servers/local/web">Open web server settings</a>
+            </DropdownMenuItem>
+          </ActionTile>
+          <ActionTile icon={<Globe className="size-4" />} title="Traefik" description="Restart Traefik, its dashboard and its files. Websites are briefly offline while Traefik restarts.">
+            <DropdownMenuItem
+              onSelect={() =>
+                setPending({
+                  title: "Reload Traefik",
+                  description: "Restart Traefik on this server. Websites are briefly offline.",
+                  path: "/servers/local/web/restart",
+                  body: new URLSearchParams(),
+                  success: "Traefik restart started.",
+                })
+              }
+            >
+              <RefreshCw className="size-4" /> Reload Traefik
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() =>
+                setPending({
+                  title: "Disable Traefik dashboard",
+                  description: "Remove the Traefik dashboard from this server. Turning it on needs a domain, user name and password on the classic page.",
+                  path: "/servers/local/web/dashboard",
+                  body: new URLSearchParams({ host: "", user: "", password: "" }),
+                  success: "Traefik dashboard disabled.",
+                })
+              }
+            >
+              Disable Traefik dashboard
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <a href="/servers/local/web">Open Traefik files</a>
+            </DropdownMenuItem>
+          </ActionTile>
+          <ActionTile icon={<HardDrive className="size-4" />} title="Space" description="Free disk space. Older versions of your applications are kept.">
+            <DropdownMenuItem onSelect={() => setPending(clean("containers", "Clean stopped containers", "Delete stopped containers? Containers of Compose services are kept."))}>
+              <Trash2 className="size-4" /> Clean stopped containers
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setPending(clean("images", "Clean unused images", "Delete unused images? Older versions of your applications are kept."))}>
+              <Trash2 className="size-4" /> Clean unused images
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setPending(clean("cache", "Clean build cache", "Delete the build cache? The next builds take longer."))}>
+              <Trash2 className="size-4" /> Clean build cache
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setPending(clean("volumes", "Clean unused volumes", "Delete all volumes that no container uses, with the data in them? Volumes of services in OpenDeploy are kept, also of stopped ones."))}>
+              <Trash2 className="size-4" /> Clean unused volumes
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() =>
+                setPending({
+                  title: "Clean all Docker data",
+                  description: "Delete stopped containers, unused images and the build cache in one go.",
+                  path: "/servers/local/docker/prune",
+                  body: new URLSearchParams(),
+                  success: "Docker clean-up started.",
+                })
+              }
+            >
+              <Trash2 className="size-4" /> Clean all
+            </DropdownMenuItem>
+          </ActionTile>
+          <ActionTile icon={<Rocket className="size-4" />} title="Update" description="See whether a newer OpenDeploy version is available. Starting the update restarts OpenDeploy.">
+            <DropdownMenuItem asChild>
+              <a href="/opendeploy-update">Check for updates</a>
+            </DropdownMenuItem>
+          </ActionTile>
           <div className="flex flex-col items-start gap-2 rounded-lg border p-4">
             <Button asChild variant="outline">
               <a href="/servers/local/terminal">
@@ -173,6 +320,39 @@ export function WebServerPage() {
           <p className="text-sm text-muted-foreground">Manage backups in the classic UI.</p>
         </div>
       </section>
+
+      <AlertDialog
+        open={pending !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPending(null);
+            setIp("");
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{pending?.title}</AlertDialogTitle>
+            <AlertDialogDescription>{pending?.description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          {pending?.needsIp && (
+            <Input value={ip} onChange={(e) => setIp(e.target.value)} placeholder="203.0.113.5" aria-label="Server IP" autoCapitalize="off" />
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={running}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant={pending?.destructive === false ? "default" : "destructive"}
+              disabled={running || (pending?.needsIp === true && ip.trim().length === 0)}
+              onClick={(e) => {
+                e.preventDefault();
+                void runPending();
+              }}
+            >
+              {running ? "Working..." : "Continue"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </PageFrame>
   );
 }

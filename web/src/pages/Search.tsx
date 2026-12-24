@@ -21,6 +21,7 @@ interface SearchService {
   name: string;
   project: string;
   environment: string;
+  status?: string;
 }
 
 interface SearchResults {
@@ -29,9 +30,9 @@ interface SearchResults {
 }
 
 function serviceUrl(s: SearchService) {
-  if (s.kind === "application") return `/applications/${s.id}`;
-  if (s.kind === "compose") return `/compose/${s.id}`;
-  return `/databases/${s.kind}/${s.id}`;
+  if (s.kind === "application") return `/services/application/${s.id}`;
+  if (s.kind === "compose") return `/services/compose/${s.id}`;
+  return `/services/database/${s.kind}/${s.id}`;
 }
 
 function KindIcon({ kind }: { kind: string }) {
@@ -152,13 +153,27 @@ export function SearchPage() {
                   >
                     <KindIcon kind={service.kind} />
                     <span className="flex min-w-0 flex-col">
-                      <a href={serviceUrl(service)} className="truncate font-medium hover:underline">
+                      <Link to={serviceUrl(service) as any} className="truncate font-medium hover:underline">
                         {service.name}
-                      </a>
+                      </Link>
                       <span className="text-sm text-muted-foreground">
                         {service.project} / {service.environment}
                       </span>
                     </span>
+                    <span
+                      aria-label={service.status || undefined}
+                      className={`ml-auto size-2 shrink-0 rounded-full ${
+                        service.status === "done"
+                          ? "bg-emerald-500"
+                          : service.status === "running"
+                            ? "animate-pulse bg-amber-500"
+                            : service.status === "error" || service.status === "failed"
+                              ? "bg-red-500"
+                              : service.status === "cancelled"
+                                ? "bg-yellow-500"
+                                : "bg-muted-foreground/40"
+                      }`}
+                    />
                   </li>
                 ))}
               </ul>

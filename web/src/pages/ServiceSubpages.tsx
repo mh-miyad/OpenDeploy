@@ -188,6 +188,30 @@ export function ServicePreviewsPage() {
   });
   const items = itemsOf(data);
   const maudPreviews = `/applications/${id}/previews`;
+  const logsHref = `/logs/service/application/${encodeURIComponent(id)}`;
+
+  // previews::deploy/delete are POSTs with ids in the path and no form fields.
+  // There is no manual create route: POSTing to the previews path saves settings.
+  const previewActionMutation = useMutation({
+    mutationFn: async ({ action, previewId }: { action: "deploy" | "delete"; previewId: string }) => {
+      const res = await apiPost(
+        `/applications/${id}/previews/${encodeURIComponent(previewId)}/${action}`,
+        new URLSearchParams(),
+      );
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+      return res;
+    },
+    onError: (_error, variables) => {
+      toast.error(
+        variables.action === "delete"
+          ? "Could not delete preview. Please try again."
+          : "Could not redeploy preview. Please try again.",
+      );
+    },
+    onSettled: () => {
+      void refetch();
+    },
+  });
 
   return (
     <PageFrame>
@@ -209,6 +233,12 @@ export function ServicePreviewsPage() {
         </Button>
       </div>
 
+      <p className="text-sm text-muted-foreground">
+        A preview is created automatically when a pull request is opened or updated, and removed
+        when it is closed. There is no manual create here because the backend has no create
+        endpoint — open a pull request instead. Settings live in the classic UI.
+      </p>
+
       <div className="flex flex-col gap-3 border-t pt-6">
         {isPending ? (
           <LoadingBlock label="Loading preview deployments..." />
@@ -220,16 +250,38 @@ export function ServicePreviewsPage() {
           items.map((item, index) => {
             const itemId = field(item, "id", "previewDeploymentId", "deploymentId");
             const domain = domainText(item);
+            const rawUrl = field(item, "url", "previewUrl");
+            const domainIsHttps = (item.domain as Item | undefined)?.https === true;
+            const previewUrl = /^https?:\/\/[^/\s]+/.test(rawUrl)
+              ? rawUrl
+              : domain
+                ? `${domainIsHttps ? "https" : "http"}://${domain}`
+                : "";
             const pullNumber = field(item, "pullRequestNumber", "prNumber", "number");
+            const pullTitle = field(item, "pullRequestTitle", "title", "prTitle");
+            const branch = field(item, "branch", "pullRequestBranch");
+            const pullUrlRaw = field(item, "pullRequestURL", "pullRequestUrl", "prUrl");
+            const pullUrl = pullUrlRaw.startsWith("https://") ? pullUrlRaw : "";
+            const prLabel = [pullNumber ? `#${pullNumber}` : "", pullTitle]
+              .filter(Boolean)
+              .join(" ");
             const title =
+              prLabel ||
               domain ||
-              field(item, "title", "name", "pullRequestTitle", "label") ||
-              (pullNumber ? `#${pullNumber}` : "") ||
+              field(item, "name", "label") ||
               (itemId ? itemId.slice(0, 8) + "…" : "") ||
               "Preview deployment";
             const status = field(item, "status", "previewStatus", "deploymentStatus", "state");
             const badge = statusBadge(status);
             const created = createdText(item);
+            const deployPending =
+              previewActionMutation.isPending &&
+              previewActionMutation.variables?.previewId === itemId &&
+              previewActionMutation.variables?.action === "deploy";
+            const deletePending =
+              previewActionMutation.isPending &&
+              previewActionMutation.variables?.previewId === itemId &&
+              previewActionMutation.variables?.action === "delete";
 
             return (
               <div
@@ -241,21 +293,80 @@ export function ServicePreviewsPage() {
                 </span>
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="min-w-0 font-medium break-all" title={title}>
-                      {title}
-                    </span>
+                    {pullUrl ? (
+                      <a
+                        href={pullUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="min-w-0 font-medium break-all hover:underline"
+                        title={title}
+                      >
+                        {title}
+                      </a>
+                    ) : (
+                      <span className="min-w-0 font-medium break-all" title={title}>
+                        {title}
+                      </span>
+                    )}
                     <Badge variant={badge.variant}>{badge.label}</Badge>
                   </div>
-                  {created && (
-                    <p className="text-xs text-muted-foreground">Created {created}</p>
+                  {(branch || created) && (
+                    <p className="text-xs text-muted-foreground">
+                      {branch && (
+                        <>
+                          Branch <code className="font-mono">{branch}</code>
+                          {created ? " · " : ""}
+                        </>
+                      )}
+                      {created && <>Created {created}</>}
+                    </p>
                   )}
                 </div>
-                <Button asChild variant="outline" size="sm">
-                  <a href={maudPreviews}>
-                    Open
-                    <ArrowUpRight className="size-4" />
-                  </a>
-                </Button>
+                <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+                  {previewUrl && (
+                    <Button asChild variant="outline" size="sm">
+                      <a href={previewUrl} target="_blank" rel="noreferrer">
+                        Open
+                        <ArrowUpRight className="size-4" />
+                      </a>
+                    </Button>
+                  )}
+                  {id && (
+                    <Button asChild variant="ghost" size="sm">
+                      <a href={logsHref}>Logs</a>
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!itemId || deployPending || deletePending}
+                    aria-label={`Deploy ${title} again`}
+                    onClick={() => previewActionMutation.mutate({ action: "deploy", previewId: itemId })}
+                  >
+                    {deployPending ? <Loader2 className="size-4 animate-spin" /> : null}
+                    Deploy again
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={!itemId || deployPending || deletePending}
+                    aria-label={`Delete ${title}`}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Delete this preview? The next push to the pull request creates it again.",
+                        )
+                      ) {
+                        previewActionMutation.mutate({ action: "delete", previewId: itemId });
+                      }
+                    }}
+                  >
+                    {deletePending ? <Loader2 className="size-4 animate-spin" /> : null}
+                    Delete
+                  </Button>
+                </div>
               </div>
             );
           })
@@ -295,6 +406,21 @@ export function ServicePatchesPage() {
     },
   });
 
+  // patches.rs delete reads the same Form field `id` as toggle.
+  const deleteMutation = useMutation({
+    mutationFn: async (patchId: string) => {
+      const res = await apiPost(`${base}/patches/delete`, new URLSearchParams({ id: patchId }));
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+      return res;
+    },
+    onError: () => {
+      toast.error("Could not delete patch. Please try again.");
+    },
+    onSettled: () => {
+      void refetch();
+    },
+  });
+
   return (
     <PageFrame>
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -325,12 +451,16 @@ export function ServicePatchesPage() {
         ) : (
           items.map((item, index) => {
             const patchId = field(item, "id", "patchId");
+            const filePath = field(item, "file", "filePath", "file_path", "path");
             const file =
-              field(item, "file", "filePath", "file_path", "path") ||
-              (patchId ? patchId.slice(0, 8) + "…" : "Unnamed patch");
+              filePath || (patchId ? patchId.slice(0, 8) + "…" : "Unnamed patch");
+            const editHref = filePath
+              ? `${base}/patches?file=${encodeURIComponent(filePath)}`
+              : `${base}/patches`;
             const enabledField = boolField(item, "enabled", "isEnabled", "active");
             const enabled = enabledField !== false;
             const pending = toggleMutation.isPending && toggleMutation.variables === patchId;
+            const deleting = deleteMutation.isPending && deleteMutation.variables === patchId;
 
             return (
               <div
@@ -342,11 +472,7 @@ export function ServicePatchesPage() {
                 </span>
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <a
-                      href={`${base}/patches?file=${encodeURIComponent(file)}`}
-                      className="min-w-0 hover:underline"
-                      title={file}
-                    >
+                    <a href={editHref} className="min-w-0 hover:underline" title={file}>
                       <code className="font-mono text-sm break-all">{file}</code>
                     </a>
                     {enabledField === undefined ? (
@@ -360,18 +486,37 @@ export function ServicePatchesPage() {
                 </div>
                 <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
                   <Button asChild variant="ghost" size="sm">
-                    <a href={`${base}/patches`}>Edit</a>
+                    <a href={editHref}>Edit</a>
                   </Button>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={!patchId || pending}
+                    disabled={!patchId || pending || deleting}
                     aria-label={`Toggle ${file}`}
                     onClick={() => toggleMutation.mutate(patchId)}
                   >
                     {pending ? <Loader2 className="size-4 animate-spin" /> : null}
                     {enabled ? "Turn off" : "Turn on"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={!patchId || pending || deleting}
+                    aria-label={`Delete ${file}`}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Forget this change? The next deployment uses the file from the repository.",
+                        )
+                      ) {
+                        deleteMutation.mutate(patchId);
+                      }
+                    }}
+                  >
+                    {deleting ? <Loader2 className="size-4 animate-spin" /> : null}
+                    Delete
                   </Button>
                 </div>
               </div>

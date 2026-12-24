@@ -311,6 +311,16 @@ pub async fn service_detail(
         {
             obj.insert("services".to_string(), json!(found.services));
         }
+        if (table == "application" || table == "compose")
+            && let Ok(domains) = sqlx::query_scalar::<_, Value>(
+                r#"select coalesce(jsonb_agg(to_jsonb(d) order by "createdAt"), '[]') from domain d where $1 in ("applicationId", "composeId")"#,
+            )
+            .bind(&s.id)
+            .fetch_one(&app.pool)
+            .await
+        {
+            obj.insert("domains".to_string(), domains);
+        }
     }
     Ok(Json(json!({
         "kind": table,
@@ -637,8 +647,9 @@ pub async fn search(
     .fetch_all(&app.pool)
     .await?;
     let services = sqlx::query(AssertSqlSafe(format!(
-        r#"select s.kind, s.id, s.name, p.name, e.name
-           from ({SERVICES}) s join environment e using ("environmentId") join project p using ("projectId")
+        r#"with svc as ({SERVICES}), statuses as ({STATUSES})
+           select s.kind, s.id, s.name, p.name, e.name, coalesce(t.status, '')
+           from svc s left join statuses t on t.id = s.id join environment e using ("environmentId") join project p using ("projectId")
            where s."organizationId" = $1 and ($2::text[] is null or s.id = any($2))
              and (position(lower($3) in lower(concat_ws(' ', s.name, s."appName", s.id))) > 0
                or exists (select 1 from domain d where s.id in (d."applicationId", d."composeId") and position(lower($3) in lower(d.host)) > 0))
@@ -661,6 +672,7 @@ pub async fn search(
             "name": r.get::<String, _>(2),
             "project": r.get::<String, _>(3),
             "environment": r.get::<String, _>(4),
+            "status": r.get::<String, _>(5),
         })).collect::<Vec<_>>(),
     })))
 }

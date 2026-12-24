@@ -1,11 +1,20 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { Box, ChevronDown, Database, Globe, Layers, Loader2, Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import { PageFrame } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { apiGet } from "@/lib/api";
+import { apiGet, apiPost } from "@/lib/api";
 import { cn, relative } from "@/lib/utils";
 
 interface Service {
@@ -55,9 +64,28 @@ function KindIcon({ kind, domain }: { kind: string; domain: string }) {
 
 export function ProjectDetailPage() {
   const { id } = useParams({ from: "/projects/$id" });
-  const { data, isPending } = useQuery({
+  const { data, isPending, error, refetch } = useQuery({
     queryKey: ["project", id],
     queryFn: () => apiGet(`/api/projects/${id}`) as Promise<ProjectDetail>,
+  });
+  const [envDialogOpen, setEnvDialogOpen] = useState(false);
+  const [envName, setEnvName] = useState("");
+  const createEnvironment = useMutation({
+    mutationFn: async (name: string) => {
+      const res = await apiPost(
+        `/projects/${encodeURIComponent(id)}/environments`,
+        new URLSearchParams({ name }),
+      );
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+      return res;
+    },
+    onSuccess: async () => {
+      toast.success("Environment created");
+      setEnvDialogOpen(false);
+      setEnvName("");
+      await refetch();
+    },
+    onError: () => toast.error("Could not create the environment. Please try again."),
   });
   const [envId, setEnvId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -66,32 +94,54 @@ export function ProjectDetailPage() {
   const [serverFilter, setServerFilter] = useState("");
   const [checked, setChecked] = useState<Set<string>>(new Set());
 
+  const environments = data?.environments ?? [];
+
   const env = useMemo(() => {
-    if (!data?.environments.length) return undefined;
-    return data.environments.find((e) => e.id === envId) ?? data.environments.find((e) => e.isDefault) ?? data.environments[0];
-  }, [data, envId]);
+    if (!environments.length) return undefined;
+    return environments.find((e) => e.id === envId) ?? environments.find((e) => e.isDefault) ?? environments[0];
+  }, [environments, envId]);
 
   const servers = useMemo(() => {
     const set = new Set<string>();
-    for (const e of data?.environments ?? []) for (const s of e.services) set.add(s.server);
+    for (const e of environments) {
+      for (const s of e.services ?? []) {
+        const server = String(s.server ?? "");
+        if (server) set.add(server);
+      }
+    }
     return [...set].sort();
-  }, [data]);
+  }, [environments]);
 
   const services = useMemo(() => {
     let rows = [...(env?.services ?? [])];
     const term = search.trim().toLowerCase();
-    if (term) rows = rows.filter((s) => s.name.toLowerCase().includes(term));
-    if (typeFilter === "database") rows = rows.filter((s) => !["application", "compose"].includes(s.kind));
-    else if (typeFilter) rows = rows.filter((s) => s.kind === typeFilter);
-    if (serverFilter) rows = rows.filter((s) => s.server === serverFilter);
+    if (term) rows = rows.filter((s) => String(s.name ?? "").toLowerCase().includes(term));
+    if (typeFilter === "database") rows = rows.filter((s) => !["application", "compose"].includes(String(s.kind ?? "")));
+    else if (typeFilter) rows = rows.filter((s) => String(s.kind ?? "") === typeFilter);
+    if (serverFilter) rows = rows.filter((s) => String(s.server ?? "") === serverFilter);
     rows.sort((a, b) => {
-      if (sort === "name") return a.name.localeCompare(b.name);
-      if (sort === "oldest") return a.createdEpoch - b.createdEpoch;
-      if (sort === "newest") return b.createdEpoch - a.createdEpoch;
-      return b.createdEpoch - a.createdEpoch;
+      if (sort === "name") return String(a.name ?? "").localeCompare(String(b.name ?? ""));
+      if (sort === "oldest") return Number(a.createdEpoch ?? 0) - Number(b.createdEpoch ?? 0);
+      if (sort === "newest") return Number(b.createdEpoch ?? 0) - Number(a.createdEpoch ?? 0);
+      return Number(b.createdEpoch ?? 0) - Number(a.createdEpoch ?? 0);
     });
     return rows;
   }, [env, search, sort, typeFilter, serverFilter]);
+
+  if (error) {
+    return (
+      <PageFrame>
+        <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center">
+          <p className="text-sm text-muted-foreground">
+            Could not load this project{error instanceof Error && error.message ? `: ${error.message}` : "."}
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </div>
+      </PageFrame>
+    );
+  }
 
   if (isPending || !data) {
     return (
@@ -126,20 +176,23 @@ export function ProjectDetailPage() {
                 onChange={(e) => setEnvId(e.target.value)}
                 className="appearance-none bg-transparent pr-6 text-xl font-semibold outline-none"
               >
-                {data.environments.map((e) => (
+                {environments.map((e) => (
                   <option key={e.id} value={e.id}>
-                    {e.name}
+                    {String(e.name ?? "")}
                   </option>
                 ))}
               </select>
               <ChevronDown className="pointer-events-none absolute right-0 size-4 opacity-50" />
             </label>
           </div>
-          <p className="mt-1 text-sm text-muted-foreground">{env ? `${env.name} environment` : ""}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{env ? `${String(env.name ?? "")} environment` : ""}</p>
         </div>
         <div className="flex items-center gap-2">
           <Button asChild variant="outline">
             <a href={`/projects/${data.id}#environments`}>Project Environment</a>
+          </Button>
+          <Button type="button" variant="outline" onClick={() => setEnvDialogOpen(true)}>
+            + New Environment
           </Button>
           <Button asChild>
             <a href={`/applications?environment=${env?.id ?? ""}#new`}>+ Create Service</a>
@@ -224,27 +277,77 @@ export function ProjectDetailPage() {
                 className="group relative flex items-center gap-3 rounded-xl border p-5 transition-colors hover:bg-muted/40"
               >
                 <span
-                  className={cn("absolute -top-1 -right-1 size-2.5 rounded-full", dotClass[s.status] ?? "bg-muted-foreground/40")}
+                  className={cn("absolute -top-1 -right-1 size-2.5 rounded-full", dotClass[String(s.status ?? "")] ?? "bg-muted-foreground/40")}
                   aria-hidden
                 />
                 <input
                   type="checkbox"
-                  aria-label={`Choose ${s.name}`}
+                  aria-label={`Choose ${String(s.name ?? "")}`}
                   checked={checked.has(s.id)}
                   onClick={(e) => e.preventDefault()}
                   onChange={() => toggle(s.id)}
                   className="relative z-10 shrink-0"
                 />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate font-medium">{s.name}</span>
-                  <span className="text-sm text-muted-foreground">Created {relative(s.createdEpoch)}</span>
+                  <span className="truncate font-medium">{String(s.name ?? "")}</span>
+                  <span className="text-sm text-muted-foreground">Created {relative(Number(s.createdEpoch ?? 0))}</span>
                 </span>
-                <KindIcon kind={s.kind} domain={s.domain} />
+                <KindIcon kind={String(s.kind ?? "")} domain={String(s.domain ?? "")} />
               </Link>
             ))}
           </div>
         )}
       </div>
+
+      <Dialog
+        open={envDialogOpen}
+        onOpenChange={(open) => {
+          setEnvDialogOpen(open);
+          if (!open) setEnvName("");
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New environment</DialogTitle>
+            <DialogDescription>Create a new environment in this project.</DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const name = envName.trim();
+              if (name) createEnvironment.mutate(name);
+            }}
+            className="flex flex-col gap-4"
+          >
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="new-environment-name">Name</label>
+              <Input
+                id="new-environment-name"
+                name="name"
+                value={envName}
+                onChange={(e) => setEnvName(e.target.value)}
+                required
+                maxLength={100}
+                placeholder="staging"
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEnvDialogOpen(false)}
+                disabled={createEnvironment.isPending}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={createEnvironment.isPending || !envName.trim()}>
+                {createEnvironment.isPending && <Loader2 className="size-4 animate-spin" />}
+                Create environment
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </PageFrame>
   );
 }

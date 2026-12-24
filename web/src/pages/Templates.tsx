@@ -3,6 +3,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import {
   ArrowLeft,
   Bookmark,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -26,6 +27,7 @@ interface TemplateEntry {
   name: string;
   description?: string;
   tags?: any[];
+  logo?: any;
   bookmarked?: boolean;
   version?: string;
   [key: string]: any;
@@ -37,7 +39,7 @@ function tagLabel(tag: any): string {
 }
 
 function Tags({ tags }: { tags?: any[] }) {
-  const labels = (tags ?? []).map(tagLabel).filter(Boolean);
+  const labels = (Array.isArray(tags) ? tags : []).map(tagLabel).filter(Boolean);
   if (!labels.length) return null;
   return (
     <span className="mt-3 flex flex-wrap gap-1.5">
@@ -49,6 +51,70 @@ function Tags({ tags }: { tags?: any[] }) {
           {label}
         </span>
       ))}
+    </span>
+  );
+}
+
+function firstNonEmptyString(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  }
+  return "";
+}
+
+function humanizeSlug(id: string): string {
+  const text = id
+    .replace(/[-_]+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+  return text || id;
+}
+
+function logoCandidate(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (value && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    return firstNonEmptyString(obj.url, obj.src, obj.href, obj.path, obj.name);
+  }
+  return "";
+}
+
+function resolveLogoSrc(sources: any[], templateId: string): string {
+  const keys = ["logo", "logoUrl", "logo_url", "icon", "iconUrl", "image", "imageUrl"];
+  for (const source of sources) {
+    if (!source || typeof source !== "object") continue;
+    for (const key of keys) {
+      const raw = logoCandidate(source[key]);
+      if (!raw || /^javascript:/i.test(raw)) continue;
+      if (/^(data:image\/|blob:|https?:\/\/|\/|\.\/|\.\.\/)/i.test(raw)) return raw;
+      if (raw.includes("/")) return raw;
+      if (templateId) {
+        return `https://templates.dokploy.com/blueprints/${encodeURIComponent(templateId)}/${encodeURIComponent(raw)}`;
+      }
+      return raw;
+    }
+  }
+  return "";
+}
+
+function TemplateLogo({ src, name }: { src: string; name: string }) {
+  const [failed, setFailed] = useState(false);
+  if (src && !failed) {
+    return (
+      <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/40">
+        <img
+          src={src}
+          alt={name ? `${name} logo` : ""}
+          className="size-full object-contain"
+          onError={() => setFailed(true)}
+        />
+      </span>
+    );
+  }
+  return (
+    <span className="flex size-12 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
+      <Package className="size-6 text-muted-foreground" />
     </span>
   );
 }
@@ -348,6 +414,7 @@ export function TemplatesPage() {
 }
 
 export function TemplateDetailPage() {
+  const queryClient = useQueryClient();
   const { id } = useParams({ strict: false }) as { id?: string };
   const templateId = id ?? "";
   const { data, isPending } = useQuery({
@@ -371,6 +438,16 @@ export function TemplateDetailPage() {
   const [environmentId, setEnvironmentId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showCompose, setShowCompose] = useState(false);
+
+  const bookmark = useMutation({
+    mutationFn: (id: string) =>
+      apiPost(`/templates/${encodeURIComponent(id)}/bookmark`, new URLSearchParams()),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["templates"] });
+      void queryClient.invalidateQueries({ queryKey: ["template", templateId] });
+    },
+  });
 
   const servers = useMemo(() => normalizeServers(serversData), [serversData]);
   const environments = useMemo(() => normalizeEnvironments(projectsData), [projectsData]);
@@ -391,15 +468,61 @@ export function TemplateDetailPage() {
   }
 
   const detail: any = data;
-  const meta: any = detail.template ?? detail;
+  const meta: any =
+    detail && typeof detail.template === "object" && detail.template !== null
+      ? detail.template
+      : detail;
   const fromList = (listData?.templates ?? []).find((t) => t.id === templateId);
-  const name = String(meta.name ?? fromList?.name ?? templateId);
-  const description = String(meta.description ?? fromList?.description ?? "");
-  const tags = meta.tags ?? fromList?.tags ?? [];
-  const versionRaw = meta.version ?? fromList?.version;
+  const nameCandidate = firstNonEmptyString(meta?.name, meta?.title, fromList?.name, fromList?.title);
+  const name =
+    nameCandidate && nameCandidate.toLowerCase() !== templateId.toLowerCase()
+      ? nameCandidate
+      : humanizeSlug(templateId);
+  const description = firstNonEmptyString(meta?.description, fromList?.description);
+  const metaTags = Array.isArray(meta?.tags)
+    ? meta.tags
+    : typeof meta?.tags === "string" && meta.tags
+      ? [meta.tags]
+      : [];
+  const listTags = Array.isArray(fromList?.tags) ? fromList.tags : [];
+  const tags = metaTags.length ? metaTags : listTags;
+  const versionRaw = meta?.version ?? fromList?.version;
   const version = versionRaw != null && String(versionRaw) ? String(versionRaw) : "";
+  const bookmarked =
+    typeof meta?.bookmarked === "boolean"
+      ? meta.bookmarked
+      : typeof fromList?.bookmarked === "boolean"
+        ? fromList.bookmarked
+        : Boolean(meta?.bookmarked ?? fromList?.bookmarked);
+  const logoSrc = resolveLogoSrc([meta, fromList], templateId);
   const links = normalizeLinks({ ...fromList, ...meta });
-  const file = String(detail.file ?? detail.composeFile ?? detail.compose ?? meta.file ?? "");
+  const fileCandidates = [
+    detail?.file,
+    detail?.composeFile,
+    detail?.compose,
+    meta?.file,
+    meta?.composeFile,
+    meta?.compose,
+  ];
+  let file = "";
+  for (const candidate of fileCandidates) {
+    if (typeof candidate === "string" && candidate) {
+      file = candidate;
+      break;
+    }
+    if (candidate && typeof candidate === "object") {
+      const text = firstNonEmptyString(
+        (candidate as Record<string, unknown>).content,
+        (candidate as Record<string, unknown>).text,
+        (candidate as Record<string, unknown>).yaml,
+        (candidate as Record<string, unknown>).file
+      );
+      if (text) {
+        file = text;
+        break;
+      }
+    }
+  }
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -434,10 +557,8 @@ export function TemplateDetailPage() {
             <ArrowLeft className="size-4" /> Back to templates
           </Link>
           <div className="mt-4 flex items-start gap-3">
-            <span className="flex size-12 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
-              <Package className="size-6 text-muted-foreground" />
-            </span>
-            <div className="min-w-0">
+            <TemplateLogo key={logoSrc || "no-logo"} src={logoSrc} name={name} />
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-x-2">
                 <h1 className="text-xl font-semibold">{name}</h1>
                 {version && <span className="font-mono text-xs text-muted-foreground">{version}</span>}
@@ -460,10 +581,29 @@ export function TemplateDetailPage() {
                 </div>
               )}
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="shrink-0"
+              aria-label={bookmarked ? `Remove bookmark from ${name}` : `Bookmark ${name}`}
+              aria-pressed={bookmarked}
+              disabled={bookmark.isPending}
+              onClick={() => bookmark.mutate(templateId)}
+            >
+              <Star className={cn("size-4", bookmarked && "fill-amber-400 text-amber-400")} />
+              Bookmark
+            </Button>
           </div>
         </div>
 
-        <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4 border-t pt-6">
+        <section aria-label="Deploy this template" className="rounded-xl border p-5">
+          <h2 className="text-base font-medium">Deploy this template</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Creates the service with new passwords and a test domain. You can change everything
+            before you deploy it.
+          </p>
+          <form onSubmit={(e) => void submit(e)} className="mt-4 flex flex-col gap-4">
           {error && (
             <div
               role="alert"
@@ -524,22 +664,38 @@ export function TemplateDetailPage() {
                   <Loader2 className="size-4 animate-spin" /> Creating...
                 </>
               ) : (
-                "Create"
+                "Create service"
               )}
             </Button>
           </div>
-        </form>
+          </form>
+        </section>
 
-        <div className="flex flex-col gap-3 border-t pt-6">
-          <h2 className="text-base font-medium">Compose file</h2>
-          {file ? (
-            <pre className="max-h-[32rem] overflow-auto rounded-xl border bg-muted/40 p-4 font-mono text-xs leading-relaxed">
-              {file}
-            </pre>
-          ) : (
-            <p className="text-sm text-muted-foreground">No Compose file preview available.</p>
+        <section className="rounded-xl border">
+          <button
+            type="button"
+            aria-expanded={showCompose}
+            aria-controls="template-compose"
+            onClick={() => setShowCompose((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 px-5 py-3.5 text-left"
+          >
+            <span className="text-base font-medium">Compose file</span>
+            <ChevronDown
+              className={cn("size-4 shrink-0 text-muted-foreground transition-transform", showCompose && "rotate-180")}
+            />
+          </button>
+          {showCompose && (
+            <div id="template-compose" className="border-t px-5 py-4">
+              {file ? (
+                <pre className="max-h-[32rem] overflow-auto rounded-xl border bg-muted/40 p-4 font-mono text-xs leading-relaxed">
+                  {file}
+                </pre>
+              ) : (
+                <p className="text-sm text-muted-foreground">No Compose file preview available.</p>
+              )}
+            </div>
           )}
-        </div>
+        </section>
       </div>
     </PageFrame>
   );

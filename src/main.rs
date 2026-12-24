@@ -979,6 +979,14 @@ fn router(app: App) -> Router {
             get(api_settings::volume_backup_files),
         )
         .route(
+            "/api/settings/traefik/directories",
+            get(api_settings::traefik_directories),
+        )
+        .route(
+            "/api/settings/traefik/file",
+            get(api_settings::traefik_file).post(api_settings::traefik_write),
+        )
+        .route(
             "/api/settings/ai-assistants",
             get(api_settings::list_ai_assistants),
         )

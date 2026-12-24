@@ -433,7 +433,7 @@ pub async fn volume_backup_files(
 }
 
 #[derive(Deserialize)]
-struct ZoneQuery {
+pub struct ZoneQuery {
     #[serde(default)]
     zone: String,
 }
@@ -441,6 +441,81 @@ struct ZoneQuery {
 fn dns_input(zone: &str) -> AppResult<crate::api::Input> {
     serde_json::from_value(json!({"zoneId": zone}))
         .map_err(|_| AppError::BadRequest("The zone is not valid.".into()))
+}
+
+fn api_input(value: Value) -> AppResult<crate::api::Input> {
+    serde_json::from_value(value)
+        .map_err(|_| AppError::BadRequest("The input is not valid.".into()))
+}
+
+#[derive(Deserialize)]
+pub struct TraefikQuery {
+    #[serde(default, rename = "serverId")]
+    pub server_id: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct TraefikWrite {
+    #[serde(default)]
+    pub path: String,
+    #[serde(default, rename = "traefikConfig")]
+    pub traefik_config: Option<String>,
+    #[serde(default, rename = "serverId")]
+    pub server_id: Option<String>,
+}
+
+pub async fn traefik_directories(
+    State(app): State<App>,
+    actor: Actor,
+    Query(query): Query<TraefikQuery>,
+) -> AppResult<Json<Value>> {
+    require_right(&actor, "traefik_files")?;
+    let server = query.server_id.unwrap_or_else(|| "local".to_string());
+    let names = crate::web_files::api::run(
+        app,
+        actor,
+        "readDirectories",
+        api_input(json!({"serverId": server}))?,
+    )
+    .await?;
+    Ok(Json(json!({"items": names})))
+}
+
+pub async fn traefik_file(
+    State(app): State<App>,
+    actor: Actor,
+    Query(query): Query<TraefikQuery>,
+) -> AppResult<Json<Value>> {
+    require_right(&actor, "traefik_files")?;
+    let server = query.server_id.unwrap_or_else(|| "local".to_string());
+    let content = crate::web_files::api::run(
+        app,
+        actor,
+        "readTraefikFile",
+        api_input(json!({"serverId": server, "path": query.path.unwrap_or_default()}))?,
+    )
+    .await?;
+    Ok(Json(json!({"content": content})))
+}
+
+pub async fn traefik_write(
+    State(app): State<App>,
+    actor: Actor,
+    Json(body): Json<TraefikWrite>,
+) -> AppResult<Json<Value>> {
+    require_right(&actor, "traefik_files")?;
+    let server = body.server_id.unwrap_or_else(|| "local".to_string());
+    let config = body.traefik_config.unwrap_or_default();
+    let result = crate::web_files::api::run(
+        app,
+        actor,
+        "updateTraefikFile",
+        api_input(json!({"serverId": server, "path": body.path, "traefikConfig": config}))?,
+    )
+    .await?;
+    Ok(Json(json!({"result": result})))
 }
 
 pub async fn dns_zones(

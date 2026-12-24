@@ -1,11 +1,22 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Bot, KeyRound, Loader2, ShieldCheck, Tags, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { Bot, KeyRound, Loader2, ShieldCheck, Tags, Trash2, type LucideIcon } from "lucide-react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { toast } from "sonner";
 import { PageFrame } from "@/components/layout/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { apiGet } from "@/lib/api";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { apiGet, apiPost } from "@/lib/api";
 
 type Item = Record<string, unknown>;
 
@@ -115,6 +126,323 @@ function Row({ aside, children }: { aside?: ReactNode; children: ReactNode }) {
   );
 }
 
+type CreateFieldKind = "text" | "password" | "url" | "color" | "textarea" | "select" | "checkbox";
+
+interface CreateField {
+  name: string;
+  label: string;
+  kind: CreateFieldKind;
+  required?: boolean;
+  maxLength?: number;
+  placeholder?: string;
+  hint?: string;
+  defaultValue?: string;
+  checkedByDefault?: boolean;
+  options?: { value: string; label: string }[];
+  mono?: boolean;
+}
+
+interface CreateSpec {
+  endpoint: string;
+  label: string;
+  title: string;
+  description?: string;
+  submitLabel: string;
+  successMessage: string;
+  errorMessage: string;
+  fields: CreateField[];
+  footerNote?: ReactNode;
+  disableSubmit?: boolean;
+}
+
+interface DeleteSpec {
+  noun: string;
+  endpointForId: (id: string) => string;
+  confirmText: (name: string) => string;
+  successMessage: string;
+  errorMessage: string;
+}
+
+const SELECT_CLASS =
+  "h-10 w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30";
+
+function initialFieldValues(fields: CreateField[]): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const field of fields) values[field.name] = field.defaultValue ?? "";
+  return values;
+}
+
+function initialChecks(fields: CreateField[]): Record<string, boolean> {
+  const checks: Record<string, boolean> = {};
+  for (const field of fields) {
+    if (field.kind === "checkbox") checks[field.name] = field.checkedByDefault ?? false;
+  }
+  return checks;
+}
+
+function effectiveValue(field: CreateField, current: string): string {
+  if (field.kind !== "select") return current;
+  const options = field.options ?? [];
+  return options.some((option) => option.value === current) ? current : (options[0]?.value ?? "");
+}
+
+function CreateDialog({ spec, queryKey }: { spec: CreateSpec; queryKey: string }) {
+  const queryClient = useQueryClient();
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [values, setValues] = useState<Record<string, string>>(() => initialFieldValues(spec.fields));
+  const [checks, setChecks] = useState<Record<string, boolean>>(() => initialChecks(spec.fields));
+
+  const close = () => {
+    if (!busy) {
+      setOpen(false);
+      setError(null);
+    }
+  };
+
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const body = new URLSearchParams();
+    for (const field of spec.fields) {
+      if (field.kind === "checkbox") {
+        if (checks[field.name]) body.set(field.name, "on");
+      } else {
+        body.set(field.name, effectiveValue(field, values[field.name] ?? field.defaultValue ?? ""));
+      }
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await apiPost(spec.endpoint, body);
+      if (!res.ok || res.url.includes("/login")) throw new Error("request failed");
+      toast.success(spec.successMessage);
+      setValues(initialFieldValues(spec.fields));
+      setChecks(initialChecks(spec.fields));
+      setOpen(false);
+      await queryClient.invalidateQueries({ queryKey: [queryKey] });
+    } catch {
+      setError(spec.errorMessage);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setOpen(true);
+        else close();
+      }}
+    >
+      <Button type="button" onClick={() => setOpen(true)}>
+        + {spec.label}
+      </Button>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{spec.title}</DialogTitle>
+          {spec.description && <DialogDescription>{spec.description}</DialogDescription>}
+        </DialogHeader>
+        <form
+          method="post"
+          action={spec.endpoint}
+          onSubmit={(e) => void submit(e)}
+          className="flex flex-col gap-4"
+        >
+          {error && (
+            <p
+              role="alert"
+              className="rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-[13px]"
+            >
+              {error}
+            </p>
+          )}
+          {spec.fields.map((field) => {
+            const id = `${uid}-${field.name}`;
+            if (field.kind === "checkbox") {
+              return (
+                <label key={field.name} htmlFor={id} className="flex items-center gap-2 text-sm font-normal">
+                  <input
+                    id={id}
+                    name={field.name}
+                    type="checkbox"
+                    value="on"
+                    checked={checks[field.name] ?? false}
+                    disabled={busy}
+                    onChange={(e) => setChecks((prev) => ({ ...prev, [field.name]: e.target.checked }))}
+                    className="size-4 accent-primary"
+                  />
+                  {field.label}
+                </label>
+              );
+            }
+            const control =
+              field.kind === "textarea" ? (
+                <Textarea
+                  id={id}
+                  name={field.name}
+                  value={values[field.name] ?? ""}
+                  onChange={(e) => setValues((prev) => ({ ...prev, [field.name]: e.target.value }))}
+                  required={field.required}
+                  maxLength={field.maxLength}
+                  placeholder={field.placeholder}
+                  spellCheck={field.mono ? false : undefined}
+                  autoComplete={field.mono ? "off" : undefined}
+                  disabled={busy}
+                  className={field.mono ? "min-h-24 font-mono text-[13px]" : undefined}
+                />
+              ) : field.kind === "select" ? (
+                <select
+                  id={id}
+                  name={field.name}
+                  value={effectiveValue(field, values[field.name] ?? "")}
+                  onChange={(e) => setValues((prev) => ({ ...prev, [field.name]: e.target.value }))}
+                  required={field.required}
+                  disabled={busy}
+                  className={SELECT_CLASS}
+                >
+                  {(field.options ?? []).map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <Input
+                    id={id}
+                    name={field.name}
+                    type={field.kind}
+                    value={values[field.name] ?? ""}
+                    onChange={(e) => setValues((prev) => ({ ...prev, [field.name]: e.target.value }))}
+                    required={field.required}
+                    maxLength={field.maxLength}
+                    placeholder={field.placeholder}
+                    disabled={busy}
+                    autoCapitalize={field.kind === "color" ? undefined : "off"}
+                    autoComplete={field.kind === "password" ? "new-password" : "off"}
+                    list={
+                      field.options && field.options.length > 0 ? `${id}-list` : undefined
+                    }
+                  />
+                  {field.options && field.options.length > 0 ? (
+                    <datalist id={`${id}-list`}>
+                      {field.options.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </datalist>
+                  ) : null}
+                </>
+              );
+            return (
+              <label key={field.name} htmlFor={id} className="flex flex-col gap-1.5 text-sm font-medium">
+                {field.label}
+                {control}
+                {field.hint && (
+                  <span className="text-xs font-normal text-muted-foreground">{field.hint}</span>
+                )}
+              </label>
+            );
+          })}
+          {spec.footerNote}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy || spec.disableSubmit}>
+              {busy ? "Saving..." : spec.submitLabel}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteRowButton({
+  spec,
+  id,
+  name,
+  queryKey,
+}: {
+  spec: DeleteSpec;
+  id: string;
+  name: string;
+  queryKey: string;
+}) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await apiPost(spec.endpointForId(id), new URLSearchParams());
+      if (!res.ok || res.url.includes("/login")) throw new Error("request failed");
+      toast.success(spec.successMessage);
+      setOpen(false);
+      await queryClient.invalidateQueries({ queryKey: [queryKey] });
+    } catch {
+      setError(spec.errorMessage);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="text-muted-foreground hover:text-destructive"
+        aria-label={`Delete ${name}`}
+        onClick={() => setOpen(true)}
+      >
+        <Trash2 className="size-4" />
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next && !busy) {
+            setOpen(false);
+            setError(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {spec.noun}?</DialogTitle>
+            <DialogDescription>{spec.confirmText(name)}</DialogDescription>
+          </DialogHeader>
+          {error && (
+            <p
+              role="alert"
+              className="rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-[13px]"
+            >
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="destructive" disabled={busy} onClick={() => void confirm()}>
+              {busy ? "Deleting..." : "Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 interface ShellProps {
   endpoint: string;
   queryKey: string;
@@ -124,9 +452,10 @@ interface ShellProps {
   description: string;
   emptyTitle: string;
   emptyHint?: string;
-  addHref: string;
-  addLabel: string;
-  renderItem: (item: Item, index: number) => ReactNode;
+  create?: CreateSpec;
+  classicLink?: { href: string; label: string };
+  deleteSpec?: DeleteSpec;
+  renderItem: (item: Item, index: number, deleteButton: ReactNode) => ReactNode;
 }
 
 function SettingsShell({
@@ -138,8 +467,9 @@ function SettingsShell({
   description,
   emptyTitle,
   emptyHint,
-  addHref,
-  addLabel,
+  create,
+  classicLink,
+  deleteSpec,
   renderItem,
 }: ShellProps) {
   const { data, isPending } = useQuery({
@@ -178,18 +508,32 @@ function SettingsShell({
               </div>
             ) : (
               <div className="flex flex-col gap-3">
-                {items.map((item, index) => (
-                  <div key={text(item, "id", "sshKeyId", "aiId", "tagId", "certificateId") || index}>
-                    {renderItem(item, index)}
-                  </div>
-                ))}
+                {items.map((item, index) => {
+                  const id = text(item, "id", "sshKeyId", "aiId", "tagId", "certificateId");
+                  const deleteButton =
+                    deleteSpec && id ? (
+                      <DeleteRowButton
+                        spec={deleteSpec}
+                        id={id}
+                        name={text(item, "name", "title") || "Untitled"}
+                        queryKey={queryKey}
+                      />
+                    ) : undefined;
+                  return <div key={id || index}>{renderItem(item, index, deleteButton)}</div>;
+                })}
               </div>
             )}
-            <div className="flex justify-end">
-              <Button asChild>
-                <a href={addHref}>+ {addLabel}</a>
-              </Button>
-            </div>
+            {(create || classicLink) && (
+              <div className="flex justify-end">
+                {create ? (
+                  <CreateDialog spec={create} queryKey={queryKey} />
+                ) : classicLink ? (
+                  <Button asChild>
+                    <a href={classicLink.href}>+ {classicLink.label}</a>
+                  </Button>
+                ) : null}
+              </div>
+            )}
           </>
         )}
       </div>
@@ -208,12 +552,37 @@ export function SshKeysPage() {
       description="Create and manage SSH Keys, you can use them to access your servers, git private repositories, and more."
       emptyTitle="No SSH keys yet"
       emptyHint="Create a key for the servers and private repositories you manage."
-      addHref="/ssh-keys"
-      addLabel="Add SSH Key"
-      renderItem={(item) => {
+      create={{
+        endpoint: "/ssh-keys",
+        label: "Add SSH Key",
+        title: "Add SSH Key",
+        description:
+          "Leave the private key empty to generate a new Ed25519 key, or paste an existing private key.",
+        submitLabel: "Save key",
+        successMessage: "SSH key created",
+        errorMessage: "Could not save this SSH key. Check the fields and try again.",
+        fields: [
+          { name: "name", label: "Name", kind: "text", required: true, maxLength: 100 },
+          {
+            name: "private_key",
+            label: "Private key (leave empty to generate a new key)",
+            kind: "textarea",
+            mono: true,
+            placeholder: "-----BEGIN OPENSSH PRIVATE KEY-----",
+          },
+        ],
+      }}
+      deleteSpec={{
+        noun: "SSH key",
+        endpointForId: (id) => `/ssh-keys/${encodeURIComponent(id)}/delete`,
+        confirmText: (name) => `Delete the SSH key ${name}?`,
+        successMessage: "SSH key deleted",
+        errorMessage: "Could not delete this SSH key.",
+      }}
+      renderItem={(item, _index, deleteButton) => {
         const created = dateField(item, "createdAt", "created_at", "createdEpoch", "created");
         return (
-          <Row>
+          <Row aside={deleteButton}>
             <Name>{text(item, "name", "title") || "Untitled"}</Name>
             <Subfields
               values={[
@@ -229,6 +598,20 @@ export function SshKeysPage() {
   );
 }
 
+const AI_ADDRESSES = [
+  { value: "https://api.openai.com/v1", label: "OpenAI" },
+  { value: "https://api.anthropic.com/v1", label: "Anthropic" },
+  { value: "https://generativelanguage.googleapis.com/v1beta/openai", label: "Google Gemini" },
+  { value: "https://api.mistral.ai/v1", label: "Mistral" },
+  { value: "https://api.cohere.ai/v2", label: "Cohere" },
+  { value: "https://openrouter.ai/api/v1", label: "OpenRouter" },
+  { value: "https://api.deepinfra.com/v1/openai", label: "DeepInfra" },
+  { value: "https://api.perplexity.ai", label: "Perplexity" },
+  { value: "https://api.z.ai/api/paas/v4", label: "Z.AI" },
+  { value: "https://api.minimax.io/v1", label: "MiniMax" },
+  { value: "http://localhost:11434", label: "Ollama on this server" },
+];
+
 export function AiPage() {
   return (
     <SettingsShell
@@ -240,17 +623,61 @@ export function AiPage() {
       description="Manage your AI configurations"
       emptyTitle="No assistants yet"
       emptyHint="Add an assistant to explain logs and suggest services."
-      addHref="/ai"
-      addLabel="Add AI"
-      renderItem={(item) => {
+      create={{
+        endpoint: "/ai",
+        label: "Add AI",
+        title: "Add an assistant",
+        description: "An assistant explains logs and suggests services.",
+        submitLabel: "Add assistant",
+        successMessage: "AI assistant created",
+        errorMessage: "Could not add this assistant. Check the fields and try again.",
+        fields: [
+          { name: "name", label: "Name", kind: "text", required: true, maxLength: 100 },
+          {
+            name: "url",
+            label: "Address",
+            kind: "url",
+            required: true,
+            placeholder: "https://api.openai.com/v1",
+            options: AI_ADDRESSES,
+          },
+          {
+            name: "key",
+            label: "API key",
+            kind: "password",
+            hint: "Ollama needs none.",
+          },
+          {
+            name: "model",
+            label: "Model",
+            kind: "text",
+            maxLength: 200,
+            hint: "Leave it empty to choose from a list.",
+          },
+          { name: "enabled", label: "Switched on", kind: "checkbox", checkedByDefault: true },
+        ],
+      }}
+      deleteSpec={{
+        noun: "assistant",
+        endpointForId: (id) => `/ai/${encodeURIComponent(id)}/delete`,
+        confirmText: (name) => `Delete the assistant ${name}?`,
+        successMessage: "AI assistant deleted",
+        errorMessage: "Could not delete this assistant.",
+      }}
+      renderItem={(item, _index, deleteButton) => {
         const id = text(item, "id", "aiId", "assistantId");
         return (
           <Row
             aside={
-              id ? (
-                <Button asChild variant="outline" size="sm">
-                  <Link to={`/settings/ai/${encodeURIComponent(id)}/models` as any}>Models</Link>
-                </Button>
+              id || deleteButton ? (
+                <div className="flex items-center gap-2">
+                  {id ? (
+                    <Button asChild variant="outline" size="sm">
+                      <Link to={`/settings/ai/${encodeURIComponent(id)}/models` as any}>Models</Link>
+                    </Button>
+                  ) : null}
+                  {deleteButton}
+                </div>
               ) : undefined
             }
           >
@@ -279,12 +706,29 @@ export function TagsPage() {
       title="Tags"
       description="Create and manage tags to organize your projects"
       emptyTitle="No tags yet. Create your first tag to start organizing projects."
-      addHref="/tags"
-      addLabel="Add Tag"
-      renderItem={(item) => {
+      create={{
+        endpoint: "/tags",
+        label: "Add Tag",
+        title: "New tag",
+        submitLabel: "Create tag",
+        successMessage: "Tag created",
+        errorMessage: "Could not create this tag. Check the fields and try again.",
+        fields: [
+          { name: "name", label: "Name", kind: "text", required: true, maxLength: 100 },
+          { name: "color", label: "Color", kind: "color", required: true, defaultValue: "#3b82f6" },
+        ],
+      }}
+      deleteSpec={{
+        noun: "tag",
+        endpointForId: (id) => `/tags/${encodeURIComponent(id)}/delete`,
+        confirmText: (name) => `Delete the tag ${name}? The projects stay.`,
+        successMessage: "Tag deleted",
+        errorMessage: "Could not delete this tag.",
+      }}
+      renderItem={(item, _index, deleteButton) => {
         const color = text(item, "color");
         return (
-          <Row>
+          <Row aside={deleteButton}>
             <span
               className="inline-flex w-fit items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium"
               style={
@@ -311,6 +755,22 @@ export function TagsPage() {
 }
 
 export function CertificatesPage() {
+  const serversQuery = useQuery({
+    queryKey: ["settings-certificates-servers"],
+    queryFn: () => apiGet("/api/servers"),
+  });
+  const serverOptions = asItems(serversQuery.data, "servers")
+    .filter((server) => {
+      const type = text(server, "serverType", "type");
+      if (type && type !== "deploy") return false;
+      if (boolField(server, "watched") === true) return false;
+      return !!text(server, "id", "serverId");
+    })
+    .map((server) => ({
+      value: text(server, "id", "serverId"),
+      label: text(server, "name") || text(server, "id", "serverId"),
+    }));
+
   return (
     <SettingsShell
       endpoint="/api/settings/certificates"
@@ -321,9 +781,53 @@ export function CertificatesPage() {
       description="Create certificates in the Traefik directory"
       emptyTitle="No certificates yet"
       emptyHint="You don't have any certificates created."
-      addHref="/certificates"
-      addLabel="Add Certificate"
-      renderItem={(item) => {
+      create={{
+        endpoint: "/certificates",
+        label: "Add Certificate",
+        title: "Add a certificate",
+        description: "Create certificates in the Traefik directory",
+        submitLabel: "Add certificate",
+        successMessage: "Certificate created",
+        errorMessage: "Could not add this certificate. Check the fields and try again.",
+        disableSubmit: serverOptions.length === 0,
+        footerNote:
+          serverOptions.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {serversQuery.isPending ? (
+                "Loading servers…"
+              ) : (
+                <>
+                  No server available for this certificate.{" "}
+                  <a href="/servers" className="underline underline-offset-4">
+                    Add a server
+                  </a>{" "}
+                  first.
+                </>
+              )}
+            </p>
+          ) : undefined,
+        fields: [
+          { name: "name", label: "Name", kind: "text", required: true, maxLength: 100 },
+          { name: "server", label: "Server", kind: "select", required: true, options: serverOptions },
+          {
+            name: "chain",
+            label: "Certificate chain (PEM)",
+            kind: "textarea",
+            required: true,
+            mono: true,
+            placeholder: "-----BEGIN CERTIFICATE-----",
+          },
+          { name: "key", label: "Private key (PEM)", kind: "textarea", required: true, mono: true },
+        ],
+      }}
+      deleteSpec={{
+        noun: "certificate",
+        endpointForId: (id) => `/certificates/${encodeURIComponent(id)}/delete`,
+        confirmText: () => "Delete this certificate? Domains that use it stop working over HTTPS.",
+        successMessage: "Certificate deleted",
+        errorMessage: "Could not delete this certificate.",
+      }}
+      renderItem={(item, _index, deleteButton) => {
         const expires = dateField(
           item,
           "expires",
@@ -354,8 +858,13 @@ export function CertificatesPage() {
         return (
           <Row
             aside={
-              status || expired ? (
-                <Badge variant={expired ? "destructive" : "outline"}>{status || "expired"}</Badge>
+              status || expired || deleteButton ? (
+                <div className="flex items-center gap-2">
+                  {status || expired ? (
+                    <Badge variant={expired ? "destructive" : "outline"}>{status || "expired"}</Badge>
+                  ) : null}
+                  {deleteButton}
+                </div>
               ) : undefined
             }
           >

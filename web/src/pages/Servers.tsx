@@ -21,12 +21,14 @@ import {
   Terminal,
   type LucideIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { toast } from "sonner";
 import { PageFrame } from "@/components/layout/AppShell";
 import { StatCard, StatusDot } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { apiGet } from "@/lib/api";
+import { Input } from "@/components/ui/input";
+import { apiGet, apiPost } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 interface ServerLoad {
@@ -393,6 +395,197 @@ const RANGES = [
   { label: "30 days", hours: 720 },
 ];
 
+interface ServerSettingsInitial {
+  name: string;
+  host: string;
+  port: string;
+  username: string;
+  sshKeyId: string;
+  kind: string;
+}
+
+const SELECT_CLS =
+  "h-10 w-full rounded-md border border-input bg-transparent px-3 text-sm dark:bg-input/30";
+
+function normalizeSshKeys(data: any): { id: string; name: string }[] {
+  const rows = Array.isArray(data)
+    ? data
+    : (data?.items ?? data?.sshKeys ?? data?.keys ?? data?.data ?? []);
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .map((key: any) => ({
+      id: String(key?.id ?? key?.sshKeyId ?? ""),
+      name: String(key?.name ?? key?.id ?? key?.sshKeyId ?? ""),
+    }))
+    .filter((key: { id: string }) => key.id);
+}
+
+function ServerSettingsForm({
+  id,
+  initial,
+  onSaved,
+}: {
+  id: string;
+  initial: ServerSettingsInitial;
+  onSaved?: () => void;
+}) {
+  const [name, setName] = useState(initial.name);
+  const [host, setHost] = useState(initial.host);
+  const [port, setPort] = useState(initial.port);
+  const [username, setUsername] = useState(initial.username);
+  const [sshKey, setSshKey] = useState(initial.sshKeyId);
+  const [kind, setKind] = useState(initial.kind);
+  const [busy, setBusy] = useState(false);
+
+  const sshKeysQuery = useQuery({
+    queryKey: ["server-settings-ssh-keys"],
+    queryFn: () => apiGet("/api/settings/ssh-keys"),
+  });
+  const sshKeys = normalizeSshKeys(sshKeysQuery.data);
+  const sshKeyOptions =
+    sshKey && !sshKeys.some((key) => key.id === sshKey)
+      ? [{ id: sshKey, name: sshKey }, ...sshKeys]
+      : sshKeys;
+
+  const save = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setBusy(true);
+    const body = new URLSearchParams({
+      name: name.trim(),
+      host: host.trim(),
+      port: port.trim(),
+      username: username.trim(),
+      ssh_key: sshKey,
+      kind,
+    });
+    const res = await apiPost(
+      `/servers/${encodeURIComponent(id)}/settings`,
+      body,
+    ).catch(() => null);
+    setBusy(false);
+    if (res?.ok) {
+      toast.success("Server settings saved.");
+      onSaved?.();
+    } else {
+      toast.error("Could not save server settings.");
+    }
+  };
+
+  return (
+    <section
+      id="server-settings"
+      aria-labelledby="server-settings-title"
+      className="flex scroll-mt-6 flex-col gap-4 rounded-xl border bg-transparent p-5"
+    >
+      <div>
+        <h2 id="server-settings-title" className="flex items-center gap-2 text-base font-semibold">
+          <Settings className="size-4 text-muted-foreground" aria-hidden />
+          Settings
+        </h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          Connection details OpenDeploy uses to sign in to this server.
+        </p>
+      </div>
+      <form onSubmit={(e) => void save(e)} className="flex flex-col gap-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Name
+            <Input
+              name="name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+              maxLength={100}
+            />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            IP address or hostname
+            <Input
+              name="host"
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+              required
+            />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            SSH port
+            <Input
+              name="port"
+              type="number"
+              min={1}
+              max={65535}
+              step={1}
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+              required
+            />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            User (root, or a user with passwordless sudo)
+            <Input
+              name="username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+            />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            SSH key
+            <select
+              name="ssh_key"
+              value={sshKey}
+              onChange={(e) => setSshKey(e.target.value)}
+              required
+              className={SELECT_CLS}
+              disabled={sshKeysQuery.isPending}
+            >
+              <option value="" disabled>
+                {sshKeysQuery.isPending ? "Loading SSH keys…" : "Select an SSH key"}
+              </option>
+              {sshKeyOptions.map((key) => (
+                <option key={key.id} value={key.id}>
+                  {key.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Purpose
+            <select
+              name="kind"
+              value={kind}
+              onChange={(e) => setKind(e.target.value)}
+              className={SELECT_CLS}
+            >
+              <option value="deploy">Runs applications and databases</option>
+              <option value="build">Only builds images for other servers</option>
+            </select>
+          </label>
+        </div>
+        {!sshKeysQuery.isPending && sshKeyOptions.length === 0 && (
+          <p className="text-xs text-muted-foreground">
+            No SSH keys could be loaded. Use the classic settings below to create or select one.
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" disabled={busy}>
+            {busy ? "Saving…" : "Save"}
+          </Button>
+        </div>
+      </form>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+        <p className="min-w-0 text-sm text-muted-foreground">
+          SSH host key, monitor-only mode, replacing the key, disconnecting and removing the
+          server are in the classic settings.
+        </p>
+        <Button asChild variant="outline" size="sm" className="shrink-0">
+          <a href={`/servers/${encodeURIComponent(id)}/settings`}>Open classic settings</a>
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export function ServerDetailPage() {
   const { id } = useParams({ from: "/servers/$id" });
   const [hours, setHours] = useState(24);
@@ -446,6 +639,35 @@ export function ServerDetailPage() {
         )
       : [];
 
+  const rawAddress = String(rawServer?.address ?? "");
+  const addressUser = rawAddress.includes("@") ? rawAddress.split("@")[0] : "";
+  const addressHostPort = rawAddress.includes("@")
+    ? rawAddress.slice(rawAddress.indexOf("@") + 1)
+    : rawAddress;
+  const addressColon = addressHostPort.lastIndexOf(":");
+  const addressPort = addressColon > 0 ? addressHostPort.slice(addressColon + 1) : "";
+  const settingsInitial: ServerSettingsInitial = {
+    name: String(rawServer?.name ?? server.name ?? ""),
+    host: String(
+      rawServer?.ipAddress ??
+        rawServer?.host ??
+        (addressColon > 0 ? addressHostPort.slice(0, addressColon) : addressHostPort),
+    ),
+    port: String(num(rawServer?.port) ?? num(addressPort) ?? 22),
+    username: String(rawServer?.username ?? addressUser ?? ""),
+    sshKeyId: String(rawServer?.sshKeyId ?? rawServer?.ssh_key ?? ""),
+    kind:
+      rawServer?.serverType === "build" || rawServer?.kind === "build" ? "build" : "deploy",
+  };
+  const settingsKey = [
+    settingsInitial.name,
+    settingsInitial.host,
+    settingsInitial.port,
+    settingsInitial.username,
+    settingsInitial.sshKeyId,
+    settingsInitial.kind,
+  ].join("|");
+
   const firstTime = points.length ? fmtTime(points[0]?.at ?? points[0]?.timestamp ?? points[0]?.time) : "";
   const lastTime = points.length
     ? fmtTime(points[points.length - 1]?.at ?? points[points.length - 1]?.timestamp ?? points[points.length - 1]?.time)
@@ -479,7 +701,7 @@ export function ServerDetailPage() {
     { label: "Health", to: "/servers/$id/health", icon: HeartPulse },
     { label: "Nodes", to: "/servers/$id/nodes", icon: Boxes },
     { label: "Command", to: "/servers/$id/command", icon: Command },
-    { label: "Settings", href: `/servers/${id}/settings`, icon: Settings },
+    { label: "Settings", href: "#server-settings", icon: Settings },
   ];
 
   return (
@@ -634,6 +856,13 @@ export function ServerDetailPage() {
             />
           </div>
         )}
+
+        <ServerSettingsForm
+          key={settingsKey}
+          id={id}
+          initial={settingsInitial}
+          onSaved={() => void serverQuery.refetch()}
+        />
 
         <nav aria-label="Server tools" className="flex flex-wrap gap-2 border-t pt-6">
           {links.map((link) => {

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import {
   ChevronRight,
@@ -9,11 +9,16 @@ import {
   FolderOpen,
   FolderPlus,
   Loader2,
+  Lock,
+  LockOpen,
   Pencil,
   Upload,
 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiGet } from "@/lib/api";
 
 interface FileEntry {
@@ -189,6 +194,346 @@ function serverNameOf(data: unknown): string | undefined {
   return undefined;
 }
 
+// settings.readDirectories answers with a flat list of file names such as
+// "traefik.yml" and "dynamic/middlewares.yml".
+function parseTraefikNames(data: unknown): string[] | null {
+  const root = record(data);
+  const list = Array.isArray(data)
+    ? data
+    : Array.isArray(root?.items)
+      ? root.items
+      : Array.isArray(root?.data)
+        ? root.data
+        : Array.isArray(root?.directories)
+          ? root.directories
+          : Array.isArray(root?.files)
+            ? root.files
+            : null;
+  if (!list) return null;
+  return list
+    .filter((name): name is string => typeof name === "string" && !!name.trim())
+    .map((name) => name.replace(/^\.\//, "").replace(/^\/+/, ""));
+}
+
+function parseTraefikContent(data: unknown): string | null {
+  if (typeof data === "string") return data;
+  if (data === null) return "";
+  const root = record(data);
+  if (root && typeof root.content === "string") return root.content;
+  if (root && "content" in root) return "";
+  if (root && typeof root.data === "string") return root.data;
+  return null;
+}
+
+interface TraefikNode {
+  name: string;
+  path: string;
+  isDir: boolean;
+  children: TraefikNode[];
+}
+
+function buildTraefikTree(names: string[]): TraefikNode[] {
+  const roots: TraefikNode[] = [];
+  for (const filePath of names) {
+    const segments = filePath.split("/").filter(Boolean);
+    let level = roots;
+    segments.forEach((segment, index) => {
+      const isLast = index === segments.length - 1;
+      const path = segments.slice(0, index + 1).join("/");
+      let node = level.find((entry) => entry.path === path);
+      if (!node) {
+        node = { name: segment, path, isDir: !isLast, children: [] };
+        level.push(node);
+      }
+      if (!isLast) {
+        node.isDir = true;
+        level = node.children;
+      }
+    });
+  }
+  const sortLevel = (nodes: TraefikNode[]) => {
+    nodes.sort((a, b) =>
+      a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1,
+    );
+    nodes.forEach((node) => sortLevel(node.children));
+  };
+  sortLevel(roots);
+  return roots;
+}
+
+// Cheap client-side sanity check only; the server validates the file on save.
+function clientValidationError(filePath: string, content: string): string | null {
+  if (!content.trim()) return "This file is empty. Write something, or pick another file.";
+  const isYaml = filePath.endsWith(".yml") || filePath.endsWith(".yaml");
+  if (isYaml && content.split("\n").some((line) => line.startsWith("\t"))) {
+    return "This YAML file is indented with a tab. Use spaces instead.";
+  }
+  return null;
+}
+
+function TraefikTreeList({
+  nodes,
+  depth,
+  selected,
+  onSelect,
+}: {
+  nodes: TraefikNode[];
+  depth: number;
+  selected: string | null;
+  onSelect: (path: string) => void;
+}) {
+  return (
+    <ul className="space-y-0.5">
+      {nodes.map((node) =>
+        node.isDir ? (
+          <li key={node.path}>
+            <div
+              className="flex items-center gap-2 px-2 py-1.5 text-sm font-medium"
+              style={{ paddingLeft: `${depth * 1.25 + 0.5}rem` }}
+            >
+              <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="min-w-0 truncate">{node.name}</span>
+            </div>
+            <TraefikTreeList
+              nodes={node.children}
+              depth={depth + 1}
+              selected={selected}
+              onSelect={onSelect}
+            />
+          </li>
+        ) : (
+          <li key={node.path}>
+            <button
+              type="button"
+              onClick={() => onSelect(node.path)}
+              aria-current={selected === node.path ? "true" : undefined}
+              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left font-mono text-sm hover:bg-muted/60 ${
+                selected === node.path ? "bg-muted font-medium" : ""
+              }`}
+              style={{ paddingLeft: `${depth * 1.25 + 0.5}rem` }}
+            >
+              <File className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="min-w-0 truncate">{node.name}</span>
+            </button>
+          </li>
+        ),
+      )}
+    </ul>
+  );
+}
+
+function TraefikFileEditor({ serverId, filePath }: { serverId: string; filePath: string }) {
+  const queryClient = useQueryClient();
+  const [locked, setLocked] = useState(true);
+  const [draft, setDraft] = useState("");
+  const [skipValidation, setSkipValidation] = useState(false);
+  const [clientError, setClientError] = useState<string | null>(null);
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+
+  const fileQuery = useQuery({
+    queryKey: ["traefik-file", serverId, filePath],
+    queryFn: () =>
+      apiGet(
+        `/api/settings/traefik/file?path=${encodeURIComponent(filePath)}&serverId=${encodeURIComponent(serverId)}`,
+      ),
+    retry: false,
+  });
+  const savedContent = parseTraefikContent(fileQuery.data);
+  const savedText = savedContent ?? "";
+
+  useEffect(() => {
+    if (savedContent !== null) setDraft(savedContent);
+  }, [savedContent]);
+
+  const saveMutation = useMutation({
+    // The operation rejects unknown fields, so skip-validation stays client-side.
+    mutationFn: async () => {
+      const res = await fetch("/api/settings/traefik/file", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: filePath, traefikConfig: draft, serverId }),
+      });
+      if (res.url.includes("/login")) throw new Error("Your session has expired. Please sign in again.");
+      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!res.ok) {
+        throw new Error(
+          typeof data?.message === "string" ? data.message : `Save failed (${res.status}).`,
+        );
+      }
+      return data;
+    },
+    onSuccess: async (data) => {
+      const root = record(data);
+      setSavedMessage(
+        root && typeof root.message === "string" && root.message ? root.message : "Saved.",
+      );
+      setClientError(null);
+      await queryClient.invalidateQueries({ queryKey: ["traefik-file", serverId, filePath] });
+    },
+  });
+
+  const save = () => {
+    setSavedMessage(null);
+    if (!skipValidation) {
+      const error = clientValidationError(filePath, draft);
+      if (error) {
+        setClientError(error);
+        return;
+      }
+    }
+    setClientError(null);
+    saveMutation.mutate();
+  };
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="min-w-0 truncate font-mono text-sm font-medium">{filePath}</h2>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setLocked((value) => !value)}
+            aria-pressed={!locked}
+          >
+            {locked ? <Lock className="size-4" /> : <LockOpen className="size-4" />}
+            {locked ? "Unlock" : "Lock"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={save}
+            disabled={
+              locked ||
+              fileQuery.isPending ||
+              fileQuery.isError ||
+              saveMutation.isPending ||
+              draft === savedText
+            }
+          >
+            {saveMutation.isPending && <Loader2 className="size-4 animate-spin" />}
+            Save
+          </Button>
+        </div>
+      </div>
+
+      {fileQuery.isPending ? (
+        <div className="flex min-h-[20rem] items-center justify-center gap-2 text-sm text-muted-foreground">
+          <span>Loading...</span>
+          <Loader2 className="size-4 animate-spin" />
+        </div>
+      ) : fileQuery.isError ? (
+        <div className="flex flex-col items-start gap-3 rounded-xl border px-4 py-6">
+          <p className="text-sm">
+            Could not load this file
+            {fileQuery.error instanceof Error ? ` (${fileQuery.error.message})` : ""}.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void fileQuery.refetch();
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : (
+        <textarea
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          readOnly={locked}
+          spellCheck={false}
+          aria-label={`Contents of ${filePath}`}
+          className="h-[60vh] min-h-[24rem] w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 font-mono text-sm outline-none read-only:bg-muted/30 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+        />
+      )}
+
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id="traefik-skip-validation"
+          checked={skipValidation}
+          onCheckedChange={(value) => setSkipValidation(value === true)}
+          disabled={locked}
+        />
+        <label htmlFor="traefik-skip-validation" className="text-sm">
+          Skip validation
+        </label>
+        <span className="text-xs text-muted-foreground">
+          Skips the check here; the server still validates the file when saving.
+        </span>
+      </div>
+
+      {clientError && (
+        <p role="alert" className="text-sm text-destructive">
+          {clientError}
+        </p>
+      )}
+      {saveMutation.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {saveMutation.error instanceof Error
+            ? saveMutation.error.message
+            : "Could not save this file."}
+        </p>
+      )}
+      {savedMessage && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {savedMessage}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function TraefikFilesPanel({ serverId, names }: { serverId: string; names: string[] }) {
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const activeFile =
+    selectedFile && names.includes(selectedFile)
+      ? selectedFile
+      : (names.find((name) => name === "traefik.yml") ?? names[0] ?? null);
+  const tree = useMemo(() => buildTraefikTree(names), [names]);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-muted-foreground">
+        Warning: Traefik reads these files directly. An invalid file can take the sites on this
+        server offline, and saving <span className="font-mono">traefik.yml</span> restarts
+        Traefik. Files OpenDeploy generates are rewritten when a domain or another setting of
+        a service changes.
+      </p>
+      <div className="flex flex-col gap-4 lg:flex-row">
+        <aside
+          aria-label="Traefik files"
+          className="shrink-0 rounded-xl border p-2 lg:w-64 lg:overflow-y-auto"
+        >
+          {names.length === 0 ? (
+            <p className="px-2 py-1.5 text-sm text-muted-foreground">
+              No Traefik files found. Traefik may not be set up on this server yet.
+            </p>
+          ) : (
+            <TraefikTreeList
+              nodes={tree}
+              depth={0}
+              selected={activeFile}
+              onSelect={setSelectedFile}
+            />
+          )}
+        </aside>
+        <section aria-label="Traefik file editor" className="min-w-0 flex-1">
+          {activeFile ? (
+            <TraefikFileEditor key={activeFile} serverId={serverId} filePath={activeFile} />
+          ) : (
+            <p className="text-sm text-muted-foreground">Select a file to edit it.</p>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
 export function ServerFilesPage() {
   const { id } = useParams({ strict: false }) as { id: string };
   const { path: searchPath } = useSearch({ strict: false }) as { path?: string };
@@ -203,6 +548,21 @@ export function ServerFilesPage() {
     enabled: !!id,
   });
   const serverName = serverNameOf(serverQuery.data) ?? id;
+  const [activeTab, setActiveTab] = useState("server");
+
+  // settings.readDirectories is a read operation, so it uses GET with the
+  // fields in the address (see src/api.rs); writes use POST/JSON.
+  const traefikQuery = useQuery({
+    queryKey: ["traefik-directories", id],
+    queryFn: () =>
+      apiGet(`/api/settings/traefik/directories?serverId=${encodeURIComponent(id)}`),
+    enabled: !!id,
+    retry: false,
+  });
+  const traefikNames =
+    traefikQuery.data !== undefined ? parseTraefikNames(traefikQuery.data) : null;
+  const traefikAvailable = traefikQuery.isSuccess && traefikNames !== null;
+  const shownTab = traefikAvailable && activeTab === "traefik" ? "traefik" : "server";
 
   // The SPA route shares its URL with the Maud page, so internal navigation
   // must stay client-side; a plain <a href> would load Maud instead.
@@ -249,6 +609,7 @@ export function ServerFilesPage() {
           <h1 className="text-xl font-semibold">Files</h1>
           <p className="mt-1 text-sm text-muted-foreground">{serverName}</p>
         </div>
+        {shownTab === "server" && (
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant="outline" size="sm">
             <a href={`${maudPage(activePath)}#new`}>
@@ -269,8 +630,15 @@ export function ServerFilesPage() {
             </a>
           </Button>
         </div>
+        )}
       </div>
 
+      <Tabs value={shownTab} onValueChange={setActiveTab}>
+        <TabsList>
+          <TabsTrigger value="server">Server files</TabsTrigger>
+          {traefikAvailable && <TabsTrigger value="traefik">Traefik files</TabsTrigger>}
+        </TabsList>
+        <TabsContent value="server" className="flex flex-col gap-4">
       <nav
         aria-label="Breadcrumb"
         className="flex flex-wrap items-center gap-1 font-mono text-sm"
@@ -442,6 +810,13 @@ export function ServerFilesPage() {
           </ul>
         </div>
       )}
+        </TabsContent>
+        {traefikAvailable && traefikNames && (
+          <TabsContent value="traefik">
+            <TraefikFilesPanel serverId={id} names={traefikNames} />
+          </TabsContent>
+        )}
+      </Tabs>
     </PageFrame>
   );
 }

@@ -1,11 +1,21 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUpDown, Book, FolderInput, Loader2, MoreHorizontal, Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import { PageFrame } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { apiGet } from "@/lib/api";
+import { Textarea } from "@/components/ui/textarea";
+import { apiGet, apiPost } from "@/lib/api";
 import { cn, relative } from "@/lib/utils";
 
 interface Tag {
@@ -29,13 +39,47 @@ interface Project {
 }
 
 export function ProjectsPage() {
-  const { data, isPending } = useQuery({
+  const navigate = useNavigate();
+  const { data, isPending, refetch } = useQuery({
     queryKey: ["projects"],
     queryFn: () => apiGet("/api/projects") as Promise<{ projects: Project[] }>,
   });
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("createdAt-desc");
   const [tagId, setTagId] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  const onCreate = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    // POST /projects (projects::create) takes urlencoded name + description;
+    // `initial` is optional server-side (defaults to "production") and tags
+    // are not accepted here — they are set afterwards on the project page.
+    const body = new URLSearchParams({ name: name.trim(), description: description.trim() });
+    setCreating(true);
+    try {
+      const res = await apiPost("/projects", body);
+      if (!res.ok || res.url.includes("/login")) throw new Error(`Request failed (${res.status})`);
+      // The handler redirects to /projects/{id}; fetch follows it, so the
+      // new id is in the final response URL.
+      const match = res.url ? new URL(res.url).pathname.match(/^\/projects\/([^/]+)$/) : null;
+      setCreateOpen(false);
+      setName("");
+      setDescription("");
+      if (match) {
+        void navigate({ to: "/projects/$id", params: { id: decodeURIComponent(match[1]) } });
+      } else {
+        toast.success("Project created.");
+        await refetch();
+      }
+    } catch {
+      toast.error("Could not create project.");
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const allTags = useMemo(() => {
     const map = new Map<string, Tag>();
@@ -69,10 +113,59 @@ export function ProjectsPage() {
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">Create and manage your projects</p>
         </div>
-        <Button asChild>
-          <a href="/projects#new">+ Create Project</a>
+        <Button type="button" onClick={() => setCreateOpen(true)}>
+          + New Project
         </Button>
       </div>
+
+      <Dialog
+        open={createOpen}
+        onOpenChange={(next) => {
+          if (creating) return;
+          setCreateOpen(next);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New Project</DialogTitle>
+            <DialogDescription>Create a project to group services and environments.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={(e) => void onCreate(e)} className="flex flex-col gap-4">
+            <label htmlFor="project-name" className="flex flex-col gap-1.5 text-sm font-medium">
+              Name
+              <Input
+                id="project-name"
+                name="name"
+                required
+                maxLength={100}
+                autoComplete="off"
+                placeholder="Storefront"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <label htmlFor="project-description" className="flex flex-col gap-1.5 text-sm font-medium">
+              Description
+              <Textarea
+                id="project-description"
+                name="description"
+                maxLength={500}
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </label>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={creating} onClick={() => setCreateOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creating || !name.trim()}>
+                {creating ? "Creating..." : "Create Project"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <div className="flex min-h-[60vh] flex-col gap-4 border-t pt-8">
         {isPending ? (

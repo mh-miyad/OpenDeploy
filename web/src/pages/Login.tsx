@@ -5,11 +5,29 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { login } from "@/lib/api";
 
+function base64UrlToBytes(text: string): Uint8Array<ArrayBuffer> {
+  const padded = text
+    .replaceAll("-", "+")
+    .replaceAll("_", "/")
+    .padEnd(Math.ceil(text.length / 4) * 4, "=");
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+
+function bytesToBase64Url(buffer: ArrayBuffer): string {
+  let binary = "";
+  for (const byte of new Uint8Array(buffer)) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
 export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [passkeyOk, setPasskeyOk] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [passkeyMsg, setPasskeyMsg] = useState<string | null>(null);
+  const [invitation] = useState(() => new URLSearchParams(window.location.search).get("invitation") ?? "");
+  const successUrl = invitation ? `/invitation?token=${encodeURIComponent(invitation)}` : "/";
 
   useEffect(() => {
     setPasskeyOk(!!window.PublicKeyCredential);
@@ -32,9 +50,77 @@ export function LoginPage() {
     const ok = await login(String(data.get("email")), String(data.get("password"))).catch(() => false);
     setBusy(false);
     if (ok) {
-      window.location.href = "/";
+      window.location.href = successUrl;
     } else {
       setError("Invalid email or password.");
+    }
+  };
+
+  const passkeyLogin = async () => {
+    setPasskeyBusy(true);
+    setPasskeyMsg(null);
+    try {
+      const startRes = await fetch("/login/passkey/start", { method: "POST", credentials: "same-origin" });
+      const options = await startRes.json().catch(() => null);
+      if (!startRes.ok || !options || typeof options.challenge !== "string") {
+        throw new Error(
+          typeof options?.error === "string" && options.error ? options.error : "Passkey sign-in is unavailable right now.",
+        );
+      }
+      const allowCredentials = Array.isArray(options.allowCredentials)
+        ? options.allowCredentials.flatMap((cred: { id?: unknown } | null | undefined) => {
+            const id = cred?.id;
+            return typeof id === "string" ? [{ type: "public-key" as const, id: base64UrlToBytes(id) }] : [];
+          })
+        : [];
+      const credential = await navigator.credentials.get({
+        publicKey: {
+          challenge: base64UrlToBytes(options.challenge),
+          allowCredentials,
+          userVerification:
+            options.userVerification === "required" || options.userVerification === "discouraged"
+              ? options.userVerification
+              : "preferred",
+          ...(typeof options.rpId === "string" ? { rpId: options.rpId } : {}),
+          ...(typeof options.timeout === "number" ? { timeout: options.timeout } : {}),
+        },
+      });
+      const response = (credential as PublicKeyCredential | null)?.response as
+        | AuthenticatorAssertionResponse
+        | undefined;
+      if (!credential || !response?.signature) {
+        throw new Error("Passkey sign-in was cancelled, or no passkey was found.");
+      }
+      const res = await fetch("/login/passkey", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: credential.id,
+          client: bytesToBase64Url(response.clientDataJSON),
+          data: bytesToBase64Url(response.authenticatorData),
+          signature: bytesToBase64Url(response.signature),
+          invitation,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(typeof data?.error === "string" && data.error ? data.error : "Passkey sign-in failed. Try again.");
+      }
+      const next =
+        typeof data?.next === "string" && data.next.startsWith("/") && !data.next.startsWith("//") ? data.next : null;
+      // A 2FA challenge must finish first; its stored destination already carries the invitation.
+      window.location.href = next && next !== "/" ? next : successUrl;
+    } catch (e) {
+      setPasskeyMsg(
+        e instanceof DOMException && e.name === "NotAllowedError"
+          ? "Cancelled, or no passkey was found."
+          : e instanceof Error && e.message
+            ? e.message
+            : "Passkey sign-in failed. Try again.",
+      );
+    } finally {
+      setPasskeyBusy(false);
     }
   };
 
@@ -80,12 +166,15 @@ export function LoginPage() {
                 type="button"
                 variant="outline"
                 className="mt-4 w-full"
-                onClick={() => setPasskeyMsg("Passkey sign-in is available on the classic login page.")}
+                disabled={passkeyBusy}
+                onClick={() => void passkeyLogin()}
               >
-                <Fingerprint className="size-4" /> Sign in with Passkey
+                <Fingerprint className="size-4" /> {passkeyBusy ? "Waiting for passkey..." : "Sign in with Passkey"}
               </Button>
               {passkeyMsg && (
-                <p className="text-center text-[13px] text-muted-foreground">{passkeyMsg}</p>
+                <p role="alert" className="text-center text-[13px] text-destructive">
+                  {passkeyMsg}
+                </p>
               )}
             </>
           )}

@@ -1,10 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, GitBranch, Globe, HardDrive, Loader2, Package, ScrollText, Vault, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { toast } from "sonner";
 import { PageFrame } from "@/components/layout/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { apiGet } from "@/lib/api";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { apiGet, apiPost } from "@/lib/api";
 
 type AnyItem = Record<string, any>;
 
@@ -91,7 +94,8 @@ interface ListCardProps {
   emptyTitle: string;
   emptyDescription?: string;
   addLabel: string;
-  addHref: string;
+  addHref?: string;
+  addDialog?: ReactNode;
   itemTitle: (item: AnyItem) => string;
   itemSubtitles: (item: AnyItem) => Array<string | undefined>;
   itemId?: (item: AnyItem) => string | undefined;
@@ -108,6 +112,7 @@ function ListCard({
   emptyDescription,
   addLabel,
   addHref,
+  addDialog,
   itemTitle,
   itemSubtitles,
   itemId,
@@ -181,12 +186,481 @@ function ListCard({
         )}
 
         <div className="flex justify-end">
-          <Button asChild>
-            <a href={addHref}>+ {addLabel}</a>
-          </Button>
+          {addDialog ?? (
+            <Button asChild>
+              <a href={addHref}>+ {addLabel}</a>
+            </Button>
+          )}
         </div>
       </div>
     </PageFrame>
+  );
+}
+
+// Maud handlers use Axum Form, which expects urlencoded bodies, not multipart.
+function formBody(data: FormData) {
+  return new URLSearchParams([...data.entries()].map(([k, v]) => [k, String(v)]));
+}
+
+async function postMaud(action: string, body: URLSearchParams) {
+  const res = await apiPost(action, body);
+  if (!res.ok || res.url.includes("/login")) throw new Error("request failed");
+  return res;
+}
+
+function CreateField({
+  id,
+  name,
+  label,
+  type = "text",
+  required = false,
+  placeholder,
+  defaultValue,
+  maxLength,
+  pattern,
+  autoComplete = "off",
+}: {
+  id: string;
+  name: string;
+  label: string;
+  type?: string;
+  required?: boolean;
+  placeholder?: string;
+  defaultValue?: string;
+  maxLength?: number;
+  pattern?: string;
+  autoComplete?: string;
+}) {
+  return (
+    <label htmlFor={id} className="flex flex-col gap-1.5 text-sm font-medium">
+      {label}
+      <Input
+        id={id}
+        name={name}
+        type={type}
+        required={required}
+        placeholder={placeholder}
+        defaultValue={defaultValue}
+        maxLength={maxLength}
+        pattern={pattern}
+        autoCapitalize="off"
+        autoComplete={autoComplete}
+      />
+    </label>
+  );
+}
+
+const FORM_ERROR_CLASS = "rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-[13px]";
+
+const GIT_CREATE_KINDS = [
+  { id: "github", name: "GitHub" },
+  { id: "gitlab", name: "GitLab" },
+  { id: "gitea", name: "Gitea" },
+  { id: "bitbucket", name: "Bitbucket" },
+] as const;
+
+type GitCreateKind = (typeof GIT_CREATE_KINDS)[number]["id"];
+
+function GitCreateDialog({ endpoint, addLabel }: { endpoint: string; addLabel: string }) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState<GitCreateKind>("github");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await postMaud(`/git-accounts/new/${kind}`, formBody(new FormData(e.currentTarget)));
+      setOpen(false);
+      toast.success("Git provider added");
+      await queryClient.invalidateQueries({ queryKey: ["settings", endpoint] });
+    } catch {
+      setError("Could not add this provider. Check the fields and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const callback = `${origin}/api/providers/${kind}/callback`;
+
+  return (
+    <>
+      <Button type="button" onClick={() => setOpen(true)}>
+        + {addLabel}
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (next || !busy) {
+            setOpen(next);
+            if (!next) setError(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add Git provider</DialogTitle>
+            <DialogDescription>Connect a Git provider for authentication.</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap gap-2" aria-label="Git provider kinds">
+            {GIT_CREATE_KINDS.map((provider) => (
+              <Button
+                key={provider.id}
+                type="button"
+                variant={kind === provider.id ? "default" : "outline"}
+                onClick={() => {
+                  setKind(provider.id);
+                  setError(null);
+                }}
+              >
+                {provider.name}
+              </Button>
+            ))}
+          </div>
+          {kind === "github" ? (
+            <div className="flex flex-col gap-4">
+              <p className="text-sm text-muted-foreground">
+                OpenDeploy uses a GitHub app of your own. GitHub creates it for you, and then you choose which repositories it may read.
+              </p>
+              <div className="flex justify-end">
+                <Button asChild>
+                  <a href="/git-accounts/new/github">Connect GitHub</a>
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <form key={kind} onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+              {error && (
+                <p role="alert" className={FORM_ERROR_CLASS}>
+                  {error}
+                </p>
+              )}
+              {kind === "gitlab" && (
+                <p className="text-sm text-muted-foreground">
+                  Open your GitLab profile settings and add an application. Use this redirect URI:{" "}
+                  <code className="break-all">{callback}</code>. Choose the scopes api, read_user and read_repository, then copy the
+                  application ID and the secret into the form below.
+                </p>
+              )}
+              {kind === "gitea" && (
+                <p className="text-sm text-muted-foreground">
+                  Open your Gitea settings, then Applications, and create an OAuth2 application. Use this redirect URI:{" "}
+                  <code className="break-all">{callback}</code>. Copy the client ID and the client secret into the form below.
+                </p>
+              )}
+              {kind === "bitbucket" && (
+                <p className="text-sm text-muted-foreground">
+                  Create an API token with scopes read:repository:bitbucket and read:workspace:bitbucket at id.atlassian.com, then copy
+                  the token into the form below. It expires after a year at most.
+                </p>
+              )}
+              <CreateField id={`git-${kind}-name`} name="name" label="Name" required maxLength={100} />
+              {kind === "gitlab" || kind === "gitea" ? (
+                <>
+                  <CreateField
+                    id={`git-${kind}-url`}
+                    name="url"
+                    label={`${GIT_CREATE_KINDS.find((provider) => provider.id === kind)?.name} address`}
+                    type="url"
+                    required
+                    defaultValue={`https://${kind}.com`}
+                  />
+                  <CreateField
+                    id={`git-${kind}-internal`}
+                    name="internal"
+                    label="Address inside the server's network (usually empty)"
+                    type="url"
+                    placeholder={kind === "gitlab" ? "http://gitlab:80" : "http://gitea:3000"}
+                  />
+                  <CreateField
+                    id={`git-${kind}-client`}
+                    name="client"
+                    label={kind === "gitlab" ? "Application ID" : "Client ID"}
+                    required
+                  />
+                  <CreateField id={`git-${kind}-secret`} name="secret" label="Secret" type="password" required autoComplete="new-password" />
+                  {kind === "gitlab" && (
+                    <CreateField
+                      id="git-gitlab-groups"
+                      name="groups"
+                      label="Groups, separated by commas (empty for your own projects)"
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  <CreateField id="git-bitbucket-client" name="client" label="Bitbucket user name" required />
+                  <CreateField id="git-bitbucket-email" name="email" label="Email of the Atlassian account" type="email" required />
+                  <CreateField
+                    id="git-bitbucket-secret"
+                    name="secret"
+                    label="API token"
+                    type="password"
+                    required
+                    autoComplete="new-password"
+                  />
+                  <CreateField id="git-bitbucket-groups" name="groups" label="Workspace (empty for your own)" />
+                </>
+              )}
+              <div className="flex justify-end">
+                <Button type="submit" disabled={busy}>
+                  {busy ? "Saving..." : "Save"}
+                </Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+interface DnsFieldDef {
+  key: string;
+  label: string;
+  secret?: boolean;
+  required?: boolean;
+}
+
+interface DnsKindDef {
+  id: string;
+  name: string;
+  hint: string;
+  fields: DnsFieldDef[];
+}
+
+const DNS_CREATE_KINDS: DnsKindDef[] = [
+  {
+    id: "cloudflare",
+    name: "Cloudflare",
+    hint: "Create an API token that may read zones and edit DNS.",
+    fields: [{ key: "apiToken", label: "API token", secret: true }],
+  },
+  {
+    id: "route53",
+    name: "AWS Route53",
+    hint: "The key needs route53:ListHostedZones, route53:ListResourceRecordSets and route53:ChangeResourceRecordSets.",
+    fields: [
+      { key: "accessKeyId", label: "Access key ID" },
+      { key: "secretAccessKey", label: "Secret access key", secret: true },
+    ],
+  },
+  {
+    id: "porkbun",
+    name: "Porkbun",
+    hint: "API access must be switched on for each domain at Porkbun.",
+    fields: [
+      { key: "apiKey", label: "API key" },
+      { key: "secretApiKey", label: "Secret API key", secret: true },
+    ],
+  },
+  {
+    id: "infomaniak",
+    name: "Infomaniak",
+    hint: "Create an API token for domains and DNS.",
+    fields: [{ key: "apiToken", label: "API token", secret: true }],
+  },
+  {
+    id: "ovh",
+    name: "OVH",
+    hint: "The keys need GET, POST, PUT and DELETE on /domain/zone/*. Without a fixed zone they also need GET on /domain/zone.",
+    fields: [
+      { key: "endpoint", label: "Region" },
+      { key: "applicationKey", label: "Application key" },
+      { key: "applicationSecret", label: "Application secret", secret: true },
+      { key: "consumerKey", label: "Consumer key", secret: true },
+      { key: "zone", label: "Only this zone", required: false },
+    ],
+  },
+];
+
+const OVH_ENDPOINTS = ["ovh-eu", "ovh-ca", "ovh-us", "kimsufi-eu", "kimsufi-ca", "soyoustart-eu", "soyoustart-ca"];
+
+function DnsCreateDialog({ endpoint, addLabel }: { endpoint: string; addLabel: string }) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [kindId, setKindId] = useState("cloudflare");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const kindDef = DNS_CREATE_KINDS.find((kind) => kind.id === kindId) ?? DNS_CREATE_KINDS[0];
+
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await postMaud("/dns", formBody(new FormData(e.currentTarget)));
+      setOpen(false);
+      toast.success("DNS provider added");
+      await queryClient.invalidateQueries({ queryKey: ["settings", endpoint] });
+    } catch {
+      setError("Could not add this provider. Check the fields and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Button type="button" onClick={() => setOpen(true)}>
+        + {addLabel}
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (next || !busy) {
+            setOpen(next);
+            if (!next) setError(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add DNS provider</DialogTitle>
+            <DialogDescription>Connect a DNS provider so OpenDeploy can create records for your domains.</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap gap-2" aria-label="DNS provider kinds">
+            {DNS_CREATE_KINDS.map((provider) => (
+              <Button
+                key={provider.id}
+                type="button"
+                variant={kindDef.id === provider.id ? "default" : "outline"}
+                onClick={() => {
+                  setKindId(provider.id);
+                  setError(null);
+                }}
+              >
+                {provider.name}
+              </Button>
+            ))}
+          </div>
+          <form key={kindDef.id} onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+            {error && (
+              <p role="alert" className={FORM_ERROR_CLASS}>
+                {error}
+              </p>
+            )}
+            <input type="hidden" name="kind" value={kindDef.id} />
+            <p className="text-sm text-muted-foreground">{kindDef.hint}</p>
+            <CreateField id="dns-name" name="name" label="Name" required maxLength={64} pattern="[a-zA-Z0-9_-]+" />
+            {kindDef.fields.map((field) =>
+              field.key === "endpoint" ? (
+                <label key={field.key} htmlFor="dns-ovh-endpoint" className="flex flex-col gap-1.5 text-sm font-medium">
+                  {field.label}
+                  <select
+                    id="dns-ovh-endpoint"
+                    name="endpoint"
+                    defaultValue="ovh-eu"
+                    className="h-10 w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+                  >
+                    {OVH_ENDPOINTS.map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <CreateField
+                  key={field.key}
+                  id={`dns-${kindDef.id}-${field.key}`}
+                  name={field.key}
+                  label={field.label}
+                  type={field.secret ? "password" : "text"}
+                  required={field.required !== false}
+                  autoComplete={field.secret ? "new-password" : "off"}
+                />
+              ),
+            )}
+            <div className="flex justify-end">
+              <Button type="submit" disabled={busy}>
+                {busy ? "Adding..." : "Add provider"}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function RegistryCreateDialog({ endpoint, addLabel }: { endpoint: string; addLabel: string }) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await postMaud("/registries", formBody(new FormData(e.currentTarget)));
+      setOpen(false);
+      toast.success("Registry added");
+      await queryClient.invalidateQueries({ queryKey: ["settings", endpoint] });
+    } catch {
+      setError("Could not add this registry. Check the fields and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Button type="button" onClick={() => setOpen(true)}>
+        + {addLabel}
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (next || !busy) {
+            setOpen(next);
+            if (!next) setError(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add registry</DialogTitle>
+            <DialogDescription>Add a registry to store the images OpenDeploy builds.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+            {error && (
+              <p role="alert" className={FORM_ERROR_CLASS}>
+                {error}
+              </p>
+            )}
+            <CreateField id="registry-name" name="name" label="Name" required maxLength={100} />
+            <CreateField id="registry-url" name="url" label="Address (empty for Docker Hub)" placeholder="ghcr.io" />
+            <CreateField id="registry-username" name="username" label="User name" required />
+            <CreateField
+              id="registry-password"
+              name="password"
+              label="Password or access token"
+              type="password"
+              required
+              autoComplete="new-password"
+            />
+            <CreateField
+              id="registry-prefix"
+              name="prefix"
+              label="Folder for the images (empty for the user name)"
+              placeholder="my-company"
+            />
+            <div className="flex justify-end">
+              <Button type="submit" disabled={busy}>
+                {busy ? "Adding..." : "Add registry"}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
@@ -199,7 +673,7 @@ export function GitPage() {
       endpoint="/api/settings/git-accounts"
       emptyTitle="No accounts yet."
       addLabel="Add Provider"
-      addHref="/git-accounts"
+      addDialog={<GitCreateDialog endpoint="/api/settings/git-accounts" addLabel="Add Provider" />}
       beforeList={gitKindStrip}
       itemTitle={(item) => text(item, ["name"]) ?? "Unnamed"}
       itemId={(item) => text(item, ["gitProviderId", "id", "providerId", "provider"])}
@@ -231,7 +705,7 @@ export function RegistryPage() {
       emptyTitle="No registries yet"
       emptyDescription="Add a registry to store the images OpenDeploy builds."
       addLabel="Add Registry"
-      addHref="/registries"
+      addDialog={<RegistryCreateDialog endpoint="/api/settings/registries" addLabel="Add Registry" />}
       itemTitle={(item) => text(item, ["registryName", "name"]) ?? "Unnamed"}
       itemId={(item) => text(item, ["registryId", "id"])}
       itemSubtitles={(item) => [
@@ -252,7 +726,7 @@ export function DnsPage() {
       emptyTitle="No DNS providers connected"
       emptyDescription="Add Cloudflare or Route53 credentials to manage domain records without leaving OpenDeploy."
       addLabel="Add Provider"
-      addHref="/dns"
+      addDialog={<DnsCreateDialog endpoint="/api/settings/dns-providers" addLabel="Add Provider" />}
       itemTitle={(item) => text(item, ["name"]) ?? "Unnamed"}
       itemId={(item) => text(item, ["dnsProviderId", "id", "providerId"])}
       itemHref={(item) => {

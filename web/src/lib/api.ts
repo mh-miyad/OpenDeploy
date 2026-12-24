@@ -24,6 +24,40 @@ export async function apiGet(path: string) {
   return responseJson(res);
 }
 
+export async function apiPostJson<T = unknown>(
+  operation: string,
+  body: Record<string, unknown> = {},
+): Promise<T> {
+  const op = operation.replace(/^\/?api\//, "").replace(/^\//, "");
+  const res = await fetch(`/api/${op}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (res.url.includes("/login")) throw new UnauthenticatedError("unauthenticated");
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const data: unknown = await res.json();
+      const serverMessage = recordMessage(data);
+      if (serverMessage) message = serverMessage;
+    } catch {
+      // Keep the status-based message when the body is not JSON.
+    }
+    throw new Error(message);
+  }
+  return res.json() as Promise<T>;
+}
+
+function recordMessage(value: unknown): string | null {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const message = (value as Record<string, unknown>).message;
+    return typeof message === "string" && message ? message : null;
+  }
+  return null;
+}
+
 export async function apiPost(path: string, body: URLSearchParams) {
   const res = await fetch(path, {
     method: "POST",

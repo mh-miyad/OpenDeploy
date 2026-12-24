@@ -1,18 +1,29 @@
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, Search, Smartphone, User } from "lucide-react";
+import { Loader2, Search, Smartphone, Trash2, User } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { apiGet, apiPost } from "@/lib/api";
+import { relative } from "@/lib/utils";
 
 type AnyRow = Record<string, any>;
 
@@ -45,6 +56,12 @@ function formatDate(value: unknown): string {
     hour: "2-digit",
     minute: "2-digit",
   }).format(date);
+}
+
+function relativeDate(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  const ms = typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : Date.parse(asText(value));
+  return Number.isNaN(ms) ? null : relative(Math.floor(ms / 1000));
 }
 
 async function postForm(
@@ -110,8 +127,8 @@ export function SettingsProfilePage() {
   });
   const [creatingKey, setCreatingKey] = useState(false);
   const [createKeyError, setCreateKeyError] = useState<string | null>(null);
+  const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
-  const [createKeyFallback, setCreateKeyFallback] = useState(false);
   const [keyCopied, setKeyCopied] = useState(false);
   const [deleteKeyTarget, setDeleteKeyTarget] = useState<AnyRow | null>(null);
   const [deletingKey, setDeletingKey] = useState(false);
@@ -128,7 +145,6 @@ export function SettingsProfilePage() {
     setCreatingKey(true);
     setCreateKeyError(null);
     setCreatedKey(null);
-    setCreateKeyFallback(false);
     setKeyCopied(false);
     try {
       const res = await apiPost("/account/api-keys", body);
@@ -138,8 +154,9 @@ export function SettingsProfilePage() {
       const parsedKey = codeEl?.textContent?.trim() ?? "";
       if (parsedKey) {
         setCreatedKey(parsedKey);
+        setCreateDialogOpen(false);
       } else {
-        setCreateKeyFallback(true);
+        setCreateKeyError("The key was created but could not be read here. Delete it from the list and create a new one.");
       }
       form.reset();
       await refetchApiKeys();
@@ -289,43 +306,10 @@ export function SettingsProfilePage() {
         <p className="text-sm text-muted-foreground">
           Keys let scripts and other programs use OpenDeploy in your name.
         </p>
-        {(createKeyError || deleteKeyError) && (
+        {deleteKeyError && (
           <div role="alert" className="mt-4 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-[13px]">
-            {createKeyError ?? deleteKeyError}
+            {deleteKeyError}
           </div>
-        )}
-        {createdKey && (
-          <div role="status" className="mt-4 rounded-lg border bg-secondary/50 px-3 py-3">
-            <p className="text-sm">
-              <strong>Your new key. Copy it now, because it is not shown again.</strong>
-            </p>
-            <code className="mt-2 block font-mono text-sm break-all select-all">{createdKey}</code>
-            <div className="mt-3">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(createdKey);
-                    setKeyCopied(true);
-                  } catch {
-                    setKeyCopied(false);
-                  }
-                }}
-              >
-                {keyCopied ? "Copied" : "Copy key"}
-              </Button>
-            </div>
-          </div>
-        )}
-        {createKeyFallback && (
-          <p className="mt-4 text-sm text-muted-foreground">
-            Created. Open the classic API keys page to copy the key.{" "}
-            <a href="/account/api-keys" className="underline">
-              /account/api-keys
-            </a>
-          </p>
         )}
         <div className="mt-4">
           {apiKeysPending ? (
@@ -346,30 +330,36 @@ export function SettingsProfilePage() {
             <ul className="divide-y rounded-md border">
               {apiKeyRows.map((row, index) => {
                 const id = apiKeyId(row);
-                const created = field(row, "createdAt", "created_at", "created");
-                const lastUsed = field(row, "lastUsedAt", "last_used_at", "lastUsed", "last_used");
+                const name = asText(field(row, "name")) || "Unnamed key";
+                const prefix = asText(field(row, "prefix", "start"));
+                const created = relativeDate(field(row, "createdAt", "created_at", "created"));
+                const expires = field(row, "expiresAt", "expires_at", "expires");
                 return (
                   <li key={id || index} className="flex items-center justify-between gap-4 px-3 py-2.5">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium">
-                        {asText(field(row, "name")) || "Unnamed key"}
+                        {name}
+                        {prefix && (
+                          <code className="ml-2 font-mono text-xs font-normal text-muted-foreground">{prefix}…</code>
+                        )}
                       </p>
-                      {(created !== undefined || lastUsed !== undefined) && (
+                      {(created || expires !== undefined) && (
                         <p className="text-xs text-muted-foreground">
-                          {created !== undefined && <>Created {formatDate(created)}</>}
-                          {created !== undefined && lastUsed !== undefined && " · "}
-                          {lastUsed !== undefined && <>Last used {formatDate(lastUsed)}</>}
+                          {created && <>Created {created}</>}
+                          {created && expires !== undefined && " · "}
+                          {expires !== undefined && <>Expires {formatDate(expires)}</>}
                         </p>
                       )}
                     </div>
                     <Button
                       type="button"
-                      variant="outline"
-                      size="sm"
+                      variant="ghost"
+                      size="icon-sm"
                       disabled={!id}
+                      aria-label={`Delete ${name}`}
                       onClick={() => setDeleteKeyTarget(row)}
                     >
-                      Delete
+                      <Trash2 className="size-4" />
                     </Button>
                   </li>
                 );
@@ -377,58 +367,150 @@ export function SettingsProfilePage() {
             </ul>
           )}
         </div>
-        <form onSubmit={(e) => void createApiKey(e)} className="mt-6 flex flex-col gap-4 border-t pt-6">
-          <label className="flex flex-col gap-1.5 text-sm font-medium">
-            Name
-            <Input name="name" required maxLength={32} placeholder="GitHub Actions" autoComplete="off" />
-          </label>
-          <label className="flex flex-col gap-1.5 text-sm font-medium">
-            Expires
-            <select
-              name="days"
-              defaultValue="90"
-              className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
-            >
-              <option value="90">In 90 days</option>
-              <option value="30">In 30 days</option>
-              <option value="365">In a year</option>
-              <option value="0">Never</option>
-            </select>
-          </label>
-          <p className="text-sm text-muted-foreground">
-            A key works for this organization only and can do what you can do in it.
-          </p>
-          <div className="flex justify-end">
-            <Button type="submit" disabled={creatingKey}>
-              {creatingKey ? "Creating..." : "Create key"}
-            </Button>
-          </div>
-        </form>
+        <div className="mt-4 flex justify-end border-t pt-4">
+          <Button
+            type="button"
+            onClick={() => {
+              setCreateKeyError(null);
+              setCreateDialogOpen(true);
+            }}
+          >
+            Add API key
+          </Button>
+        </div>
 
         <Dialog
+          open={createDialogOpen}
+          onOpenChange={(open) => {
+            if (!open && creatingKey) return;
+            setCreateDialogOpen(open);
+            if (!open) setCreateKeyError(null);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Add API key</DialogTitle>
+              <DialogDescription>
+                A key works for this organization only and can do what you can do in it.
+              </DialogDescription>
+            </DialogHeader>
+            <form onSubmit={(e) => void createApiKey(e)} className="flex flex-col gap-4">
+              {createKeyError && (
+                <div role="alert" className="rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-[13px]">
+                  {createKeyError}
+                </div>
+              )}
+              <label className="flex flex-col gap-1.5 text-sm font-medium">
+                Name
+                <Input name="name" required maxLength={32} placeholder="GitHub Actions" autoComplete="off" />
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm font-medium">
+                Expires
+                <select
+                  name="days"
+                  defaultValue="0"
+                  className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+                >
+                  <option value="0">Never</option>
+                  <option value="1">1 day</option>
+                  <option value="7">7 days</option>
+                  <option value="30">30 days</option>
+                  <option value="90">90 days</option>
+                  <option value="365">1 year</option>
+                </select>
+              </label>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={creatingKey}
+                  onClick={() => setCreateDialogOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={creatingKey}>
+                  {creatingKey ? "Creating..." : "Create key"}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog
+          open={createdKey !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setCreatedKey(null);
+              setKeyCopied(false);
+            }
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Your new API key</DialogTitle>
+              <DialogDescription>Copy it now, because it is not shown again.</DialogDescription>
+            </DialogHeader>
+            <code className="block rounded-md border bg-secondary/50 px-3 py-3 font-mono text-sm break-all select-all">
+              {createdKey}
+            </code>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={async () => {
+                  if (!createdKey) return;
+                  try {
+                    await navigator.clipboard.writeText(createdKey);
+                    setKeyCopied(true);
+                  } catch {
+                    setKeyCopied(false);
+                  }
+                }}
+              >
+                {keyCopied ? "Copied" : "Copy key"}
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  setCreatedKey(null);
+                  setKeyCopied(false);
+                }}
+              >
+                Done
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <AlertDialog
           open={deleteKeyTarget !== null}
           onOpenChange={(open) => {
             if (!open && !deletingKey) setDeleteKeyTarget(null);
           }}
         >
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Delete API key?</DialogTitle>
-            </DialogHeader>
-            <p className="text-sm text-muted-foreground">
-              Delete the key {asText(field(deleteKeyTarget ?? {}, "name")) || "this key"}? Programs that use it
-              stop working.
-            </p>
-            <DialogFooter>
-              <Button variant="outline" disabled={deletingKey} onClick={() => setDeleteKeyTarget(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete API key?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Delete the key {asText(field(deleteKeyTarget ?? {}, "name")) || "this key"}? Programs that use it
+                stop working.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            {deleteKeyError && (
+              <div role="alert" className="rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-[13px]">
+                {deleteKeyError}
+              </div>
+            )}
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={deletingKey} onClick={() => setDeleteKeyTarget(null)}>
                 Cancel
-              </Button>
+              </AlertDialogCancel>
               <Button variant="destructive" disabled={deletingKey} onClick={() => void deleteApiKey()}>
                 {deletingKey ? "Deleting..." : "Delete"}
               </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </Card>
     </PageFrame>
   );

@@ -13,6 +13,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "@/components/layout/AppShell";
 import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { UnauthenticatedError } from "@/lib/api";
 import { DeployWizardPage } from "@/pages/DeployWizard";
 import { HomePage } from "@/pages/Home";
@@ -92,7 +93,13 @@ function ShellOrBare() {
   return <AppShell />;
 }
 
-const rootRoute = createRootRoute({ component: ShellOrBare });
+const rootRoute = createRootRoute({
+  component: () => (
+    <TooltipProvider>
+      <ShellOrBare />
+    </TooltipProvider>
+  ),
+});
 
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,

@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { toast } from "sonner";
 import { apiGet, apiPost } from "@/lib/api";
 import { relative } from "@/lib/utils";
 
@@ -1087,6 +1088,418 @@ function BackupRestoreDialog({
   );
 }
 
+type BackupServiceOption = { target: string; kind: string; name: string };
+
+const BACKUP_DB_KINDS = ["postgres", "mysql", "mariadb", "mongo", "libsql"];
+
+const BACKUP_ENGINES: { value: string; label: string }[] = [
+  { value: "postgres", label: "PostgreSQL" },
+  { value: "mysql", label: "MySQL" },
+  { value: "mariadb", label: "MariaDB" },
+  { value: "mongo", label: "MongoDB" },
+];
+
+// The backups list payload has no service id or kind, so the create target
+// ("kind:id") is built from the project service lists instead.
+async function fetchBackupServiceOptions(): Promise<BackupServiceOption[]> {
+  const d = (await apiGet("/api/projects")) as { projects?: { id: string }[] };
+  const details = await Promise.all(
+    (d.projects ?? []).map(async (p) => {
+      try {
+        return (await apiGet(`/api/projects/${p.id}`)) as {
+          environments?: { services?: { id: string; kind: string; name: string }[] }[];
+        };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const options: BackupServiceOption[] = [];
+  for (const detail of details) {
+    for (const env of detail?.environments ?? []) {
+      for (const s of env.services ?? []) {
+        if (!s.id || !s.kind) continue;
+        if (s.kind !== "compose" && !BACKUP_DB_KINDS.includes(s.kind)) continue;
+        const target = `${s.kind}:${s.id}`;
+        if (!options.some((option) => option.target === target)) {
+          options.push({ target, kind: s.kind, name: s.name || s.id });
+        }
+      }
+    }
+  }
+  return options.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function BackupCreateDialog({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const [source, setSource] = useState<"database" | "compose">("database");
+  const [target, setTarget] = useState("");
+  const [database, setDatabase] = useState("");
+  const [storageId, setStorageId] = useState("");
+  const [schedule, setSchedule] = useState("0 3 * * *");
+  const [keep, setKeep] = useState("");
+  const [prefix, setPrefix] = useState("/");
+  const [fileName, setFileName] = useState("");
+  const [composeService, setComposeService] = useState("");
+  const [engine, setEngine] = useState("postgres");
+  const [dbUser, setDbUser] = useState("");
+  const [dbPassword, setDbPassword] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const isCompose = source === "compose";
+
+  useEffect(() => {
+    if (!open) return;
+    setSource("database");
+    setTarget("");
+    setDatabase("");
+    setStorageId("");
+    setSchedule("0 3 * * *");
+    setKeep("");
+    setPrefix("/");
+    setFileName("");
+    setComposeService("");
+    setEngine("postgres");
+    setDbUser("");
+    setDbPassword("");
+    setEnabled(true);
+    setFormError(null);
+  }, [open]);
+
+  const { data: storageData, isPending: storagePending } = useQuery({
+    queryKey: ["settings-storage"],
+    queryFn: () => apiGet("/api/settings/storage"),
+    enabled: open,
+  });
+  const storages = itemsOf(storageData)
+    .map((item) => ({
+      id: field(item, "destinationId", "id", "storageId"),
+      label: field(item, "name", "label") || field(item, "destinationId", "id", "storageId"),
+    }))
+    .filter((storage) => Boolean(storage.id));
+
+  const { data: serviceOptions, isPending: servicesPending } = useQuery({
+    queryKey: ["backup-service-options"],
+    queryFn: fetchBackupServiceOptions,
+    enabled: open,
+  });
+  const targets = (serviceOptions ?? []).filter((option) =>
+    isCompose ? option.kind === "compose" : BACKUP_DB_KINDS.includes(option.kind),
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    if (!storageId && storages.length > 0) setStorageId(storages[0].id);
+  }, [open, storages, storageId]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!targets.some((option) => option.target === target)) {
+      setTarget(targets[0]?.target ?? "");
+    }
+  }, [open, targets, target]);
+
+  const createMutation = useMutation({
+    mutationFn: async (body: URLSearchParams) => {
+      const res = await apiPost("/backups", body);
+      if (!res.ok) throw new Error(`Request failed (${res.status})`);
+      return res;
+    },
+    onSuccess: () => {
+      toast.success("Backup created");
+      onCreated();
+    },
+    onError: () => {
+      setFormError("Could not create the backup. Check the fields and try again.");
+      toast.error("Could not create the backup. Check the fields and try again.");
+    },
+  });
+
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setFormError(null);
+    // Field names follow the Maud create handler: storage (not destinationId),
+    // schedule (not cron) and keep hold the destination, timetable and retention.
+    const body = new URLSearchParams({
+      target,
+      database: database.trim(),
+      storage: storageId,
+      schedule: schedule.trim(),
+      keep: keep.trim(),
+      prefix: prefix.trim() || "/",
+      name: fileName.trim(),
+    });
+    if (isCompose) {
+      body.set("service", composeService.trim());
+      body.set("engine", engine);
+      body.set("user", dbUser.trim());
+      body.set("password", dbPassword);
+    }
+    if (enabled) body.set("enabled", "yes");
+    createMutation.mutate(body);
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(dialogOpen) => {
+        if (!dialogOpen && !createMutation.isPending) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>New Backup</DialogTitle>
+          <DialogDescription>
+            Save a database to a storage destination on a schedule. Times are in UTC.
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={onSubmit} className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="backup-source">Back up</Label>
+            <Select
+              value={source}
+              onValueChange={(value) => setSource(value as "database" | "compose")}
+            >
+              <SelectTrigger id="backup-source">
+                <SelectValue placeholder="Select what to back up" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="database">A database</SelectItem>
+                <SelectItem value="compose">A database inside a Compose service</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="backup-target">{isCompose ? "Compose service" : "Database"}</Label>
+            <Select
+              value={target}
+              onValueChange={setTarget}
+              disabled={servicesPending || targets.length === 0}
+            >
+              <SelectTrigger id="backup-target">
+                <SelectValue
+                  placeholder={
+                    servicesPending ? "Loading services..." : "Select a service"
+                  }
+                />
+              </SelectTrigger>
+              <SelectContent>
+                {targets.map((option) => (
+                  <SelectItem key={option.target} value={option.target}>
+                    {option.name} ({option.kind})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {!servicesPending && targets.length === 0 && (
+              <p className="text-xs text-muted-foreground">
+                No {isCompose ? "Compose services" : "databases"} found.{" "}
+                <a href="/backups#new" className="underline underline-offset-3 hover:text-foreground">
+                  Open the classic backups page
+                </a>
+                .
+              </p>
+            )}
+          </div>
+          {isCompose && (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="backup-compose-service">Service name in the Compose file</Label>
+                <Input
+                  id="backup-compose-service"
+                  name="service"
+                  required
+                  placeholder="db"
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  value={composeService}
+                  onChange={(e) => setComposeService(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="backup-engine">Database type</Label>
+                <Select value={engine} onValueChange={setEngine}>
+                  <SelectTrigger id="backup-engine">
+                    <SelectValue placeholder="Select a database type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {BACKUP_ENGINES.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="backup-user">Database user (MySQL always uses root)</Label>
+                <Input
+                  id="backup-user"
+                  name="user"
+                  required={engine !== "mysql"}
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  value={dbUser}
+                  onChange={(e) => setDbUser(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="backup-password">Password (not needed for PostgreSQL)</Label>
+                <Input
+                  id="backup-password"
+                  name="password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={dbPassword}
+                  onChange={(e) => setDbPassword(e.target.value)}
+                />
+              </div>
+            </>
+          )}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="backup-database">Database name</Label>
+            <Input
+              id="backup-database"
+              name="database"
+              required
+              maxLength={63}
+              placeholder="Database name, exactly as it exists (iku.db for libSQL)"
+              autoComplete="off"
+              autoCapitalize="off"
+              value={database}
+              onChange={(e) => setDatabase(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="backup-storage">Storage</Label>
+            <Select
+              value={storageId}
+              onValueChange={setStorageId}
+              disabled={storagePending || storages.length === 0}
+            >
+              <SelectTrigger id="backup-storage">
+                <SelectValue
+                  placeholder={storagePending ? "Loading storage..." : "Select a storage"}
+                />
+              </SelectTrigger>
+              <SelectContent>
+                {storages.map((storage) => (
+                  <SelectItem key={storage.id} value={storage.id}>
+                    {storage.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {!storagePending && storages.length === 0 && (
+              <p className="text-xs text-muted-foreground">
+                No storage destinations are available.{" "}
+                <a href="/storage" className="underline underline-offset-3 hover:text-foreground">
+                  Add a storage destination
+                </a>{" "}
+                first.
+              </p>
+            )}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="backup-schedule">Schedule</Label>
+            <Input
+              id="backup-schedule"
+              name="schedule"
+              required
+              placeholder="0 3 * * *"
+              autoComplete="off"
+              className="font-mono"
+              value={schedule}
+              onChange={(e) => setSchedule(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              Cron expression: minute, hour, day of month, month, day of week. For example, 0 3 *
+              * * runs every day at 03:00 UTC.
+            </p>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="backup-keep">
+              Keep only the newest files <span className="text-muted-foreground">(optional)</span>
+            </Label>
+            <Input
+              id="backup-keep"
+              name="keep"
+              type="number"
+              min={1}
+              max={10000}
+              placeholder="Keep all"
+              value={keep}
+              onChange={(e) => setKeep(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="backup-prefix">Folder in the bucket</Label>
+            <Input
+              id="backup-prefix"
+              name="prefix"
+              placeholder="/"
+              autoComplete="off"
+              autoCapitalize="off"
+              value={prefix}
+              onChange={(e) => setPrefix(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="backup-name">
+              Start of the file name <span className="text-muted-foreground">(optional)</span>
+            </Label>
+            <Input
+              id="backup-name"
+              name="name"
+              autoComplete="off"
+              autoCapitalize="off"
+              value={fileName}
+              onChange={(e) => setFileName(e.target.value)}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="backup-enabled">Enabled</Label>
+              <span className="text-xs text-muted-foreground">Run on this timetable</span>
+            </div>
+            <Switch id="backup-enabled" checked={enabled} onCheckedChange={setEnabled} />
+          </div>
+          {formError && (
+            <p role="alert" className="text-sm text-destructive">
+              {formError}
+            </p>
+          )}
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={
+              createMutation.isPending || !target || !storageId || servicesPending || storagePending
+            }
+          >
+            {createMutation.isPending ? <Loader2 className="animate-spin" /> : null}
+            Create Backup
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            Need to back up a Docker volume instead?{" "}
+            <a href="/backups#new" className="underline underline-offset-3 hover:text-foreground">
+              Open the classic backups page
+            </a>
+            .
+          </p>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function BackupsPage() {
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: ["settings-backups"],
@@ -1095,6 +1508,7 @@ export function BackupsPage() {
   const items = itemsOf(data);
   const [filesTarget, setFilesTarget] = useState<BackupTarget | null>(null);
   const [restoreTarget, setRestoreTarget] = useState<BackupTarget | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const runNow = useMutation({
     mutationFn: async ({ id, path }: { id: string; path: string }) => {
@@ -1120,11 +1534,9 @@ export function BackupsPage() {
             Save databases and volumes to a storage destination on a schedule.
           </p>
         </div>
-        <Button asChild>
-          <a href="/backups#new">
-            <Plus />
-            Add Backup
-          </a>
+        <Button type="button" onClick={() => setCreateOpen(true)}>
+          <Plus />
+          Add Backup
         </Button>
       </div>
 
@@ -1274,6 +1686,14 @@ export function BackupsPage() {
 
       <BackupFilesDialog target={filesTarget} onClose={() => setFilesTarget(null)} />
       <BackupRestoreDialog target={restoreTarget} onClose={() => setRestoreTarget(null)} />
+      <BackupCreateDialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={() => {
+          setCreateOpen(false);
+          void refetch();
+        }}
+      />
     </PageFrame>
   );
 }

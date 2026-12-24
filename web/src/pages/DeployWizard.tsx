@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, Box, Check, GitBranch, Loader2, Rocket, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { PageFrame, useMeQuery } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -105,7 +106,7 @@ async function fetchJsonOrNull(path: string): Promise<unknown> {
 }
 
 // Same request deploy.js makes: GET {page}/catalog?account=&q=&page=&owner=
-// plus repository= for branches. The SPA lives under /v2, so the Maud path
+// plus repository= for branches. The SPA lives at the root, so the Maud path
 // is absolute rather than derived from location.pathname.
 async function fetchCatalog(params: URLSearchParams, signal: AbortSignal) {
   const res = await fetch(`/deploy/catalog?${params}`, { credentials: "same-origin", signal });
@@ -121,6 +122,7 @@ function isAbort(e: unknown): boolean {
 }
 
 export function DeployWizardPage() {
+  const navigate = useNavigate();
   const search = useSearch({ strict: false }) as unknown as Record<string, unknown>;
   const presetEnvironment = str(search.environment);
   const presetRepository = str(search.repository);
@@ -479,10 +481,27 @@ export function DeployWizardPage() {
         setSubmitError("Deployment could not start. Check the settings and retry.");
         return;
       }
-      // Maud redirects to /jobs/{id} (or the application page on setup
-      // failure); leaving the SPA for that page is expected here.
-      const next = new URL(res.url, window.location.href);
-      window.location.href = next.pathname + next.search;
+      const pathname = new URL(res.url, window.location.href).pathname;
+      const jobId = pathname.match(/\/jobs\/([^/]+)/)?.[1];
+      const applicationId = pathname.match(/\/applications\/([^/]+)/)?.[1];
+      const composeId = pathname.match(/\/compose\/([^/]+)/)?.[1];
+      const databaseMatch = pathname.match(/\/databases\/([^/]+)\/([^/]+)/);
+      const databaseKind = databaseMatch?.[1];
+      const databaseId = databaseMatch?.[2];
+      if (jobId) {
+        void navigate({ to: "/jobs/$id", params: { id: jobId } });
+      } else if (applicationId) {
+        void navigate({ to: "/services/application/$id", params: { id: applicationId } });
+      } else if (composeId) {
+        void navigate({ to: "/services/compose/$id", params: { id: composeId } });
+      } else if (databaseKind && databaseId) {
+        void navigate({
+          to: "/services/database/$kind/$id",
+          params: { kind: databaseKind, id: databaseId },
+        });
+      } else {
+        toast("Deployment started.");
+      }
     } catch {
       setSubmitError("Deployment could not start. Check your connection and retry.");
     } finally {
@@ -701,9 +720,9 @@ export function DeployWizardPage() {
                 {accounts.length === 0 && !accountsQuery.isPending && (
                   <span className="text-sm font-normal text-muted-foreground">
                     No Git account connected. Paste a Git address below, or connect one in{" "}
-                    <a href="/git-accounts" className="underline underline-offset-4">
+                    <Link to="/settings/git" className="underline underline-offset-4">
                       Git providers
-                    </a>
+                    </Link>
                     .
                   </span>
                 )}
@@ -862,9 +881,9 @@ export function DeployWizardPage() {
                 {servers.length === 0 && !serversQuery.isPending && (
                   <span className="text-sm font-normal text-muted-foreground">
                     {isAdmin ? (
-                      <a href="/servers#new" className="underline underline-offset-4">
+                      <Link to="/servers" className="underline underline-offset-4">
                         Connect a server
-                      </a>
+                      </Link>
                     ) : (
                       "An administrator needs to connect a deployment server."
                     )}
@@ -968,7 +987,7 @@ export function DeployWizardPage() {
               Activity.
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              After deploying, you will be taken to the classic deployment page for this job.
+              After deploying, you will be taken to the job page for this deployment.
             </p>
           </section>
         )}
