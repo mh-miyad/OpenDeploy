@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Loader2, Rocket, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
@@ -187,13 +188,14 @@ export function JobsPage() {
                     return (
                       <TableRow key={job.id}>
                         <TableCell>
-                          <a
-                            href={`/jobs/${job.id}`}
+                          <Link
+                            to={"/jobs/$id" as any}
+                            params={{ id: job.id } as any}
                             title={job.id}
                             className="font-mono text-xs hover:underline"
                           >
                             {truncateId(job.id)}
-                          </a>
+                          </Link>
                         </TableCell>
                         <TableCell
                           className="max-w-[280px] truncate"
@@ -225,7 +227,9 @@ export function JobsPage() {
                         <TableCell>
                           <div className="flex items-center gap-1">
                             <Button asChild variant="ghost" size="sm">
-                              <a href={`/jobs/${job.id}`}>Logs →</a>
+                              <Link to={"/jobs/$id" as any} params={{ id: job.id } as any}>
+                                Logs →
+                              </Link>
                             </Button>
                             {running && (
                               <Button

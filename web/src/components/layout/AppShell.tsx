@@ -8,7 +8,8 @@ import {
   Blocks,
   Bot,
   Boxes,
-  ChevronDown,
+  Building2,
+  Check,
   ChevronsUpDown,
   Clock,
   Database,
@@ -26,7 +27,6 @@ import {
   LogOut,
   Moon,
   Package,
-  PanelLeft,
   ScrollText,
   Search,
   Server,
@@ -39,13 +39,51 @@ import {
   Users,
   Vault,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-import { Logo } from "@/components/Logo";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbList,
+  BreadcrumbPage,
+} from "@/components/ui/breadcrumb";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
+import {
+  SIDEBAR_COOKIE_NAME,
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarRail,
+  SidebarTrigger,
+  useSidebar,
+} from "@/components/ui/sidebar";
 import { apiGet, apiPost, UnauthenticatedError, type Me } from "@/lib/api";
-import { cn } from "@/lib/utils";
 
 interface NavItem {
   title: string;
@@ -104,6 +142,102 @@ function TimeBadge() {
   );
 }
 
+function MobileCloser() {
+  const { pathname } = useLocation();
+  const { setOpenMobile, isMobile } = useSidebar();
+
+  useEffect(() => {
+    if (isMobile) {
+      setOpenMobile(false);
+    }
+  }, [pathname, isMobile, setOpenMobile]);
+
+  return null;
+}
+
+function OrgSwitcher({
+  orgs,
+  orgId,
+  onSwitch,
+}: {
+  orgs: Me["orgs"];
+  orgId: string;
+  onSwitch: (id: string) => void;
+}) {
+  const { isMobile } = useSidebar();
+  const [open, setOpen] = useState(false);
+  const activeOrg = orgs.find((o) => o.id === orgId);
+
+  return (
+    <SidebarMenu className="flex gap-2 group-data-[collapsible=icon]:flex-col">
+      <SidebarMenuItem className="w-full min-w-0">
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <SidebarMenuButton
+              size="lg"
+              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground group-data-[collapsible=icon]:mx-auto"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <div className="flex size-6 shrink-0 items-center justify-center rounded-sm border">
+                  <img src="/opendeploy.svg" alt="" className="size-5 transition-all" />
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col items-start group-data-[collapsible=icon]:hidden">
+                  <span className="w-full truncate text-sm font-medium">
+                    {activeOrg?.name ?? "Select Organization"}
+                  </span>
+                </div>
+              </div>
+              <ChevronsUpDown className="ml-auto shrink-0 group-data-[collapsible=icon]:hidden" />
+            </SidebarMenuButton>
+          </PopoverTrigger>
+          <PopoverContent className="w-96 p-0" align="start" side={isMobile ? "bottom" : "right"} sideOffset={4}>
+            <Command>
+              <CommandInput placeholder="Search organizations..." className="h-9" />
+              <CommandList className="max-h-[min(60vh,24rem)]">
+                <CommandEmpty>No organizations found.</CommandEmpty>
+                <CommandGroup heading="Organizations">
+                  {orgs.map((org) => (
+                    <CommandItem
+                      key={org.id}
+                      value={org.name}
+                      onSelect={async () => {
+                        setOpen(false);
+                        await onSwitch(org.id);
+                      }}
+                      className="flex items-center justify-between gap-1"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <div className="flex size-6 shrink-0 items-center justify-center rounded-sm border">
+                          <img src="/opendeploy.svg" alt="" className="size-5 transition-all" />
+                        </div>
+                        <span className="truncate">{org.name}</span>
+                      </div>
+                      {org.id === orgId && <Check className="ml-auto size-4 shrink-0" />}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
+      </SidebarMenuItem>
+      <SidebarMenuItem className="group-data-[collapsible=icon]:mt-2">
+        <Button
+          asChild
+          variant="ghost"
+          size="icon"
+          className="relative shrink-0 group-data-[collapsible=icon]:mx-auto"
+          aria-label="Notifications"
+        >
+          <Link to="/settings/notifications">
+            <Bell className="size-4" />
+          </Link>
+        </Button>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
 export function AppShell() {
   const { data: me, error: meError } = useMe();
 
@@ -111,11 +245,15 @@ export function AppShell() {
     if (meError instanceof UnauthenticatedError) window.location.href = "/login";
   }, [meError]);
   const { pathname } = useLocation();
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    const value = document.cookie
+      .split("; ")
+      .find((row) => row.startsWith(`${SIDEBAR_COOKIE_NAME}=`))
+      ?.split("=")[1];
+    return value === undefined ? true : value === "true";
+  });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -139,65 +277,65 @@ export function AppShell() {
 
   const p = me.permissions;
   const homeItems: NavItem[] = [
-    { title: "Home", href: "/v2/", icon: <House />, internal: true },
-    { title: "Projects", href: "/v2/projects", icon: <Folder />, internal: true },
-    { title: "Overview", href: "/v2/overview", icon: <LayoutGrid />, internal: true },
-    { title: "Monitoring", href: "/v2/servers", icon: <BarChart3 />, show: me.local && me.isAdmin, internal: true },
-    { title: "Schedules", href: "/v2/schedules", icon: <Clock />, internal: true },
-    { title: "Backups", href: "/v2/backups", icon: <Archive />, internal: true },
+    { title: "Home", href: "/", icon: <House />, internal: true },
+    { title: "Projects", href: "/projects", icon: <Folder />, internal: true },
+    { title: "Overview", href: "/overview", icon: <LayoutGrid />, internal: true },
+    { title: "Monitoring", href: "/servers", icon: <BarChart3 />, show: me.local && me.isAdmin, internal: true },
+    { title: "Schedules", href: "/schedules", icon: <Clock />, internal: true },
+    { title: "Backups", href: "/backups", icon: <Archive />, internal: true },
     { title: "Traefik File System", href: "/servers/local/web/files", icon: <GalleryVerticalEnd />, show: me.local && p.traefikFiles },
     { title: "Docker", href: "/servers/local/docker", icon: <Blocks />, show: me.local && p.docker },
     { title: "Requests", href: "/servers/local/web/requests", icon: <Forward />, show: me.local && me.isAdmin },
-    { title: "Deploy", href: "/v2/deploy", icon: <Download />, show: p.createServices, internal: true },
+    { title: "Deploy", href: "/deploy", icon: <Download />, show: p.createServices, internal: true },
     { title: "Applications", href: "/applications", icon: <Boxes /> },
     { title: "Compose", href: "/compose", icon: <LayoutGrid /> },
     { title: "Databases", href: "/databases", icon: <Database /> },
-    { title: "Templates", href: "/v2/templates", icon: <LayoutTemplate />, internal: true },
+    { title: "Templates", href: "/templates", icon: <LayoutTemplate />, internal: true },
     { title: "Domains", href: "/overview?view=domains", icon: <Globe /> },
   ];
   const settingsItems: NavItem[] = [
-    { title: "Web Server", href: "/v2/settings/server", icon: <Activity />, show: me.local && me.isAdmin, internal: true },
-    { title: "Profile", href: "/v2/settings/profile", icon: <User />, internal: true },
-    { title: "Sessions", href: "/v2/settings/sessions", icon: <Smartphone />, internal: true },
-    { title: "Remote Servers", href: "/v2/servers", icon: <Server />, show: p.docker || p.traefikFiles, internal: true },
-    { title: "Deployments", href: "/v2/jobs", icon: <Boxes />, internal: true },
-    { title: "Users", href: "/v2/settings/users", icon: <Users />, show: me.isAdmin, internal: true },
-    { title: "SSH Keys", href: "/v2/settings/ssh-keys", icon: <KeyRound />, show: p.sshKeys, internal: true },
-    { title: "AI", href: "/v2/settings/ai", icon: <Bot />, show: me.isAdmin, internal: true },
-    { title: "Tags", href: "/v2/settings/tags", icon: <Tags />, show: me.isAdmin, internal: true },
-    { title: "Git", href: "/v2/settings/git", icon: <GitBranch />, show: p.git, internal: true },
-    { title: "Registry", href: "/v2/settings/registry", icon: <Package />, show: me.isAdmin, internal: true },
-    { title: "Logs & Metrics", href: "/v2/settings/logs-metrics", icon: <ScrollText />, show: me.isAdmin, internal: true },
-    { title: "Secrets", href: "/v2/settings/secrets", icon: <Vault />, show: me.isAdmin, internal: true },
-    { title: "DNS Providers", href: "/v2/settings/dns", icon: <Globe />, show: me.isAdmin, internal: true },
-    { title: "S3 Destinations", href: "/v2/settings/destinations", icon: <HardDrive />, show: me.isAdmin, internal: true },
-    { title: "Certificates", href: "/v2/settings/certificates", icon: <ShieldCheck />, show: me.isAdmin, internal: true },
-    { title: "Notifications", href: "/v2/settings/notifications", icon: <Bell />, show: me.isAdmin, internal: true },
-    { title: "Settings", href: "/v2/settings/profile", icon: <Settings />, internal: true },
+    { title: "Web Server", href: "/settings/server", icon: <Activity />, show: me.local && me.isAdmin, internal: true },
+    { title: "Profile", href: "/settings/profile", icon: <User />, internal: true },
+    { title: "Sessions", href: "/settings/sessions", icon: <Smartphone />, internal: true },
+    { title: "Organizations", href: "/settings/organizations", icon: <Building2 />, internal: true },
+    { title: "Remote Servers", href: "/servers", icon: <Server />, show: p.docker || p.traefikFiles, internal: true },
+    { title: "Deployments", href: "/jobs", icon: <Boxes />, internal: true },
+    { title: "Users", href: "/settings/users", icon: <Users />, show: me.isAdmin, internal: true },
+    { title: "SSH Keys", href: "/settings/ssh-keys", icon: <KeyRound />, show: p.sshKeys, internal: true },
+    { title: "AI", href: "/settings/ai", icon: <Bot />, show: me.isAdmin, internal: true },
+    { title: "Tags", href: "/settings/tags", icon: <Tags />, show: me.isAdmin, internal: true },
+    { title: "Git", href: "/settings/git", icon: <GitBranch />, show: p.git, internal: true },
+    { title: "Registry", href: "/settings/registry", icon: <Package />, show: me.isAdmin, internal: true },
+    { title: "Logs & Metrics", href: "/settings/logs-metrics", icon: <ScrollText />, show: me.isAdmin, internal: true },
+    { title: "Secrets", href: "/settings/secrets", icon: <Vault />, show: me.isAdmin, internal: true },
+    { title: "DNS Providers", href: "/settings/dns", icon: <Globe />, show: me.isAdmin, internal: true },
+    { title: "S3 Destinations", href: "/settings/destinations", icon: <HardDrive />, show: me.isAdmin, internal: true },
+    { title: "Certificates", href: "/settings/certificates", icon: <ShieldCheck />, show: me.isAdmin, internal: true },
+    { title: "Notifications", href: "/settings/notifications", icon: <Bell />, show: me.isAdmin, internal: true },
+    { title: "Settings", href: "/settings/profile", icon: <Settings />, internal: true },
     { title: "Updates", href: "/opendeploy-update", icon: <Download />, show: me.local && me.isAdmin },
   ];
   const visibleHome = homeItems.filter((i) => i.show !== false);
   const visibleSettings = settingsItems.filter((i) => i.show !== false);
   const allItems = [...visibleHome, ...visibleSettings];
-  const routePath = pathname.startsWith("/v2/") ? pathname.slice(3) : pathname === "/v2" ? "/" : pathname;
   const crumb =
-    pathname.startsWith("/v2/projects/") || routePath.startsWith("/projects/")
+    pathname.startsWith("/projects/")
       ? "Project"
-      : pathname.startsWith("/v2/projects") || routePath.startsWith("/projects")
+      : pathname.startsWith("/projects")
         ? "Projects"
-        : routePath.startsWith("/overview")
+        : pathname.startsWith("/overview")
           ? "Overview"
-          : routePath.startsWith("/jobs")
+          : pathname.startsWith("/jobs")
             ? "Deployments"
-            : routePath.startsWith("/servers")
+            : pathname.startsWith("/servers")
               ? "Remote Servers"
-              : routePath.startsWith("/templates")
+              : pathname.startsWith("/templates")
                 ? "Templates"
-                : routePath.startsWith("/deploy")
+                : pathname.startsWith("/deploy")
                   ? "Deploy"
-                  : routePath.startsWith("/settings")
+                  : pathname.startsWith("/settings")
                     ? "Settings"
-                    : routePath.startsWith("/services") || routePath.startsWith("/logs") || routePath.startsWith("/monitoring")
+                    : pathname.startsWith("/services") || pathname.startsWith("/logs") || pathname.startsWith("/monitoring")
                       ? "Service"
                       : "Home";
   const initial = me.email.charAt(0).toUpperCase();
@@ -218,159 +356,144 @@ export function AppShell() {
     localStorage.setItem("theme", dark ? "dark" : "light");
   };
 
-  const toPath = (href: string) =>
-    href === "/v2" || href === "/v2/" ? "/" : href.startsWith("/v2/") ? href.slice(3) : href;
-
   const renderItem = (item: NavItem) => {
-    const to = toPath(item.href);
     const active =
       item.internal &&
-      (to === "/" ? routePath === "/" || routePath === "/home" : routePath === to || routePath.startsWith(`${to}/`));
-    const cls = cn(
-      "flex h-8 w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm font-medium text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&_svg]:size-4 [&_svg]:shrink-0",
-      active && "bg-sidebar-accent text-sidebar-accent-foreground",
-      collapsed && "justify-center p-2"
-    );
-    const inner = (
-      <>
-        {item.icon}
-        {!collapsed && <span className="truncate">{item.title}</span>}
-      </>
-    );
-    return item.internal ? (
-      <Link key={item.title} to={to as any} className={cls} onClick={() => setMobileOpen(false)}>
-        {inner}
-      </Link>
-    ) : (
-      <a key={item.title} href={item.href} className={cls} onClick={() => setMobileOpen(false)}>
-        {inner}
-      </a>
+      (item.href === "/"
+        ? pathname === "/" || pathname === "/home"
+        : pathname === item.href || pathname.startsWith(`${item.href}/`));
+    return (
+      <SidebarMenuItem key={item.title}>
+        <SidebarMenuButton asChild isActive={active} tooltip={item.title}>
+          {item.internal ? (
+            <Link to={item.href as any} className="flex w-full items-center gap-2">
+              {item.icon}
+              <span>{item.title}</span>
+            </Link>
+          ) : (
+            <a href={item.href} className="flex w-full items-center gap-2">
+              {item.icon}
+              <span>{item.title}</span>
+            </a>
+          )}
+        </SidebarMenuButton>
+      </SidebarMenuItem>
     );
   };
 
   return (
-    <div className="group/sidebar-wrapper flex min-h-svh w-full">
-      {/* Sidebar */}
-      <aside
-        className={cn(
-          "fixed inset-y-0 left-0 z-40 p-2 md:static md:flex",
-          mobileOpen ? "flex" : "hidden",
-          collapsed ? "w-[5rem]" : "w-[21rem]"
-        )}
-      >
-        <div className="flex h-full w-full flex-col rounded-xl bg-sidebar shadow-sm ring-1 ring-sidebar-border">
-          <div className="flex items-center gap-2 p-2 pb-0">
-            <div className="flex size-6 shrink-0 items-center justify-center rounded-sm border text-xs font-bold">
-              <Logo className="size-5" />
-            </div>
-            {!collapsed && (
-              <>
-                <select
-                  aria-label="Active organization"
-                  className="min-w-0 flex-1 truncate bg-transparent text-sm font-medium outline-none"
-                  value={me.orgId}
-                  onChange={(e) => void switchOrg(e.target.value)}
-                >
-                  {me.orgs.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.name}
-                    </option>
-                  ))}
-                </select>
-                <Button asChild variant="ghost" size="icon-sm" aria-label="Notifications">
-                  <Link to="/settings/notifications">
-                    <Bell className="size-4" />
-                  </Link>
+    <SidebarProvider
+      open={sidebarOpen}
+      onOpenChange={setSidebarOpen}
+      style={
+        {
+          "--sidebar-width": "19.5rem",
+          "--sidebar-width-mobile": "19.5rem",
+        } as CSSProperties
+      }
+    >
+      <MobileCloser />
+      <Sidebar collapsible="icon" variant="floating">
+        <SidebarHeader>
+          <OrgSwitcher orgs={me.orgs} orgId={me.orgId} onSwitch={switchOrg} />
+        </SidebarHeader>
+        <SidebarContent>
+          <SidebarGroup>
+            <SidebarGroupLabel>Home</SidebarGroupLabel>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton tooltip="Search" onClick={() => setPaletteOpen(true)}>
+                  <Search />
+                  <span>Search</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              {visibleHome.map(renderItem)}
+            </SidebarMenu>
+          </SidebarGroup>
+          <SidebarGroup>
+            <SidebarGroupLabel>Settings</SidebarGroupLabel>
+            <SidebarMenu className="gap-1">{visibleSettings.map(renderItem)}</SidebarMenu>
+          </SidebarGroup>
+        </SidebarContent>
+        <SidebarFooter>
+          <SidebarMenu className="flex flex-col gap-2">
+            {me.local && me.isAdmin && (
+              <SidebarMenuItem className="group-data-[collapsible=icon]:hidden">
+                <Button asChild variant="outline" className="w-full justify-center">
+                  <a href="/opendeploy-update">
+                    <Download className="size-4" /> Update Available
+                    <span className="ml-auto size-2 rounded-full bg-emerald-500" aria-hidden />
+                  </a>
                 </Button>
-              </>
+              </SidebarMenuItem>
             )}
-          </div>
-          <nav className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2" aria-label="Main">
-            <div>
-              {!collapsed && <p className="px-2 py-1.5 text-xs font-medium text-sidebar-foreground/70">Home</p>}
-              <div className="flex flex-col gap-1">{visibleHome.map(renderItem)}</div>
-            </div>
-            <div>
-              {!collapsed && <p className="px-2 py-1.5 text-xs font-medium text-sidebar-foreground/70">Settings</p>}
-              <div className="flex flex-col gap-1">{visibleSettings.map(renderItem)}</div>
-            </div>
-          </nav>
-          <div className="flex flex-col gap-2 p-2 pt-0">
-            {me.local && me.isAdmin && !collapsed && (
-              <Button asChild variant="outline" className="w-full justify-center">
-                <a href="/opendeploy-update">
-                  <Download className="size-4" /> Update Available
-                  <span className="ml-auto size-2 rounded-full bg-emerald-500" aria-hidden />
-                </a>
-              </Button>
-            )}
-            <div className="relative">
-              <button
-                type="button"
-                className="flex h-12 w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left hover:bg-sidebar-accent"
-                onClick={() => setMenuOpen((v) => !v)}
-                aria-expanded={menuOpen}
-              >
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-sm font-semibold">
-                  {initial}
-                </span>
-                {!collapsed && (
-                  <>
-                    <span className="grid min-w-0 flex-1 text-left leading-tight">
+            <SidebarMenuItem>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <SidebarMenuButton
+                    size="lg"
+                    className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground group-data-[collapsible=icon]:mx-auto"
+                  >
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-sm font-semibold">
+                      {initial}
+                    </span>
+                    <span className="grid min-w-0 flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden">
                       <span className="truncate text-sm font-semibold">Account</span>
                       <span className="truncate text-xs text-muted-foreground">{me.email}</span>
                     </span>
-                    <ChevronsUpDown className="ml-auto size-4 shrink-0" />
-                  </>
-                )}
-              </button>
-              {menuOpen && (
-                <div className="absolute right-0 bottom-full z-50 mb-2 w-56 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
-                  <div className="flex items-center justify-between px-2 py-1.5">
+                    <ChevronsUpDown className="ml-auto size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
+                  </SidebarMenuButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" side="top" className="w-56">
+                  <DropdownMenuLabel>
                     <span className="flex flex-col text-sm font-medium">
                       My Account
                       <span className="text-xs font-normal text-muted-foreground">{me.email}</span>
                     </span>
-                    <Button variant="ghost" size="icon-sm" onClick={toggleTheme} aria-label="Toggle theme">
-                      <Sun className="size-4 dark:hidden" />
-                      <Moon className="hidden size-4 dark:block" />
-                    </Button>
-                  </div>
-                  <Separator className="my-1" />
-                  <Link className="flex rounded-md px-2 py-1.5 text-sm hover:bg-accent" to="/settings/profile" onClick={() => setMenuOpen(false)}>
-                    Profile
-                  </Link>
-                  <Link className="flex rounded-md px-2 py-1.5 text-sm hover:bg-accent" to="/projects" onClick={() => setMenuOpen(false)}>
-                    Projects
-                  </Link>
-                  <Separator className="my-1" />
-                  <button type="button" className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent" onClick={() => void logout()}>
+                  </DropdownMenuLabel>
+                  <DropdownMenuItem
+                    onSelect={(e) => {
+                      e.preventDefault();
+                      toggleTheme();
+                    }}
+                  >
+                    <Sun className="size-4 dark:hidden" />
+                    <Moon className="hidden size-4 dark:block" />
+                    Toggle theme
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link to="/settings/profile">Profile</Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link to="/projects">Projects</Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => void logout()}>
                     <LogOut className="size-4" /> Log out
-                  </button>
-                </div>
-              )}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </SidebarMenuItem>
+            <div className="px-3 text-center text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
+              Version v{me.version}
             </div>
-            {!collapsed && <p className="px-3 text-center text-xs text-muted-foreground">Version v{me.version}</p>}
-          </div>
-        </div>
-      </aside>
-
-      {/* Inset */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 shrink-0 items-center gap-2">
+          </SidebarMenu>
+        </SidebarFooter>
+        <SidebarRail />
+      </Sidebar>
+      <SidebarInset>
+        <header className="flex h-16 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
           <div className="flex w-full items-center justify-between px-4">
             <div className="flex items-center gap-2">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="-ml-1"
-                aria-label="Toggle sidebar"
-                onClick={() => (window.innerWidth < 768 ? setMobileOpen((v) => !v) : setCollapsed((v) => !v))}
-              >
-                <PanelLeft className="size-4" />
-              </Button>
+              <SidebarTrigger className="-ml-1" />
               <Separator orientation="vertical" className="mr-2 h-4" />
-              <span className="text-sm text-muted-foreground">{crumb}</span>
+              <Breadcrumb>
+                <BreadcrumbList>
+                  <BreadcrumbItem className="block">
+                    <BreadcrumbPage>{crumb}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                </BreadcrumbList>
+              </Breadcrumb>
             </div>
             <div className="flex items-center gap-2">
               <Button variant="outline" className="hidden h-9 w-56 justify-start text-muted-foreground md:inline-flex" onClick={() => setPaletteOpen(true)}>
@@ -385,7 +508,7 @@ export function AppShell() {
         <div className="flex w-full min-w-0 flex-1 flex-col p-4 pt-0">
           <Outlet />
         </div>
-      </div>
+      </SidebarInset>
 
       {paletteOpen && (
         <div
@@ -410,7 +533,7 @@ export function AppShell() {
                   item.internal ? (
                     <Link
                       key={item.title}
-                      to={toPath(item.href) as any}
+                      to={item.href as any}
                       className="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                       onClick={() => setPaletteOpen(false)}
                     >
@@ -427,7 +550,7 @@ export function AppShell() {
         </div>
       )}
       <Toaster />
-    </div>
+    </SidebarProvider>
   );
 }
 
@@ -443,8 +566,4 @@ export function PageFrame({ children }: { children: ReactNode }) {
 
 export function useMeQuery() {
   return useMe();
-}
-
-export function ChevronDownIcon() {
-  return <ChevronDown className="size-4 opacity-50" />;
 }

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, Mail, Users } from "lucide-react";
+import { Building2, Loader2, Mail, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
 import { Badge } from "@/components/ui/badge";
@@ -130,14 +130,22 @@ export function SettingsUsersPage() {
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-4">
         <section className="rounded-xl border p-2.5">
           <div className="rounded-xl bg-background">
-            <div className="flex flex-col gap-1 p-4">
-              <h1 className="flex items-center gap-2 text-xl font-semibold">
-                <Users className="size-6 self-center text-muted-foreground" />
-                Users
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                Add your users to your OpenDeploy account.
-              </p>
+            <div className="flex items-start justify-between gap-3 p-4">
+              <div className="flex flex-col gap-1">
+                <h1 className="flex items-center gap-2 text-xl font-semibold">
+                  <Users className="size-6 self-center text-muted-foreground" />
+                  Users
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  Add your users to your OpenDeploy account.
+                </p>
+              </div>
+              <Button asChild variant="outline" size="sm">
+                <a href="/settings/organizations">
+                  <Building2 className="size-4" />
+                  Organizations
+                </a>
+              </Button>
             </div>
             <div className="border-t px-4 py-8">
               {isPending ? (
@@ -191,7 +199,7 @@ export function SettingsUsersPage() {
                             <td className="px-2 py-3 text-right">
                               {user.id ? (
                                 <Button asChild variant="outline" size="sm">
-                                  <a href={`/members/${encodeURIComponent(user.id)}`}>Manage</a>
+                                  <a href={`/settings/users/${encodeURIComponent(user.id)}`}>Manage</a>
                                 </Button>
                               ) : null}
                             </td>

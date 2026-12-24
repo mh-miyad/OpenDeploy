@@ -41,10 +41,10 @@ export function LoginPage() {
   return (
     <div className="container relative flex min-h-svh w-full flex-col items-center justify-center lg:grid lg:max-w-none lg:grid-cols-2 lg:px-0">
       <div className="relative hidden h-full flex-col p-10 text-foreground lg:flex" style={{ background: "hsl(var(--muted))" }}>
-        <a href="/login" className="flex items-center gap-4">
+        <div className="flex items-center gap-4">
           <Logo className="size-10" />
           <span className="text-lg font-medium">OpenDeploy</span>
-        </a>
+        </div>
         <p className="mt-auto text-lg">“The Open Source alternative to Netlify, Vercel, Heroku.”</p>
       </div>
       <div className="flex min-h-svh w-full flex-col lg:min-h-0">
@@ -85,9 +85,7 @@ export function LoginPage() {
                 <Fingerprint className="size-4" /> Sign in with Passkey
               </Button>
               {passkeyMsg && (
-                <p className="text-center text-[13px] text-muted-foreground">
-                  {passkeyMsg} <a className="underline" href="/login">Open classic login</a>
-                </p>
+                <p className="text-center text-[13px] text-muted-foreground">{passkeyMsg}</p>
               )}
             </>
           )}

@@ -462,16 +462,16 @@ export function ServiceDbPage() {
         <TabsContent value="logs">
           <LinkOutCard
             title="Logs"
-            description="Docker logs for this database are shown in the classic UI."
-            href={`${base}/logs`}
+            description="Docker logs for this database."
+            href={`/logs/service/${kind}/${id}`}
           />
         </TabsContent>
 
         <TabsContent value="monitoring">
           <LinkOutCard
             title="Monitoring"
-            description="Container monitoring for this database is shown in the classic UI."
-            href={`${base}/monitoring`}
+            description="Container monitoring for this database."
+            href={`/monitoring/service/${kind}/${id}`}
           />
         </TabsContent>
 

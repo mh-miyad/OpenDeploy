@@ -33,7 +33,6 @@ import {
   DestinationsPage,
   DnsPage,
   GitPage,
-  NotificationsPage,
   RegistryPage,
   SecretsPage,
   TelemetryPage,
@@ -42,7 +41,33 @@ import { DeploymentsSettingsPage, WebServerPage } from "@/pages/SettingsPlatform
 import { AiPage, CertificatesPage, SshKeysPage, TagsPage } from "@/pages/SettingsSecurity";
 import { SettingsUsersPage } from "@/pages/SettingsUsers";
 import { TemplateDetailPage, TemplatesPage } from "@/pages/Templates";
+import { TemplateImportPage } from "@/pages/TemplateImport";
 import { TerminalPage } from "@/pages/Terminal";
+import { JobDetailPage } from "@/pages/JobDetail";
+import { SearchPage } from "@/pages/Search";
+import { InvitationPage, SetupPage } from "@/pages/Setup";
+import { ServerDockerPage } from "@/pages/ServerDocker";
+import { ServerFilesPage } from "@/pages/ServerFiles";
+import { ServerNetworksPage, ServerWebPage } from "@/pages/ServerWeb";
+import {
+  ServerCommandPage,
+  ServerFirewallPage,
+  ServerHealthPage,
+  ServerNodesPage,
+  ServerPackagesPage,
+  ServerSecurityPage,
+} from "@/pages/ServerMisc";
+import { ServicePatchesPage, ServicePreviewsPage } from "@/pages/ServiceSubpages";
+import { SettingsUserDetailPage } from "@/pages/SettingsUserDetail";
+import { SettingsGitDetailPage } from "@/pages/SettingsGitDetail";
+import { DnsRecordsPage, DnsZonesPage } from "@/pages/SettingsDnsDetail";
+import {
+  NotificationEditPage,
+  NotificationNewPage,
+  NotificationsPage,
+} from "@/pages/SettingsNotifications";
+import { AiModelsPage, VaultNamesPage } from "@/pages/SettingsVaultAi";
+import { OrganizationsPage } from "@/pages/SettingsOrganizations";
 import "./index.css";
 
 const stored = localStorage.getItem("theme");
@@ -52,7 +77,12 @@ document.documentElement.dataset.theme = dark ? "dark" : "light";
 
 function ShellOrBare() {
   const { pathname } = useLocation();
-  if (pathname.startsWith("/login") || pathname.startsWith("/v2/login"))
+  if (
+    pathname.startsWith("/login") ||
+    pathname.startsWith("/v2/login") ||
+    pathname.startsWith("/setup") ||
+    pathname.startsWith("/invitation")
+  )
     return (
       <>
         <Outlet />
@@ -284,6 +314,168 @@ const settingsDeploymentsRoute = createRoute({
   component: DeploymentsSettingsPage,
 });
 
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/setup",
+  component: SetupPage,
+});
+
+const invitationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/invitation",
+  component: InvitationPage,
+});
+
+const searchRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/search",
+  component: SearchPage,
+});
+
+const jobDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/jobs/$id",
+  component: JobDetailPage,
+});
+
+const templateImportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/templates/import",
+  component: TemplateImportPage,
+});
+
+const serverDockerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/servers/$id/docker",
+  component: ServerDockerPage,
+});
+
+const serverFilesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/servers/$id/files",
+  component: ServerFilesPage,
+});
+
+const serverWebRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/servers/$id/web",
+  component: ServerWebPage,
+});
+
+const serverNetworksRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/servers/$id/networks",
+  component: ServerNetworksPage,
+});
+
+const serverPackagesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/servers/$id/packages",
+  component: ServerPackagesPage,
+});
+
+const serverFirewallRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/servers/$id/firewall",
+  component: ServerFirewallPage,
+});
+
+const serverSecurityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/servers/$id/security",
+  component: ServerSecurityPage,
+});
+
+const serverHealthRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/servers/$id/health",
+  component: ServerHealthPage,
+});
+
+const serverNodesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/servers/$id/nodes",
+  component: ServerNodesPage,
+});
+
+const serverCommandRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/servers/$id/command",
+  component: ServerCommandPage,
+});
+
+const servicePreviewsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/services/application/$id/previews",
+  component: ServicePreviewsPage,
+});
+
+const serviceAppPatchesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/services/application/$id/patches",
+  component: ServicePatchesPage,
+});
+
+const serviceComposePatchesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/services/compose/$id/patches",
+  component: ServicePatchesPage,
+});
+
+const settingsUserDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/users/$id",
+  component: SettingsUserDetailPage,
+});
+
+const settingsGitDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/git/$id",
+  component: SettingsGitDetailPage,
+});
+
+const settingsDnsZonesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/dns/$id",
+  component: DnsZonesPage,
+});
+
+const settingsDnsRecordsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/dns/$id/zone",
+  component: DnsRecordsPage,
+});
+
+const settingsNotificationNewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/notifications/new",
+  component: NotificationNewPage,
+});
+
+const settingsNotificationEditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/notifications/$id",
+  component: NotificationEditPage,
+});
+
+const settingsVaultNamesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/secrets/$id/names",
+  component: VaultNamesPage,
+});
+
+const settingsAiModelsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/ai/$id/models",
+  component: AiModelsPage,
+});
+
+const settingsOrganizationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/organizations",
+  component: OrganizationsPage,
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   homeRoute,
@@ -321,6 +513,33 @@ const routeTree = rootRoute.addChildren([
   settingsCertificatesRoute,
   settingsServerRoute,
   settingsDeploymentsRoute,
+  setupRoute,
+  invitationRoute,
+  searchRoute,
+  jobDetailRoute,
+  templateImportRoute,
+  serverDockerRoute,
+  serverFilesRoute,
+  serverWebRoute,
+  serverNetworksRoute,
+  serverPackagesRoute,
+  serverFirewallRoute,
+  serverSecurityRoute,
+  serverHealthRoute,
+  serverNodesRoute,
+  serverCommandRoute,
+  servicePreviewsRoute,
+  serviceAppPatchesRoute,
+  serviceComposePatchesRoute,
+  settingsUserDetailRoute,
+  settingsGitDetailRoute,
+  settingsDnsZonesRoute,
+  settingsDnsRecordsRoute,
+  settingsNotificationNewRoute,
+  settingsNotificationEditRoute,
+  settingsVaultNamesRoute,
+  settingsAiModelsRoute,
+  settingsOrganizationsRoute,
 ]);
 const router = createRouter({ routeTree, history: createBrowserHistory() });
 

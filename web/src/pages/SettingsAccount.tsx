@@ -4,6 +4,13 @@ import { useMemo, useState, type ReactNode } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { apiGet, apiPost } from "@/lib/api";
 
@@ -72,6 +79,17 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+function normalizeApiKeys(data: any): AnyRow[] {
+  const list = Array.isArray(data)
+    ? data
+    : (data?.items ?? data?.apiKeys ?? data?.keys ?? data?.data ?? data?.rows ?? []);
+  return Array.isArray(list) ? list.filter((row) => row && typeof row === "object") : [];
+}
+
+function apiKeyId(row: AnyRow): string {
+  return asText(field(row, "id", "_id"));
+}
+
 export function SettingsProfilePage() {
   const { data: me } = useQuery({
     queryKey: ["me"],
@@ -81,6 +99,73 @@ export function SettingsProfilePage() {
   const [profileError, setProfileError] = useState<string | null>(null);
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  const {
+    data: apiKeysData,
+    isPending: apiKeysPending,
+    isError: apiKeysError,
+    refetch: refetchApiKeys,
+  } = useQuery({
+    queryKey: ["settings-api-keys"],
+    queryFn: () => apiGet("/api/settings/api-keys") as Promise<any>,
+  });
+  const [creatingKey, setCreatingKey] = useState(false);
+  const [createKeyError, setCreateKeyError] = useState<string | null>(null);
+  const [createdKey, setCreatedKey] = useState<string | null>(null);
+  const [createKeyFallback, setCreateKeyFallback] = useState(false);
+  const [keyCopied, setKeyCopied] = useState(false);
+  const [deleteKeyTarget, setDeleteKeyTarget] = useState<AnyRow | null>(null);
+  const [deletingKey, setDeletingKey] = useState(false);
+  const [deleteKeyError, setDeleteKeyError] = useState<string | null>(null);
+  const apiKeyRows = useMemo(() => normalizeApiKeys(apiKeysData), [apiKeysData]);
+
+  const createApiKey = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const body = new URLSearchParams();
+    for (const [key, value] of new FormData(form).entries()) {
+      if (typeof value === "string") body.set(key, value);
+    }
+    setCreatingKey(true);
+    setCreateKeyError(null);
+    setCreatedKey(null);
+    setCreateKeyFallback(false);
+    setKeyCopied(false);
+    try {
+      const res = await apiPost("/account/api-keys", body);
+      if (!res.ok || res.url.includes("/login")) throw new Error("request failed");
+      const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+      const codeEl = doc.querySelector('section[role="status"] code, [role="status"] code');
+      const parsedKey = codeEl?.textContent?.trim() ?? "";
+      if (parsedKey) {
+        setCreatedKey(parsedKey);
+      } else {
+        setCreateKeyFallback(true);
+      }
+      form.reset();
+      await refetchApiKeys();
+    } catch {
+      setCreateKeyError("Could not create this key. Check your details and try again.");
+    } finally {
+      setCreatingKey(false);
+    }
+  };
+
+  const deleteApiKey = async () => {
+    const id = deleteKeyTarget ? apiKeyId(deleteKeyTarget) : "";
+    if (!id) return;
+    setDeletingKey(true);
+    setDeleteKeyError(null);
+    try {
+      const res = await apiPost("/account/api-keys/delete", new URLSearchParams({ id }));
+      if (!res.ok || res.url.includes("/login")) throw new Error("request failed");
+      setDeleteKeyTarget(null);
+      await refetchApiKeys();
+    } catch {
+      setDeleteKeyError("Could not delete this key.");
+    } finally {
+      setDeletingKey(false);
+    }
+  };
 
   const user: AnyRow = me?.user && typeof me.user === "object" ? me.user : (me ?? {});
   const name = asText(field(user, "firstName", "name"));
@@ -204,11 +289,146 @@ export function SettingsProfilePage() {
         <p className="text-sm text-muted-foreground">
           Keys let scripts and other programs use OpenDeploy in your name.
         </p>
+        {(createKeyError || deleteKeyError) && (
+          <div role="alert" className="mt-4 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-[13px]">
+            {createKeyError ?? deleteKeyError}
+          </div>
+        )}
+        {createdKey && (
+          <div role="status" className="mt-4 rounded-lg border bg-secondary/50 px-3 py-3">
+            <p className="text-sm">
+              <strong>Your new key. Copy it now, because it is not shown again.</strong>
+            </p>
+            <code className="mt-2 block font-mono text-sm break-all select-all">{createdKey}</code>
+            <div className="mt-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(createdKey);
+                    setKeyCopied(true);
+                  } catch {
+                    setKeyCopied(false);
+                  }
+                }}
+              >
+                {keyCopied ? "Copied" : "Copy key"}
+              </Button>
+            </div>
+          </div>
+        )}
+        {createKeyFallback && (
+          <p className="mt-4 text-sm text-muted-foreground">
+            Created. Open the classic API keys page to copy the key.{" "}
+            <a href="/account/api-keys" className="underline">
+              /account/api-keys
+            </a>
+          </p>
+        )}
         <div className="mt-4">
-          <Button asChild variant="outline">
-            <a href="/account/api-keys">Manage API keys</a>
-          </Button>
+          {apiKeysPending ? (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <span>Loading...</span>
+              <Loader2 className="size-4 animate-spin" />
+            </p>
+          ) : apiKeysError ? (
+            <p className="text-sm text-muted-foreground">
+              Could not load API keys.{" "}
+              <a href="/account/api-keys" className="underline">
+                Manage API keys
+              </a>
+            </p>
+          ) : apiKeyRows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No keys yet.</p>
+          ) : (
+            <ul className="divide-y rounded-md border">
+              {apiKeyRows.map((row, index) => {
+                const id = apiKeyId(row);
+                const created = field(row, "createdAt", "created_at", "created");
+                const lastUsed = field(row, "lastUsedAt", "last_used_at", "lastUsed", "last_used");
+                return (
+                  <li key={id || index} className="flex items-center justify-between gap-4 px-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">
+                        {asText(field(row, "name")) || "Unnamed key"}
+                      </p>
+                      {(created !== undefined || lastUsed !== undefined) && (
+                        <p className="text-xs text-muted-foreground">
+                          {created !== undefined && <>Created {formatDate(created)}</>}
+                          {created !== undefined && lastUsed !== undefined && " · "}
+                          {lastUsed !== undefined && <>Last used {formatDate(lastUsed)}</>}
+                        </p>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!id}
+                      onClick={() => setDeleteKeyTarget(row)}
+                    >
+                      Delete
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
+        <form onSubmit={(e) => void createApiKey(e)} className="mt-6 flex flex-col gap-4 border-t pt-6">
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Name
+            <Input name="name" required maxLength={32} placeholder="GitHub Actions" autoComplete="off" />
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Expires
+            <select
+              name="days"
+              defaultValue="90"
+              className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+            >
+              <option value="90">In 90 days</option>
+              <option value="30">In 30 days</option>
+              <option value="365">In a year</option>
+              <option value="0">Never</option>
+            </select>
+          </label>
+          <p className="text-sm text-muted-foreground">
+            A key works for this organization only and can do what you can do in it.
+          </p>
+          <div className="flex justify-end">
+            <Button type="submit" disabled={creatingKey}>
+              {creatingKey ? "Creating..." : "Create key"}
+            </Button>
+          </div>
+        </form>
+
+        <Dialog
+          open={deleteKeyTarget !== null}
+          onOpenChange={(open) => {
+            if (!open && !deletingKey) setDeleteKeyTarget(null);
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Delete API key?</DialogTitle>
+            </DialogHeader>
+            <p className="text-sm text-muted-foreground">
+              Delete the key {asText(field(deleteKeyTarget ?? {}, "name")) || "this key"}? Programs that use it
+              stop working.
+            </p>
+            <DialogFooter>
+              <Button variant="outline" disabled={deletingKey} onClick={() => setDeleteKeyTarget(null)}>
+                Cancel
+              </Button>
+              <Button variant="destructive" disabled={deletingKey} onClick={() => void deleteApiKey()}>
+                {deletingKey ? "Deleting..." : "Delete"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </Card>
     </PageFrame>
   );

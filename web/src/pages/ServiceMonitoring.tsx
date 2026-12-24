@@ -20,10 +20,12 @@ const RANGES = [
 ];
 
 function formatPercent(value: number) {
+  if (!Number.isFinite(value)) return "—";
   return value < 10 ? `${value.toFixed(1)}%` : `${Math.round(value)}%`;
 }
 
 function formatBytes(bytes: number) {
+  if (!Number.isFinite(bytes)) return "—";
   let value = bytes;
   let unit = "B";
   for (const next of ["KB", "MB", "GB", "TB"]) {
@@ -134,7 +136,9 @@ export function ServiceMonitoringPage() {
     enabled: !!kind && !!id,
   });
 
-  const measurements = data ?? [];
+  const measurements = (Array.isArray(data) ? data : []).filter(
+    (m) => m && typeof m === "object",
+  ) as Measurement[];
   const latest = measurements[measurements.length - 1];
 
   return (

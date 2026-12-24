@@ -1141,6 +1141,13 @@ pub async fn test(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
     ))
 }
 
+pub async fn names_json(app: &App, org: &str, id: &str) -> AppResult<(String, Vec<String>)> {
+    let vault = find(app, org, id).await?;
+    let name = vault.name.clone();
+    let names = vault.names().await?;
+    Ok((name, names))
+}
+
 pub async fn names(
     State(app): State<App>,
     actor: Actor,

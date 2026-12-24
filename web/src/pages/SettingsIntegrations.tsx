@@ -203,6 +203,10 @@ export function GitPage() {
       beforeList={gitKindStrip}
       itemTitle={(item) => text(item, ["name"]) ?? "Unnamed"}
       itemId={(item) => text(item, ["gitProviderId", "id", "providerId", "provider"])}
+      itemHref={(item) => {
+        const id = text(item, ["providerId", "id"]);
+        return id ? `/settings/git/${id}` : undefined;
+      }}
       itemSubtitles={(item) => {
         const shared = first(item, ["sharedWithOrganization", "shared"]);
         return [
@@ -253,7 +257,7 @@ export function DnsPage() {
       itemId={(item) => text(item, ["dnsProviderId", "id", "providerId"])}
       itemHref={(item) => {
         const id = text(item, ["dnsProviderId", "id", "providerId"]);
-        return id ? `/dns/${id}` : undefined;
+        return id ? `/settings/dns/${id}` : undefined;
       }}
       itemSubtitles={(item) => [kindLabel(item, ["providerType", "kind", "type"], DNS_KIND_LABELS)]}
     />
@@ -319,6 +323,10 @@ export function SecretsPage() {
       addHref="/vaults"
       itemTitle={(item) => text(item, ["name"]) ?? "Unnamed"}
       itemId={(item) => text(item, ["vaultProviderId", "id", "vaultId"])}
+      itemHref={(item) => {
+        const id = text(item, ["vaultProviderId", "id", "vaultId"]);
+        return id ? `/settings/secrets/${id}/names` : undefined;
+      }}
       itemSubtitles={(item) => {
         const assignments = first(item, ["assignments", "projects"]);
         const count = Array.isArray(assignments) ? assignments.length : typeof assignments === "number" ? assignments : undefined;

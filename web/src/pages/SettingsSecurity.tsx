@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Bot, KeyRound, Loader2, ShieldCheck, Tags, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
@@ -231,8 +232,8 @@ export function SshKeysPage() {
 export function AiPage() {
   return (
     <SettingsShell
-      endpoint="/api/settings/ai"
-      queryKey="settings-ai"
+      endpoint="/api/settings/ai-assistants"
+      queryKey="settings-ai-assistants"
       itemKeys={["ai", "configs", "assistants", "aiConfigs"]}
       icon={Bot}
       title="AI Settings"
@@ -241,18 +242,29 @@ export function AiPage() {
       emptyHint="Add an assistant to explain logs and suggest services."
       addHref="/ai"
       addLabel="Add AI"
-      renderItem={(item) => (
-        <Row>
-          <Name>{text(item, "name", "title") || "Untitled"}</Name>
-          <Subfields
-            values={[
-              text(item, "model") || "No model yet",
-              text(item, "apiUrl", "api_url", "url", "address", "endpoint"),
-              boolField(item, "isEnabled", "enabled", "is_enabled") === false ? "off" : "",
-            ]}
-          />
-        </Row>
-      )}
+      renderItem={(item) => {
+        const id = text(item, "id", "aiId", "assistantId");
+        return (
+          <Row
+            aside={
+              id ? (
+                <Button asChild variant="outline" size="sm">
+                  <Link to={`/settings/ai/${encodeURIComponent(id)}/models` as any}>Models</Link>
+                </Button>
+              ) : undefined
+            }
+          >
+            <Name>{text(item, "name", "title") || "Untitled"}</Name>
+            <Subfields
+              values={[
+                text(item, "model") || "No model yet",
+                text(item, "url", "apiUrl", "api_url", "address", "endpoint"),
+                boolField(item, "enabled", "isEnabled", "is_enabled") === false ? "off" : "",
+              ]}
+            />
+          </Row>
+        );
+      }}
     />
   );
 }

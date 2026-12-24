@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { ArrowRightLeft, ArrowUpRight, Layers, Loader2, Pencil, Terminal, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiGet, apiPost } from "@/lib/api";
@@ -82,6 +83,132 @@ function nameOf(value: ComposeService["project"]): string {
   return value.name ?? "";
 }
 
+const SELECT_CLS =
+  "h-10 w-full rounded-md border border-input bg-transparent px-3 text-sm dark:bg-input/30";
+
+const GIT_PROVIDER_KINDS = ["github", "gitlab", "gitea", "bitbucket"] as const;
+
+interface GitAccountOption {
+  id: string;
+  label: string;
+}
+
+interface CatalogItem {
+  name: string;
+  visibility?: string;
+}
+
+type AnyRecord = Record<string, unknown>;
+
+function str(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  return "";
+}
+
+// The catalog and choose endpoints key accounts by their kind-specific id
+// (githubId, gitlabId, ...), which /api/settings/git-accounts exposes as `id`.
+function accountId(a: AnyRecord): string {
+  for (const key of ["id", "githubId", "gitlabId", "giteaId", "bitbucketId"]) {
+    const v = a[key];
+    if (typeof v === "string" && v) return v;
+    if (typeof v === "number") return String(v);
+  }
+  return "";
+}
+
+function itemsOf(d: unknown): AnyRecord[] {
+  if (Array.isArray(d)) return d as AnyRecord[];
+  if (d && typeof d === "object") {
+    const o = d as AnyRecord;
+    for (const key of ["items", "gitAccounts", "accounts"]) {
+      if (Array.isArray(o[key])) return o[key] as AnyRecord[];
+    }
+  }
+  return [];
+}
+
+async function fetchJsonOrNull(path: string): Promise<unknown> {
+  try {
+    const res = await fetch(path, { credentials: "same-origin" });
+    if (!res.ok || res.redirected || res.url.includes("/login")) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+// Same request deploy.js makes, plus repository= for branches. The Maud catalog
+// path is absolute.
+async function fetchCatalog(params: URLSearchParams, signal: AbortSignal) {
+  const res = await fetch(`/deploy/catalog?${params}`, { credentials: "same-origin", signal });
+  if (res.redirected || res.url.includes("/login")) {
+    throw new Error("Sign in again to load repositories.");
+  }
+  if (!res.ok) throw new Error("Account unavailable. Check access.");
+  return (await res.json()) as { items?: CatalogItem[]; more?: boolean; default?: string };
+}
+
+function isAbort(e: unknown): boolean {
+  return (e as { name?: string } | null)?.name === "AbortError";
+}
+
+const GIT_KIND_FIELDS: Record<
+  string,
+  { account: string; owner: string; repository: string; branch: string }
+> = {
+  github: { account: "githubId", owner: "owner", repository: "repository", branch: "branch" },
+  gitlab: {
+    account: "gitlabId",
+    owner: "gitlabOwner",
+    repository: "gitlabRepository",
+    branch: "gitlabBranch",
+  },
+  gitea: {
+    account: "giteaId",
+    owner: "giteaOwner",
+    repository: "giteaRepository",
+    branch: "giteaBranch",
+  },
+  bitbucket: {
+    account: "bitbucketId",
+    owner: "bitbucketOwner",
+    repository: "bitbucketRepository",
+    branch: "bitbucketBranch",
+  },
+};
+
+function pickerDefaults(
+  fields: Fields,
+  sourceType: string
+): { account: string; repository: string; branch: string } {
+  if (sourceType === "git") {
+    return {
+      account: "",
+      repository: fieldStr(fields, "customGitUrl"),
+      branch: fieldStr(fields, "customGitBranch"),
+    };
+  }
+  const kind = GIT_KIND_FIELDS[sourceType];
+  if (!kind) return { account: "", repository: "", branch: "" };
+  const owner = fieldStr(fields, kind.owner);
+  const repoName =
+    sourceType === "bitbucket"
+      ? fieldStr(fields, "bitbucketRepositorySlug") || fieldStr(fields, kind.repository)
+      : fieldStr(fields, kind.repository);
+  const repository =
+    sourceType === "gitlab" && fieldStr(fields, "gitlabPathNamespace")
+      ? fieldStr(fields, "gitlabPathNamespace")
+      : owner && repoName
+        ? `${owner}/${repoName}`
+        : owner || repoName;
+  return {
+    account: fieldStr(fields, kind.account),
+    repository,
+    branch: fieldStr(fields, kind.branch),
+  };
+}
+
 interface JoinedNetwork {
   serviceName: string;
   networkIds: string[];
@@ -134,11 +261,13 @@ function LinkOutCard({
   title,
   description,
   href,
+  cta,
   children,
 }: {
   title: string;
   description: string;
   href: string;
+  cta?: string;
   children?: React.ReactNode;
 }) {
   return (
@@ -152,7 +281,7 @@ function LinkOutCard({
           {children}
           <Button asChild variant="outline">
             <a href={href}>
-              Open in the classic UI
+              {cta ?? "Open in the classic UI"}
               <ArrowUpRight className="size-4" />
             </a>
           </Button>
@@ -169,18 +298,188 @@ export function ServiceComposePage() {
     queryKey: ["service-compose", id],
     queryFn: () => apiGet(`/api/services/compose/${id}`) as Promise<ComposeService>,
   });
+  const accountsQuery = useQuery({
+    queryKey: ["compose-git-accounts"],
+    queryFn: async (): Promise<GitAccountOption[]> => {
+      const d = await fetchJsonOrNull("/api/settings/git-accounts");
+      return itemsOf(d)
+        .filter((a) => a.ready !== false)
+        .map((a) => {
+          const kind = str(a.kindName) || str(a.kind) || str(a.providerType);
+          const label = str(a.name);
+          return {
+            id: accountId(a),
+            label: kind && label ? `${kind} · ${label}` : label || kind,
+          };
+        })
+        .filter((a) => a.id);
+    },
+  });
+  const accounts = accountsQuery.data ?? [];
   const [tab, setTab] = useState("general");
   const [busy, setBusy] = useState<string | null>(null);
   const [provider, setProvider] = useState<string | null>(null);
   const [envText, setEnvText] = useState("");
   const [autodeploy, setAutodeploy] = useState(false);
   const [envBusy, setEnvBusy] = useState(false);
+  const [pickerAccount, setPickerAccount] = useState("");
+  const [pickerRepository, setPickerRepository] = useState("");
+  const [pickerBranch, setPickerBranch] = useState("");
+  const [pickerFolder, setPickerFolder] = useState("");
+  const [pickerSubmodules, setPickerSubmodules] = useState(false);
+  const [repoItems, setRepoItems] = useState<CatalogItem[]>([]);
+  const [repoMsg, setRepoMsg] = useState("");
+  const [repoOpen, setRepoOpen] = useState(false);
+  const [branchItems, setBranchItems] = useState<CatalogItem[]>([]);
+  const [branchMsg, setBranchMsg] = useState("");
+  const [branchOpen, setBranchOpen] = useState(false);
+  const repoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const repoAbort = useRef<AbortController | null>(null);
+  const branchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const branchAbort = useRef<AbortController | null>(null);
+  const pickerAccountRef = useRef(pickerAccount);
+  pickerAccountRef.current = pickerAccount;
+
+  const loadRepos = useCallback((q: string, immediate = false) => {
+    const run = async () => {
+      const acct = pickerAccountRef.current;
+      if (!acct) return;
+      repoAbort.current?.abort();
+      const controller = new AbortController();
+      repoAbort.current = controller;
+      setRepoOpen(true);
+      setRepoMsg("Loading repositories…");
+      try {
+        const params = new URLSearchParams({ account: acct, q, page: "1", owner: "" });
+        const data = await fetchCatalog(params, controller.signal);
+        if (controller.signal.aborted || pickerAccountRef.current !== acct) return;
+        const items = data.items ?? [];
+        setRepoItems(items);
+        setRepoMsg(items.length ? `${items.length} matches` : "No matching repositories.");
+      } catch (e) {
+        if (isAbort(e) || controller.signal.aborted) return;
+        setRepoItems([]);
+        setRepoMsg(e instanceof Error ? e.message : "Account unavailable. Check access.");
+      }
+    };
+    clearTimeout(repoTimer.current);
+    if (immediate) void run();
+    else repoTimer.current = setTimeout(() => void run(), 280);
+  }, []);
+
+  const loadBranches = useCallback((repo: string, q: string, applyDefault = false, immediate = false) => {
+    const run = async () => {
+      const acct = pickerAccountRef.current;
+      if (!acct || !repo) return;
+      branchAbort.current?.abort();
+      const controller = new AbortController();
+      branchAbort.current = controller;
+      setBranchOpen(true);
+      setBranchMsg("Loading branches…");
+      try {
+        const params = new URLSearchParams({ account: acct, q, page: "1", owner: "" });
+        params.set("repository", repo);
+        const data = await fetchCatalog(params, controller.signal);
+        if (controller.signal.aborted || pickerAccountRef.current !== acct) return;
+        const items = data.items ?? [];
+        setBranchItems(items);
+        setBranchMsg(items.length ? `${items.length} matches` : "No matching branches.");
+        if (applyDefault && !q && data.default) setPickerBranch(data.default);
+      } catch (e) {
+        if (isAbort(e) || controller.signal.aborted) return;
+        setBranchItems([]);
+        setBranchMsg(e instanceof Error ? e.message : "Account unavailable. Check access.");
+      }
+    };
+    clearTimeout(branchTimer.current);
+    if (immediate) void run();
+    else branchTimer.current = setTimeout(() => void run(), 280);
+  }, []);
+
+  const onPickerAccountChange = (v: string) => {
+    clearTimeout(repoTimer.current);
+    clearTimeout(branchTimer.current);
+    repoAbort.current?.abort();
+    branchAbort.current?.abort();
+    setPickerAccount(v);
+    setPickerRepository("");
+    setPickerBranch("");
+    setRepoItems([]);
+    setBranchItems([]);
+    setRepoMsg("");
+    setBranchMsg("");
+    setRepoOpen(false);
+    setBranchOpen(false);
+  };
+
+  const onPickerRepositoryChange = (v: string) => {
+    setPickerRepository(v);
+    if (pickerAccount) {
+      setPickerBranch("");
+      setBranchItems([]);
+      setBranchOpen(false);
+      setBranchMsg("");
+      loadRepos(v);
+    }
+  };
+
+  const selectRepository = (value: string) => {
+    clearTimeout(repoTimer.current);
+    repoAbort.current?.abort();
+    setPickerRepository(value);
+    setRepoMsg(`Selected ${value}`);
+    setRepoItems([]);
+    setRepoOpen(false);
+    setPickerBranch("");
+    if (pickerAccount) loadBranches(value, "", true, true);
+  };
+
+  const onPickerBranchChange = (v: string) => {
+    setPickerBranch(v);
+    if (pickerAccount && pickerRepository) loadBranches(pickerRepository, v, false);
+  };
+
+  const selectBranch = (value: string) => {
+    clearTimeout(branchTimer.current);
+    branchAbort.current?.abort();
+    setPickerBranch(value);
+    setBranchMsg(`Selected ${value}`);
+    setBranchItems([]);
+    setBranchOpen(false);
+  };
+
+  useEffect(
+    () => () => {
+      clearTimeout(repoTimer.current);
+      clearTimeout(branchTimer.current);
+      repoAbort.current?.abort();
+      branchAbort.current?.abort();
+    },
+    []
+  );
 
   useEffect(() => {
     if (!data) return;
-    setEnvText(fieldStr(data.fields ?? {}, "env"));
-    setAutodeploy(fieldBool(data.fields ?? {}, "autoDeploy"));
+    const f = data.fields ?? {};
+    setEnvText(fieldStr(f, "env"));
+    setAutodeploy(fieldBool(f, "autoDeploy"));
+    const d = pickerDefaults(f, data.sourceType || fieldStr(f, "sourceType"));
+    setPickerAccount(d.account);
+    setPickerRepository(d.repository);
+    setPickerBranch(d.branch);
+    setPickerFolder(fieldStr(f, "composePath"));
+    setPickerSubmodules(fieldBool(f, "enableSubmodules"));
   }, [data]);
+
+  useEffect(() => {
+    if (!pickerAccount && accounts.length) setPickerAccount(accounts[0].id);
+  }, [pickerAccount, accounts]);
+
+  useEffect(() => {
+    if (pickerAccount && accountsQuery.data && !accounts.some((a) => a.id === pickerAccount)) {
+      setPickerAccount("");
+    }
+  }, [pickerAccount, accounts, accountsQuery.data]);
 
   if (isPending || !data) {
     return (
@@ -203,6 +502,8 @@ export function ServiceComposePage() {
     typeof data.server === "string" ? data.server : (data.server?.name ?? "This server");
   const running = data.status === "done";
   const activeProvider = provider ?? (sourceType === "raw" ? "raw" : sourceType === "git" ? "git" : "github");
+  const isGitProviderSource =
+    sourceType === "git" || (GIT_PROVIDER_KINDS as readonly string[]).includes(sourceType);
   const networks = joinedNetworks(fields);
   const isolationMode = fieldBool(fields, "isolatedDeployment")
     ? "Yes, with a network of its own"
@@ -240,6 +541,17 @@ export function ServiceComposePage() {
       setEnvBusy(false);
       void queryClient.invalidateQueries({ queryKey: ["service-compose", id] });
     }
+  };
+
+  const saveRepository = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const body = new URLSearchParams();
+    body.set("account", pickerAccount);
+    body.set("repository", pickerRepository.trim());
+    body.set("branch", pickerBranch.trim());
+    body.set("folder", pickerFolder.trim());
+    if (pickerSubmodules) body.set("submodules", "yes");
+    await post(`${base}/repository`, body);
   };
 
   const providerButton = (value: string, label: string) => (
@@ -393,31 +705,195 @@ export function ServiceComposePage() {
                   </div>
                 )}
 
-                {activeProvider === "git" && (
-                  <SummaryRows
-                    rows={[
-                      ["Source", "Git repository"],
-                      ["Repository address", fieldStr(fields, "customGitUrl")],
-                      ["Branch", fieldStr(fields, "customGitBranch")],
-                      ["Compose file", composePath],
-                      ["SSH key", fieldStr(fields, "customGitSSHKeyId")],
-                      ["Submodules", fieldBool(fields, "enableSubmodules") ? "Yes" : "No"],
-                    ]}
-                  />
-                )}
-
-                {activeProvider === "github" && (
-                  <div className="flex flex-col items-start gap-3">
-                    <p className="text-sm text-muted-foreground">
-                      This service can be connected to a GitHub repository in the classic UI.
+                {isGitProviderSource && activeProvider !== "raw" ? (
+                  accountsQuery.isPending ? (
+                    <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <Loader2 className="size-4 animate-spin" /> Loading Git accounts…
                     </p>
-                    <Button asChild variant="outline">
-                      <a href={`${base}/repository`}>
-                        GitHub source settings
-                        <ArrowUpRight className="size-4" />
-                      </a>
-                    </Button>
-                  </div>
+                  ) : accounts.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No Git account is connected.{" "}
+                      <a href="/git-accounts" className="underline underline-offset-4">
+                        Connect one
+                      </a>{" "}
+                      first.
+                    </p>
+                  ) : (
+                    <form onSubmit={saveRepository} className="flex flex-col gap-4">
+                      <label className="flex flex-col gap-1.5 text-sm font-medium">
+                        Account
+                        <select
+                          aria-label="Account"
+                          name="account"
+                          required
+                          value={pickerAccount}
+                          onChange={(e) => onPickerAccountChange(e.target.value)}
+                          disabled={accountsQuery.isPending}
+                          className={SELECT_CLS}
+                        >
+                          {accounts.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <div className="flex flex-col gap-1.5">
+                        <label className="flex flex-col gap-1.5 text-sm font-medium">
+                          Repository
+                          <Input
+                            name="repository"
+                            value={pickerRepository}
+                            onChange={(e) => onPickerRepositoryChange(e.target.value)}
+                            onFocus={() => pickerAccount && loadRepos(pickerRepository, true)}
+                            required
+                            autoCapitalize="off"
+                            autoComplete="off"
+                            spellCheck={false}
+                            placeholder="owner/name"
+                          />
+                        </label>
+                        {pickerAccount && repoOpen && repoItems.length > 0 && (
+                          <div
+                            role="listbox"
+                            aria-label="Repositories"
+                            className="max-h-64 overflow-y-auto rounded-md border"
+                          >
+                            {repoItems.map((item) => (
+                              <button
+                                key={item.name}
+                                type="button"
+                                role="option"
+                                aria-selected={item.name === pickerRepository}
+                                onClick={() => selectRepository(item.name)}
+                                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent"
+                              >
+                                <span className="truncate">{item.name}</span>
+                                {item.visibility && (
+                                  <span className="shrink-0 text-xs text-muted-foreground">
+                                    {item.visibility}
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {pickerAccount && repoMsg && (
+                          <span role="status" className="text-sm text-muted-foreground">
+                            {repoMsg}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col gap-1.5">
+                        <label className="flex flex-col gap-1.5 text-sm font-medium">
+                          Branch
+                          <Input
+                            name="branch"
+                            value={pickerBranch}
+                            onChange={(e) => onPickerBranchChange(e.target.value)}
+                            onFocus={() =>
+                              pickerAccount &&
+                              pickerRepository &&
+                              loadBranches(pickerRepository, pickerBranch, true, true)
+                            }
+                            required
+                            autoCapitalize="off"
+                            autoComplete="off"
+                            spellCheck={false}
+                            placeholder="Default branch"
+                          />
+                        </label>
+                        {pickerAccount && branchOpen && branchItems.length > 0 && (
+                          <div
+                            role="listbox"
+                            aria-label="Branches"
+                            className="max-h-64 overflow-y-auto rounded-md border"
+                          >
+                            {branchItems.map((item) => (
+                              <button
+                                key={item.name}
+                                type="button"
+                                role="option"
+                                aria-selected={item.name === pickerBranch}
+                                onClick={() => selectBranch(item.name)}
+                                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent"
+                              >
+                                <span className="truncate">{item.name}</span>
+                                {item.visibility && (
+                                  <span className="shrink-0 text-xs text-muted-foreground">
+                                    {item.visibility}
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {pickerAccount && branchMsg && (
+                          <span role="status" className="text-sm text-muted-foreground">
+                            {branchMsg}
+                          </span>
+                        )}
+                      </div>
+
+                      <label className="flex flex-col gap-1.5 text-sm font-medium">
+                        Compose file
+                        <Input
+                          name="folder"
+                          required
+                          value={pickerFolder}
+                          onChange={(e) => setPickerFolder(e.target.value)}
+                          autoCapitalize="off"
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="docker-compose.yml"
+                        />
+                      </label>
+
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-sm font-medium">Include submodules</span>
+                        <Switch
+                          aria-label="Include submodules"
+                          checked={pickerSubmodules}
+                          onCheckedChange={(on) => setPickerSubmodules(on)}
+                        />
+                      </div>
+
+                      <Button type="submit" disabled={busy !== null || !pickerAccount} className="w-fit">
+                        Use this repository
+                      </Button>
+                    </form>
+                  )
+                ) : (
+                  <>
+                    {activeProvider === "git" && (
+                      <SummaryRows
+                        rows={[
+                          ["Source", "Git repository"],
+                          ["Repository address", fieldStr(fields, "customGitUrl")],
+                          ["Branch", fieldStr(fields, "customGitBranch")],
+                          ["Compose file", composePath],
+                          ["SSH key", fieldStr(fields, "customGitSSHKeyId")],
+                          ["Submodules", fieldBool(fields, "enableSubmodules") ? "Yes" : "No"],
+                        ]}
+                      />
+                    )}
+
+                    {activeProvider === "github" && (
+                      <div className="flex flex-col items-start gap-3">
+                        <p className="text-sm text-muted-foreground">
+                          This service can be connected to a GitHub repository in the classic UI.
+                        </p>
+                        <Button asChild variant="outline">
+                          <a href={`${base}/repository`}>
+                            GitHub source settings
+                            <ArrowUpRight className="size-4" />
+                          </a>
+                        </Button>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 border-t pt-4">
@@ -490,7 +966,8 @@ export function ServiceComposePage() {
           <LinkOutCard
             title="Patches"
             description="Change files of the repository with every deployment, without a commit."
-            href={`${base}/patches`}
+            href={`/services/compose/${data.id || id}/patches`}
+            cta="Open patches"
           >
             {sourceType === "raw" && <p className="text-sm text-muted-foreground">Patches apply to repository sources.</p>}
           </LinkOutCard>

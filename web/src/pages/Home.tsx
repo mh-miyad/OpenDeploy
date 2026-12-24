@@ -145,7 +145,7 @@ export function HomePage() {
           {firstName ? `Welcome back, ${firstName}` : "Welcome back"}
         </h1>
         <Button asChild variant="secondary" className="w-fit">
-          <a href="/v2/projects">
+          <a href="/projects">
             Go to projects
             <ArrowRight className="size-4" />
           </a>
@@ -157,7 +157,7 @@ export function HomePage() {
           label="Projects"
           value={String(totals.projects)}
           delta={`${totals.environments} ${totals.environments === 1 ? "environment" : "environments"}`}
-          href="/v2/projects"
+          href="/projects"
         />
         <StatCard
           label="Services"

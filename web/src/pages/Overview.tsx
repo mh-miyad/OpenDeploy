@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Database, Globe, Layers, Loader2, MoreHorizontal, Search, Server } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
 import { StatusDot } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +16,19 @@ const SELECT_CLASS = "h-10 rounded-md border border-input bg-transparent px-3 te
 const CREATED_KEYS = ["createdEpoch", "createdAtEpoch", "createdAt", "created"];
 const DEPLOYED_KEYS = ["deployedEpoch", "lastDeployEpoch", "lastDeployedEpoch", "deployedAtEpoch", "deployedAt", "lastDeployAt", "lastDeployedAt"];
 
-type View = "services" | "backups" | "domains";
+type View = "services" | "backups" | "domains" | "deployments";
+
+interface Job {
+  id: string;
+  title: string;
+  status: string;
+  email: string;
+  server: string | null;
+  project: string | null;
+  environment: string | null;
+  startedEpoch: number;
+  durationSeconds: number | null;
+}
 
 function rowsFrom(data: any): any[] {
   if (Array.isArray(data)) return data;
@@ -69,6 +82,37 @@ function timeText(value: any): string {
   return String(value).replace("T", " ");
 }
 
+function viewFromTab(value: string | undefined): View {
+  return value === "backups" || value === "domains" || value === "deployments" ? value : "services";
+}
+
+function jobStatusVariant(status: string): "default" | "secondary" | "destructive" | "outline" {
+  switch ((status ?? "").toLowerCase()) {
+    case "done":
+    case "completed":
+      return "default";
+    case "running":
+    case "active":
+      return "secondary";
+    case "error":
+    case "failed":
+      return "destructive";
+    default:
+      return "outline";
+  }
+}
+
+function formatXs(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "—";
+  const total = Math.round(seconds);
+  if (total < 60) return `${total}s`;
+  return `${Math.floor(total / 60)}m ${total % 60}s`;
+}
+
+function truncateId(id: string): string {
+  return id.length > 8 ? `${id.slice(0, 8)}…` : id;
+}
+
 function kindOf(row: any): string {
   return text(row, "kind", "type");
 }
@@ -93,7 +137,28 @@ function KindIcon({ kind }: { kind: string }) {
 }
 
 export function OverviewPage() {
-  const [view, setView] = useState<View>("services");
+  const { tab: tabParam, view: viewParam } = useSearch({ strict: false }) as { tab?: string; view?: string };
+  const navigate = useNavigate();
+  const [view, setViewState] = useState<View>(() => viewFromTab(tabParam ?? viewParam));
+
+  useEffect(() => {
+    const next = viewFromTab(tabParam ?? viewParam);
+    setViewState((current) => (current === next ? current : next));
+  }, [tabParam, viewParam]);
+
+  const setTab = (value: View) => {
+    setViewState(value);
+    // Routes here have no validateSearch, so TanStack's types reject arbitrary search keys.
+    void (navigate as any)({
+      to: "/overview",
+      search: (prev: Record<string, unknown>) => {
+        const nextSearch: Record<string, unknown> = { ...prev, tab: value };
+        delete nextSearch.view;
+        return nextSearch;
+      },
+      replace: true,
+    });
+  };
   const [search, setSearch] = useState("");
   const [project, setProject] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
@@ -121,6 +186,7 @@ export function OverviewPage() {
   const overviewQuery = useQuery({
     queryKey: ["overview", view, search, project, typeFilter, statusFilter, serverFilter, sort],
     queryFn: () => apiGet(`/api/overview?${params.toString()}`),
+    enabled: view !== "deployments",
   });
 
   // The unfiltered list keeps every server in the dropdown after a server filter narrows the main rows.
@@ -129,6 +195,23 @@ export function OverviewPage() {
     queryFn: () => apiGet("/api/overview?view=services"),
     enabled: view === "services",
   });
+
+  const jobsQuery = useQuery({
+    queryKey: ["jobs"],
+    queryFn: () => apiGet("/api/jobs?limit=200") as Promise<{ jobs: Job[] }>,
+    enabled: view === "deployments",
+  });
+
+  const deploymentRows = useMemo(() => {
+    const all = jobsQuery.data?.jobs ?? [];
+    const term = search.trim().toLowerCase();
+    if (!term) return all;
+    return all.filter((job) =>
+      `${job.id ?? ""} ${job.title ?? ""} ${job.status ?? ""} ${job.email ?? ""} ${job.server ?? ""} ${job.project ?? ""} ${job.environment ?? ""}`
+        .toLowerCase()
+        .includes(term),
+    );
+  }, [jobsQuery.data, search]);
 
   const rawRows = useMemo(() => rowsFrom(overviewQuery.data), [overviewQuery.data]);
 
@@ -174,36 +257,52 @@ export function OverviewPage() {
   }, [serversQuery.data, serviceRows, rawRows, view]);
 
   const rows = view === "services" ? serviceRows : rawRows;
-  const title = view === "services" ? "Services" : view === "backups" ? "Backups" : "Domains";
-  const searchPlaceholder =
-    view === "services" ? "Filter services..." : view === "backups" ? "Filter backups..." : "Filter domains...";
-  const emptyText = overviewQuery.isError
-    ? "Could not load overview."
-    : view === "services"
-      ? "No services match the current filters."
+  const isDeployments = view === "deployments";
+  const count = isDeployments ? deploymentRows.length : rows.length;
+  const title =
+    view === "services"
+      ? "Services"
       : view === "backups"
-        ? "No backups found."
-        : "No domains found.";
+        ? "Backups"
+        : view === "deployments"
+          ? "Deployments"
+          : "Domains";
+  const searchPlaceholder =
+    view === "services"
+      ? "Filter services..."
+      : view === "backups"
+        ? "Filter backups..."
+        : view === "deployments"
+          ? "Filter deployments..."
+          : "Filter domains...";
+  const emptyText = isDeployments
+    ? jobsQuery.isError
+      ? "Could not load deployments."
+      : jobsQuery.data?.jobs?.length
+        ? "No deployments match your search."
+        : "No deployments found."
+    : overviewQuery.isError
+      ? "Could not load overview."
+      : view === "services"
+        ? "No services match the current filters."
+        : view === "backups"
+          ? "No backups found."
+          : "No domains found.";
 
   return (
     <PageFrame>
-      <Tabs value={view} onValueChange={(value) => setView(value as View)} className="flex flex-col gap-4">
+      <Tabs value={view} onValueChange={(value) => setTab(value as View)} className="flex flex-col gap-4">
         <TabsList>
           <TabsTrigger value="services">Services</TabsTrigger>
           <TabsTrigger value="backups">Backups</TabsTrigger>
           <TabsTrigger value="domains">Domains</TabsTrigger>
-          <a
-            href="/jobs"
-            className="rounded-md border border-transparent px-3 py-1.5 text-sm whitespace-nowrap text-muted-foreground hover:text-foreground"
-          >
-            Deployments
-          </a>
+          <TabsTrigger value="deployments">Deployments</TabsTrigger>
         </TabsList>
 
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-base font-semibold">
-              {title} ({rows.length})
+              {title} ({count})
             </h2>
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
@@ -285,15 +384,83 @@ export function OverviewPage() {
             </div>
           </div>
 
-          {overviewQuery.isPending ? (
+          {(isDeployments ? jobsQuery.isPending : overviewQuery.isPending) ? (
             <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" />
               Loading...
             </div>
-          ) : rows.length === 0 ? (
+          ) : count === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
               <span>{emptyText}</span>
             </div>
+          ) : view === "deployments" ? (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Job ID</TableHead>
+                  <TableHead>Label</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Server</TableHead>
+                  <TableHead>Project</TableHead>
+                  <TableHead>Started</TableHead>
+                  <TableHead>Duration</TableHead>
+                  <TableHead className="w-[160px]">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {deploymentRows.map((job) => {
+                  const startedEpoch = epochFrom(job.startedEpoch);
+                  const statusLabel = job.status
+                    ? job.status.charAt(0).toUpperCase() + job.status.slice(1)
+                    : "—";
+                  return (
+                    <TableRow key={job.id}>
+                      <TableCell>
+                        <a
+                          href={`/jobs/${job.id}`}
+                          title={job.id}
+                          className="font-mono text-xs hover:underline"
+                        >
+                          {truncateId(job.id)}
+                        </a>
+                      </TableCell>
+                      <TableCell className="max-w-[280px] truncate" title={job.title || undefined}>
+                        {job.title || "—"}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={jobStatusVariant(job.status ?? "")}>{statusLabel}</Badge>
+                      </TableCell>
+                      <TableCell className="max-w-[180px] truncate" title={job.server || undefined}>
+                        {job.server || "—"}
+                      </TableCell>
+                      <TableCell className="max-w-[220px]" title={job.project || undefined}>
+                        <span className="flex min-w-0 flex-col">
+                          <span className="truncate">{job.project || job.environment || "—"}</span>
+                          {job.project && job.environment ? (
+                            <span className="truncate text-xs font-normal text-muted-foreground">
+                              {job.environment}
+                            </span>
+                          ) : null}
+                        </span>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-muted-foreground">
+                        {startedEpoch ? relative(startedEpoch) : "—"}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap tabular-nums">
+                        {formatXs(job.durationSeconds)}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1">
+                          <Button asChild variant="ghost" size="sm">
+                            <a href={`/jobs/${job.id}`}>Logs →</a>
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
           ) : view === "services" ? (
             <Table>
               <TableHeader>

@@ -454,6 +454,23 @@ pub async fn files(
     ))
 }
 
+pub async fn stored_files(
+    app: &App,
+    actor: &Actor,
+    id: &str,
+) -> AppResult<Vec<(String, String, String)>> {
+    let plan = load(app, actor, id).await?;
+    let (_, target) = servers::open(app, actor, plan.service.server_id()).await?;
+    let include = format!("{}-*.tar", plan.volume);
+    storage::files(
+        &target,
+        &plan.storage,
+        &format!("{}/", plan.folder),
+        &include,
+    )
+    .await
+}
+
 #[derive(Deserialize)]
 pub struct RestoreInput {
     #[serde(default)]

@@ -912,6 +912,38 @@ fn router(app: App) -> Router {
         )
         .route("/api/templates", get(api_reads::templates))
         .route("/api/templates/{id}", get(api_reads::template))
+        .route("/api/jobs/{id}", get(api_reads::job_detail))
+        .route("/api/search", get(api_reads::search))
+        .route(
+            "/api/servers/{id}/docker/containers",
+            get(api_reads::docker_containers),
+        )
+        .route(
+            "/api/servers/{id}/docker/images",
+            get(api_reads::docker_images),
+        )
+        .route(
+            "/api/servers/{id}/docker/volumes",
+            get(api_reads::docker_volumes),
+        )
+        .route(
+            "/api/servers/{id}/networks",
+            get(api_reads::server_networks),
+        )
+        .route(
+            "/api/servers/{id}/security",
+            get(api_reads::server_security),
+        )
+        .route("/api/servers/{id}/health", get(api_reads::server_health))
+        .route("/api/servers/{id}/files", get(api_reads::server_files))
+        .route(
+            "/api/services/{kind}/{id}/previews",
+            get(api_reads::service_previews),
+        )
+        .route(
+            "/api/services/{kind}/{id}/patches",
+            get(api_reads::service_patches),
+        )
         .route("/api/settings/sessions", get(api_settings::list_sessions))
         .route("/api/settings/users", get(api_settings::list_users))
         .route("/api/settings/tags", get(api_settings::list_tags))
@@ -939,12 +971,38 @@ fn router(app: App) -> Router {
         )
         .route("/api/settings/vaults", get(api_settings::list_vaults))
         .route(
+            "/api/settings/vaults/{id}/names",
+            get(api_settings::vault_names),
+        )
+        .route(
+            "/api/settings/volume-backups/{id}/files",
+            get(api_settings::volume_backup_files),
+        )
+        .route(
             "/api/settings/ai-assistants",
             get(api_settings::list_ai_assistants),
         )
         .route("/api/settings/telemetry", get(api_settings::list_telemetry))
         .route("/api/settings/backups", get(api_settings::list_backups))
         .route("/api/settings/schedules", get(api_settings::list_schedules))
+        .route(
+            "/api/settings/organizations",
+            get(api_settings::list_organizations),
+        )
+        .route("/api/settings/api-keys", get(api_settings::list_api_keys))
+        .route(
+            "/api/settings/backups/{id}/files",
+            get(api_settings::backup_files),
+        )
+        .route("/api/settings/dns/{id}/zones", get(api_settings::dns_zones))
+        .route(
+            "/api/settings/dns/{id}/records",
+            get(api_settings::dns_records),
+        )
+        .route(
+            "/api/invitations/{token}",
+            get(api_settings::invitation_info),
+        )
         .route("/api/projects", get(api_reads::projects))
         .route("/api/projects/{id}", get(api_reads::project))
         .route("/assets/{*path}", get(spa::asset))

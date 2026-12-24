@@ -296,6 +296,17 @@ fn permits(l: &Limits, reads: bool, route: &str, id: &str, in_container: bool) -
                         | "monitoring/service/{kind}/{id}"
                         | "templates"
                         | "templates/{id}"
+                        | "jobs/{id}"
+                        | "search"
+                        | "servers/{id}/docker/containers"
+                        | "servers/{id}/docker/images"
+                        | "servers/{id}/docker/volumes"
+                        | "servers/{id}/networks"
+                        | "servers/{id}/security"
+                        | "servers/{id}/health"
+                        | "servers/{id}/files"
+                        | "services/{kind}/{id}/previews"
+                        | "services/{kind}/{id}/patches"
                 ) || rest.starts_with("settings/")))
                 || (l.git && rest.starts_with("providers/"))
         }

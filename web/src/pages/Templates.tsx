@@ -178,14 +178,19 @@ export function TemplatesPage() {
 
   return (
     <PageFrame>
-      <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold">
-          <LayoutTemplate className="size-6 self-center text-muted-foreground" />
-          Templates
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Browse and deploy community templates. Check what a template runs before you deploy it.
-        </p>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-semibold">
+            <LayoutTemplate className="size-6 self-center text-muted-foreground" />
+            Templates
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Browse and deploy community templates. Check what a template runs before you deploy it.
+          </p>
+        </div>
+        <Button asChild variant="secondary" className="w-fit">
+          <Link to={"/templates/import" as any}>Import</Link>
+        </Button>
       </div>
 
       <div className="flex min-h-[60vh] flex-col gap-4 border-t pt-8">
@@ -407,7 +412,7 @@ export function TemplateDetailPage() {
         new URLSearchParams({ server: effectiveServerId, environment: effectiveEnvironmentId })
       );
       if (res.url.includes("/login")) {
-        window.location.href = "/v2/login";
+        window.location.href = "/login";
         return;
       }
       if (!res.ok) throw new Error(`Request failed (${res.status})`);

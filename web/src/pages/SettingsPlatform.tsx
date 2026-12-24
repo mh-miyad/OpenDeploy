@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { Database, Globe, Loader2, RefreshCw, Server, Trash2 } from "lucide-react";
+import { Blocks, Database, Folder, Globe, Loader2, RefreshCw, Server, Terminal, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { apiGet, apiPost } from "@/lib/api";
 
 interface ServerItem {
@@ -19,9 +21,14 @@ function formBody(data: FormData) {
 }
 
 export function WebServerPage() {
+  const [host, setHost] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // The panel-domain handler derives both from the host alone: a saved domain
+  // is always HTTPS with a Let's Encrypt certificate, an empty one is neither.
+  const https = host.trim().length > 0;
 
   const saveDomain = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -47,8 +54,41 @@ export function WebServerPage() {
         <form action="/panel-domain" method="post" onSubmit={(e) => void saveDomain(e)} className="flex flex-col gap-4 border-t pt-6">
           <label htmlFor="host" className="flex flex-col gap-1.5 text-sm font-medium">
             Domain (empty to turn it off)
-            <Input id="host" name="host" placeholder="opendeploy.example.com" autoCapitalize="off" />
+            <Input
+              id="host"
+              name="host"
+              placeholder="opendeploy.example.com"
+              autoCapitalize="off"
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+            />
           </label>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-sm font-medium">HTTPS</span>
+            <Switch checked={https} disabled aria-label="HTTPS" />
+          </div>
+          {https && (
+            <label htmlFor="certificateType" className="flex flex-col gap-1.5 text-sm font-medium">
+              Certificate Type
+              <Select value="letsencrypt" disabled>
+                <SelectTrigger id="certificateType">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">None</SelectItem>
+                  <SelectItem value="letsencrypt">Let&apos;s Encrypt</SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
+          )}
+          <label htmlFor="letsEncryptEmail" className="flex flex-col gap-1.5 text-sm font-medium">
+            Let&apos;s Encrypt E-mail
+            <Input id="letsEncryptEmail" type="email" placeholder="you@example.com" autoCapitalize="off" disabled />
+          </label>
+          <p className="text-sm text-muted-foreground">
+            HTTPS, the certificate type and the Let&apos;s Encrypt e-mail are saved in classic settings. A panel domain set here always uses HTTPS
+            with a Let&apos;s Encrypt certificate.
+          </p>
           <p className="text-sm text-muted-foreground">
             Point the domain&apos;s DNS record to this server first. The certificate is requested when the domain is first opened.
           </p>
@@ -90,6 +130,30 @@ export function WebServerPage() {
               </a>
             </Button>
             <p className="text-sm text-muted-foreground">Manage certificates, files and cleanup on the classic web server page.</p>
+          </div>
+          <div className="flex flex-col items-start gap-2 rounded-lg border p-4">
+            <Button asChild variant="outline">
+              <a href="/servers/local/terminal">
+                <Terminal className="size-4" /> Terminal
+              </a>
+            </Button>
+            <p className="text-sm text-muted-foreground">Open a terminal in this server.</p>
+          </div>
+          <div className="flex flex-col items-start gap-2 rounded-lg border p-4">
+            <Button asChild variant="outline">
+              <a href="/servers/local/files">
+                <Folder className="size-4" /> Files
+              </a>
+            </Button>
+            <p className="text-sm text-muted-foreground">Browse and edit files on this server.</p>
+          </div>
+          <div className="flex flex-col items-start gap-2 rounded-lg border p-4">
+            <Button asChild variant="outline">
+              <a href="/servers/local/docker">
+                <Blocks className="size-4" /> Docker
+              </a>
+            </Button>
+            <p className="text-sm text-muted-foreground">Containers, images and volumes on this server.</p>
           </div>
         </div>
       </section>

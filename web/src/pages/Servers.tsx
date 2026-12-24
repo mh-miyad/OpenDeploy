@@ -3,6 +3,8 @@ import { Link, useParams } from "@tanstack/react-router";
 import {
   ArrowDownUp,
   Blocks,
+  Boxes,
+  Command,
   Cpu,
   Flame,
   Folder,
@@ -449,16 +451,34 @@ export function ServerDetailPage() {
     ? fmtTime(points[points.length - 1]?.at ?? points[points.length - 1]?.timestamp ?? points[points.length - 1]?.time)
     : "";
 
-  const links: { label: string; href: string; icon: LucideIcon; spa?: boolean }[] = [
-    { label: "Docker", href: `/servers/${id}/docker`, icon: Blocks },
-    { label: "Networks", href: `/servers/${id}/networks`, icon: Network },
-    { label: "Web Server", href: `/servers/${id}/web`, icon: Globe },
-    { label: "Terminal", href: `/servers/${id}/terminal`, icon: Terminal, spa: true },
-    { label: "Files", href: `/servers/${id}/files`, icon: Folder },
-    { label: "Packages", href: `/servers/${id}/packages`, icon: Package },
-    { label: "Firewall", href: `/servers/${id}/firewall`, icon: Flame },
-    { label: "Security", href: `/servers/${id}/security`, icon: ShieldCheck },
-    { label: "Health", href: `/servers/${id}/health`, icon: HeartPulse },
+  const links: {
+    label: string;
+    icon: LucideIcon;
+    to?:
+      | "/servers/$id/docker"
+      | "/servers/$id/files"
+      | "/servers/$id/web"
+      | "/servers/$id/networks"
+      | "/servers/$id/security"
+      | "/servers/$id/health"
+      | "/servers/$id/packages"
+      | "/servers/$id/firewall"
+      | "/servers/$id/nodes"
+      | "/servers/$id/command"
+      | "/servers/$id/terminal";
+    href?: string;
+  }[] = [
+    { label: "Docker", to: "/servers/$id/docker", icon: Blocks },
+    { label: "Networks", to: "/servers/$id/networks", icon: Network },
+    { label: "Web Server", to: "/servers/$id/web", icon: Globe },
+    { label: "Terminal", to: "/servers/$id/terminal", icon: Terminal },
+    { label: "Files", to: "/servers/$id/files", icon: Folder },
+    { label: "Packages", to: "/servers/$id/packages", icon: Package },
+    { label: "Firewall", to: "/servers/$id/firewall", icon: Flame },
+    { label: "Security", to: "/servers/$id/security", icon: ShieldCheck },
+    { label: "Health", to: "/servers/$id/health", icon: HeartPulse },
+    { label: "Nodes", to: "/servers/$id/nodes", icon: Boxes },
+    { label: "Command", to: "/servers/$id/command", icon: Command },
     { label: "Settings", href: `/servers/${id}/settings`, icon: Settings },
   ];
 
@@ -620,8 +640,8 @@ export function ServerDetailPage() {
             const Icon = link.icon;
             return (
               <Button key={link.label} asChild variant="outline" size="sm">
-                {link.spa ? (
-                  <Link to="/servers/$id/terminal" params={{ id }}>
+                {link.to ? (
+                  <Link to={link.to} params={{ id }}>
                     <Icon className="size-4" />
                     {link.label}
                   </Link>

@@ -55,14 +55,14 @@ pub async fn show(
         "Search",
         html! {
             form.filter method="get" {
-                label { "Name, domain or ID" input name="q" type="search" value=(q) autofocus autocapitalize="off"; }
+                label { (ui::icon("search")) input name="q" type="search" placeholder="Search projects and services..." aria-label="Search" value=(q) autofocus autocapitalize="off"; }
                 button { "Search" }
             }
             @if projects.is_empty() && services.is_empty() { p.muted { "Nothing found." } }
             @if cut { p.muted { "Only the first " (SHOWN) " of each kind are shown." } }
             @if !projects.is_empty() {
                 h2 { "Projects" }
-                (ui::table(&["Name", "Description"], html! {
+                (ui::table(&["Project", "Description"], html! {
                     @for r in &projects {
                         tr {
                             td { a href=(format!("/projects/{}", r.get::<&str, _>(0))) { (r.get::<&str, _>(1)) } }
@@ -73,11 +73,11 @@ pub async fn show(
             }
             @if !services.is_empty() {
                 h2 { "Services" }
-                (ui::table(&["Name", "Kind", "Project", "Environment"], html! {
+                (ui::table(&["Service", "Type", "Project", "Environment"], html! {
                     @for r in &services {
                         @let (kind, id): (&str, &str) = (r.get(0), r.get(1));
                         tr {
-                            td { a href=(service_url(kind, id.into())) { (r.get::<&str, _>(2)) } div.muted { (r.get::<&str, _>(3)) } }
+                            td { (ui::icon(match kind { "application" => "globe", "compose" => "layers", _ => "database" })) a href=(service_url(kind, id.into())) { (r.get::<&str, _>(2)) } div.muted { (r.get::<&str, _>(3)) } }
                             td { (kind) }
                             td { (r.get::<&str, _>(4)) }
                             td { (r.get::<&str, _>(5)) }

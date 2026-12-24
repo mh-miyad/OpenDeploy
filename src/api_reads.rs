@@ -575,3 +575,513 @@ pub async fn template(
         "file": file,
     })))
 }
+
+pub async fn job_detail(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    let crate::jobs::Snapshot {
+        title,
+        status,
+        output,
+    } = crate::jobs::load(&app, &actor, &id).await?;
+    let timing = sqlx::query(
+        "select user_email, extract(epoch from created_at)::bigint, extract(epoch from finished_at)::bigint, extract(epoch from coalesce(finished_at, now()) - created_at)::bigint from opendeploy.job where id = $1 and organization_id = $2",
+    )
+    .bind(&id)
+    .bind(&actor.org_id)
+    .fetch_optional(&app.pool)
+    .await?
+    .ok_or(AppError::NotFound)?;
+    let output_tail: String = output
+        .chars()
+        .skip(output.chars().count().saturating_sub(4000))
+        .collect();
+    Ok(Json(json!({
+        "id": id,
+        "title": title,
+        "status": status,
+        "email": timing.get::<String, _>(0),
+        "createdEpoch": timing.get::<i64, _>(1),
+        "finishedEpoch": timing.get::<Option<i64>, _>(2),
+        "durationSeconds": timing.get::<i64, _>(3),
+        "outputTail": output_tail,
+    })))
+}
+
+#[derive(Deserialize, Default)]
+pub struct SearchQuery {
+    #[serde(default)]
+    q: String,
+}
+
+pub async fn search(
+    State(app): State<App>,
+    actor: Actor,
+    Query(q): Query<SearchQuery>,
+) -> AppResult<Json<Value>> {
+    let q = q.q.trim().to_string();
+    if q.is_empty() {
+        return Ok(Json(json!({"projects": [], "services": []})));
+    }
+    let projects = sqlx::query(
+        r#"select "projectId", name, coalesce(description, '') from project
+           where "organizationId" = $1 and ($2::text[] is null or "projectId" = any($2))
+             and position(lower($3) in lower(concat_ws(' ', name, description))) > 0
+           order by name limit 20"#,
+    )
+    .bind(&actor.org_id)
+    .bind(actor.projects())
+    .bind(&q)
+    .fetch_all(&app.pool)
+    .await?;
+    let services = sqlx::query(AssertSqlSafe(format!(
+        r#"select s.kind, s.id, s.name, p.name, e.name
+           from ({SERVICES}) s join environment e using ("environmentId") join project p using ("projectId")
+           where s."organizationId" = $1 and ($2::text[] is null or s.id = any($2))
+             and (position(lower($3) in lower(concat_ws(' ', s.name, s."appName", s.id))) > 0
+               or exists (select 1 from domain d where s.id in (d."applicationId", d."composeId") and position(lower($3) in lower(d.host)) > 0))
+           order by s.name, s.id limit 20"#
+    )))
+    .bind(&actor.org_id)
+    .bind(actor.services())
+    .bind(&q)
+    .fetch_all(&app.pool)
+    .await?;
+    Ok(Json(json!({
+        "projects": projects.iter().map(|r| json!({
+            "id": r.get::<String, _>(0),
+            "name": r.get::<String, _>(1),
+            "description": r.get::<String, _>(2),
+        })).collect::<Vec<_>>(),
+        "services": services.iter().map(|r| json!({
+            "kind": r.get::<String, _>(0),
+            "id": r.get::<String, _>(1),
+            "name": r.get::<String, _>(2),
+            "project": r.get::<String, _>(3),
+            "environment": r.get::<String, _>(4),
+        })).collect::<Vec<_>>(),
+    })))
+}
+
+// docker::rows/field are private and docker::show renders HTML, so its exec + JSON-lines parse is repeated here.
+fn docker_field(row: &Value, name: &str) -> String {
+    row[name].as_str().unwrap_or("").to_string()
+}
+
+async fn docker_list(
+    app: &App,
+    actor: &Actor,
+    id: &str,
+    script: &str,
+) -> AppResult<(String, Vec<Value>)> {
+    let (_, target) = crate::servers::open(app, actor, id).await?;
+    let text = target.root(script).await?.ok()?;
+    let rows = text
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    Ok((text, rows))
+}
+
+pub async fn docker_containers(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    let (raw, rows) = docker_list(
+        &app,
+        &actor,
+        &id,
+        "command -v docker >/dev/null || { echo 'Docker is not installed.' >&2; exit 1; }\ndocker ps -a --format '{{json .}}'",
+    )
+    .await?;
+    if rows.is_empty() && !raw.trim().is_empty() {
+        return Ok(Json(json!({"items": [], "raw": raw})));
+    }
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|c| {
+            let name = docker_field(c, "Names");
+            json!({
+                "id": docker_field(c, "ID"),
+                "name": name.trim_start_matches('/'),
+                "image": docker_field(c, "Image"),
+                "status": docker_field(c, "Status"),
+                "state": docker_field(c, "State"),
+                "createdAt": docker_field(c, "CreatedAt"),
+                "ports": docker_field(c, "Ports"),
+                "raw": c.clone(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({"items": items})))
+}
+
+pub async fn docker_images(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    let (raw, rows) = docker_list(
+        &app,
+        &actor,
+        &id,
+        "command -v docker >/dev/null || { echo 'Docker is not installed.' >&2; exit 1; }\ndocker images --format '{{json .}}'",
+    )
+    .await?;
+    if rows.is_empty() && !raw.trim().is_empty() {
+        return Ok(Json(json!({"items": [], "raw": raw})));
+    }
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|i| {
+            let repository = docker_field(i, "Repository");
+            let tag = docker_field(i, "Tag");
+            let name = if repository == "<none>" || tag == "<none>" {
+                docker_field(i, "ID")
+            } else {
+                format!("{repository}:{tag}")
+            };
+            json!({
+                "id": docker_field(i, "ID"),
+                "name": name.clone(),
+                "image": name,
+                "repository": repository,
+                "tag": tag,
+                "digest": docker_field(i, "Digest"),
+                "size": docker_field(i, "Size"),
+                "createdSince": docker_field(i, "CreatedSince"),
+                "createdAt": docker_field(i, "CreatedAt"),
+                "raw": i.clone(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({"items": items})))
+}
+
+pub async fn docker_volumes(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    let (raw, rows) = docker_list(
+        &app,
+        &actor,
+        &id,
+        "command -v docker >/dev/null || { echo 'Docker is not installed.' >&2; exit 1; }\ndocker volume ls --format '{{json .}}'",
+    )
+    .await?;
+    if rows.is_empty() && !raw.trim().is_empty() {
+        return Ok(Json(json!({"items": [], "raw": raw})));
+    }
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|v| {
+            let name = docker_field(v, "Name");
+            json!({
+                "id": name.clone(),
+                "name": name,
+                "driver": docker_field(v, "Driver"),
+                "scope": docker_field(v, "Scope"),
+                "mountpoint": docker_field(v, "Mountpoint"),
+                "labels": v["Labels"].clone(),
+                "raw": v.clone(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({"items": items})))
+}
+
+pub async fn server_networks(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    crate::servers::open(&app, &actor, &id).await?;
+    let rows: Vec<Value> = sqlx::query_scalar(
+        r#"select to_jsonb(n) from network n where "organizationId" = $1 and coalesce("serverId", 'local') = $2 order by name"#,
+    )
+    .bind(&actor.org_id)
+    .bind(&id)
+    .fetch_all(&app.pool)
+    .await?;
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "id": row["networkId"].clone(),
+                "name": row["name"].clone(),
+                "driver": row["driver"].clone(),
+                "overlay": row["driver"] == "overlay",
+                "internal": row["internal"].clone(),
+                "attachable": row["attachable"].clone(),
+                "enableIPv4": row["enableIPv4"].clone(),
+                "enableIPv6": row["enableIPv6"].clone(),
+                "mtu": row["mtu"].clone(),
+                "ipam": row["ipam"].clone(),
+                "dockerId": row["dockerId"].clone(),
+                "serverId": row["serverId"].clone(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({"items": items})))
+}
+
+pub async fn server_security(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    Ok(Json(crate::checks::json(&app, &actor, &id).await?))
+}
+
+pub async fn server_health(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    let health = crate::health::json(&app, &actor, &id, 24).await?;
+    let num = |v: &Value| v.as_u64().unwrap_or(0);
+    let share = |used: u64, total: u64| (used * 100).checked_div(total).unwrap_or(0);
+    let level = |percent: u64| {
+        if percent >= 90 {
+            "error"
+        } else if percent >= 70 {
+            "warn"
+        } else {
+            "ok"
+        }
+    };
+    let mut items: Vec<Value> = Vec::new();
+    let (mem_used, mem_total) = (
+        num(&health["resources"]["memUsedBytes"]),
+        num(&health["resources"]["memTotalBytes"]),
+    );
+    items.push(json!({
+        "name": "Memory",
+        "status": level(share(mem_used, mem_total)),
+        "detail": format!("{mem_used} of {mem_total} bytes ({}%)", share(mem_used, mem_total)),
+    }));
+    let (disk_used, disk_total) = (
+        num(&health["disk"]["usedBytes"]),
+        num(&health["disk"]["totalBytes"]),
+    );
+    items.push(json!({
+        "name": "Disk",
+        "status": level(share(disk_used, disk_total)),
+        "detail": format!("{disk_used} of {disk_total} bytes ({}%)", share(disk_used, disk_total)),
+    }));
+    let reserved = num(&health["reservation"]["memoryReservedBytes"]);
+    items.push(json!({
+        "name": "Memory reserved by services",
+        "status": level(share(reserved, mem_total)),
+        "detail": format!("{reserved} of {mem_total} bytes ({}%)", share(reserved, mem_total)),
+    }));
+    let (watchers, most) = (
+        num(&health["inotify"]["currentInstances"]),
+        num(&health["inotify"]["maxInstances"]),
+    );
+    let errors: Vec<&str> = health["daemonErrors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let watch_problem = share(watchers, most) >= 70
+        || errors.iter().any(|e| {
+            let e = e.to_lowercase();
+            e.contains("inotify") || e.contains("too many open")
+        });
+    items.push(json!({
+        "name": "File watchers",
+        "status": if watch_problem { "error" } else { level(share(watchers, most)) },
+        "detail": format!("{watchers} open on the whole server, {most} allowed for each user, {} watched files", num(&health["inotify"]["maxWatches"])),
+    }));
+    for n in health["dockerNetworks"]["usage"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let used = num(&n["containersInUse"]);
+        let subnet = n["subnet"].as_str().unwrap_or("");
+        let driver = n["driver"].as_str().unwrap_or("");
+        let detail = match (n["capacity"].as_u64(), n["percentUsed"].as_u64()) {
+            (Some(capacity), Some(percent)) => {
+                format!("{used} of {capacity} addresses ({percent}%) in {subnet} ({driver})")
+            }
+            (Some(capacity), None) => {
+                format!("{used} of {capacity} addresses in {subnet} ({driver})")
+            }
+            _ => format!("{used} addresses in {subnet} ({driver})"),
+        };
+        items.push(json!({
+            "name": n["name"].as_str().unwrap_or(""),
+            "status": n["percentUsed"].as_u64().map_or("unknown", level),
+            "detail": detail,
+        }));
+    }
+    if errors.is_empty() {
+        items.push(json!({
+            "name": "Docker daemon errors",
+            "status": "ok",
+            "detail": "Nothing found about memory, disk, addresses or open files in the last 24 hours.",
+        }));
+    } else {
+        items.push(json!({
+            "name": "Docker daemon errors",
+            "status": "error",
+            "detail": errors.join("\n"),
+        }));
+    }
+    Ok(Json(json!({"items": items})))
+}
+
+#[derive(Deserialize, Default)]
+pub struct ServerFilesQuery {
+    #[serde(default)]
+    path: String,
+}
+
+// files::Place/inspect/entries are private, so its path normalisation, stat format and record parsing are repeated here for the server itself.
+pub async fn server_files(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+    Query(q): Query<ServerFilesQuery>,
+) -> AppResult<Json<Value>> {
+    let (_, target) = crate::servers::open(&app, &actor, &id).await?;
+    if q.path.contains('\0') || q.path.len() > 4096 {
+        return crate::error::bad("That path is not valid.");
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in q.path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    let path = format!("/{}", parts.join("/"));
+    let script = format!(
+        "p={}\n[ -d \"$p\" ] || {{ echo 'This is not a folder.' >&2; exit 1; }}\ncd \"$p\" && find . -mindepth 1 -maxdepth 1 -exec stat -c '\x1e%f|%s|%a|%U:%G|%Y|%n' {{}} + 2>/dev/null || :",
+        crate::util::quote(&path)
+    );
+    let text = target.root(&script).await?.ok()?;
+    const FOLDER: u32 = 0o040000;
+    let mut entries: Vec<(String, bool, u64, i64)> = Vec::new();
+    for record in text.split('\x1e').skip(1) {
+        let mut fields = record.strip_suffix('\n').unwrap_or(record).splitn(6, '|');
+        let Some(kind) = fields.next().and_then(|k| u32::from_str_radix(k, 16).ok()) else {
+            continue;
+        };
+        let Some(size) = fields.next().and_then(|s| s.parse().ok()) else {
+            continue;
+        };
+        let _ = fields.next();
+        let _ = fields.next();
+        let Some(modified) = fields.next().and_then(|s| s.parse().ok()) else {
+            continue;
+        };
+        let Some(name) = fields.next() else {
+            continue;
+        };
+        entries.push((
+            name.trim_start_matches("./").to_string(),
+            (kind & 0o170000) == FOLDER,
+            size,
+            modified,
+        ));
+    }
+    entries.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+    let entries: Vec<Value> = entries
+        .into_iter()
+        .map(|(name, is_dir, size, modified)| {
+            json!({"name": name, "isDir": is_dir, "size": size, "modified": modified})
+        })
+        .collect();
+    Ok(Json(json!({"path": path, "entries": entries})))
+}
+
+pub async fn service_previews(
+    State(app): State<App>,
+    actor: Actor,
+    Path((kind, id)): Path<(String, String)>,
+) -> AppResult<Json<Value>> {
+    if service_table(&kind)? != "application" {
+        return Err(AppError::NotFound);
+    }
+    let _loaded = crate::swarm::load(&app, &actor, "application", &id).await?;
+    let rows = sqlx::query(
+        r#"select p."previewDeploymentId", p."pullRequestNumber", p."pullRequestTitle", p."pullRequestURL", p.branch,
+             p."previewStatus"::text, left(p."createdAt", 16), to_jsonb(d)
+           from preview_deployments p left join domain d on d."domainId" = p."domainId"
+           where p."applicationId" = $1 order by p."createdAt" desc"#,
+    )
+    .bind(&id)
+    .fetch_all(&app.pool)
+    .await?;
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|p| {
+            let domain = p.get::<Option<Value>, _>(7).unwrap_or_default();
+            let scheme = if domain["https"] == true {
+                "https"
+            } else {
+                "http"
+            };
+            let url = format!(
+                "{scheme}://{}{}",
+                domain["host"].as_str().unwrap_or(""),
+                domain["path"].as_str().unwrap_or("/")
+            );
+            json!({
+                "id": p.get::<String, _>(0),
+                "pullRequestNumber": p.get::<String, _>(1),
+                "pullRequestTitle": p.get::<String, _>(2),
+                "pullRequestURL": p.get::<String, _>(3),
+                "branch": p.get::<String, _>(4),
+                "status": p.get::<String, _>(5),
+                "createdAt": p.get::<String, _>(6),
+                "url": url,
+                "domain": domain,
+            })
+        })
+        .collect();
+    Ok(Json(json!({"items": items})))
+}
+
+pub async fn service_patches(
+    State(app): State<App>,
+    actor: Actor,
+    Path((kind, id)): Path<(String, String)>,
+) -> AppResult<Json<Value>> {
+    let table = service_table(&kind)?;
+    if !matches!(table, "application" | "compose") {
+        return Err(AppError::NotFound);
+    }
+    let _loaded = crate::swarm::load(&app, &actor, table, &id).await?;
+    let rows = sqlx::query(AssertSqlSafe(format!(
+        r#"select "patchId", "filePath", enabled from patch where "{table}Id" = $1 order by "filePath""#
+    )))
+    .bind(&id)
+    .fetch_all(&app.pool)
+    .await?;
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.get::<String, _>(0),
+                "file": r.get::<String, _>(1),
+                "enabled": r.get::<bool, _>(2),
+            })
+        })
+        .collect();
+    Ok(Json(json!({"items": items})))
+}

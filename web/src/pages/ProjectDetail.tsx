@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import { Box, ChevronDown, Database, Globe, Layers, Loader2, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
@@ -41,9 +41,9 @@ const dotClass: Record<string, string> = {
 };
 
 function serviceUrl(s: Service) {
-  if (s.kind === "application") return `/applications/${s.id}`;
-  if (s.kind === "compose") return `/compose/${s.id}`;
-  return `/databases/${s.kind}/${s.id}`;
+  if (s.kind === "application") return `/services/application/${s.id}`;
+  if (s.kind === "compose") return `/services/compose/${s.id}`;
+  return `/services/database/${s.kind}/${s.id}`;
 }
 
 function KindIcon({ kind, domain }: { kind: string; domain: string }) {
@@ -218,9 +218,9 @@ export function ProjectDetailPage() {
         ) : (
           <div className="flex flex-col gap-3">
             {services.map((s) => (
-              <a
+              <Link
                 key={s.id}
-                href={serviceUrl(s)}
+                to={serviceUrl(s) as any}
                 className="group relative flex items-center gap-3 rounded-xl border p-5 transition-colors hover:bg-muted/40"
               >
                 <span
@@ -240,7 +240,7 @@ export function ProjectDetailPage() {
                   <span className="text-sm text-muted-foreground">Created {relative(s.createdEpoch)}</span>
                 </span>
                 <KindIcon kind={s.kind} domain={s.domain} />
-              </a>
+              </Link>
             ))}
           </div>
         )}

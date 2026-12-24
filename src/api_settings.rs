@@ -2,12 +2,14 @@
 //! Credential columns the pages only ever show masked (passwords, tokens, keys) are left out.
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, Query, State};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, Row};
 
 use crate::App;
 use crate::access::Actor;
+use crate::auth::Session;
 use crate::error::{AppError, AppResult};
 use crate::runs::SERVICES;
 
@@ -317,5 +319,148 @@ pub async fn list_schedules(State(app): State<App>, actor: Actor) -> AppResult<J
     .bind(actor.services())
     .fetch_one(&app.pool)
     .await?;
+    Ok(Json(json!({"items": items})))
+}
+
+pub async fn list_organizations(State(app): State<App>, actor: Actor) -> AppResult<Json<Value>> {
+    let items: Value = sqlx::query_scalar(
+        r#"select coalesce(jsonb_agg(to_jsonb(r) order by "createdAt"), '[]') from (
+             select o.id, o.name, m.role, coalesce(m.is_default, false) as "isDefault",
+               o.id = $2 as "isActive", o.created_at as "createdAt",
+               (select count(*) from member mm where mm.organization_id = o.id) as members,
+               (select count(*) from server s where s."organizationId" = o.id) as servers,
+               (select count(*) from project p where p."organizationId" = o.id) as projects,
+               coalesce(o.logo, '') <> '' as "hasLogo"
+             from organization o join member m on m.organization_id = o.id
+             where m.user_id = $1 order by o.created_at) r"#,
+    )
+    .bind(&actor.id)
+    .bind(&actor.org_id)
+    .fetch_one(&app.pool)
+    .await?;
+    Ok(Json(json!({"items": items})))
+}
+
+pub async fn list_api_keys(State(app): State<App>, actor: Actor) -> AppResult<Json<Value>> {
+    let items: Value = sqlx::query_scalar(
+        r#"select coalesce(jsonb_agg(to_jsonb(r)), '[]') from (
+             select k.id, coalesce(k.name, '') as name, coalesce(k.start, '') as prefix,
+               coalesce(k.start, '') as start, coalesce(k.enabled, true) as enabled,
+               k.created_at as "createdAt", k.expires_at as "expiresAt",
+               k.last_request as "lastUsedAt",
+               coalesce(k.expires_at <= now() at time zone 'utc', false) as expired
+             from apikey k where k.reference_id = $1
+               and case when k.metadata like '{%' then k.metadata::jsonb ->> 'organizationId' end = $2
+             order by k.created_at desc) r"#,
+    )
+    .bind(&actor.id)
+    .bind(&actor.org_id)
+    .fetch_one(&app.pool)
+    .await?;
+    Ok(Json(json!({"items": items})))
+}
+
+pub async fn invitation_info(
+    State(app): State<App>,
+    Path(token): Path<String>,
+    session: Result<Session, AppError>,
+) -> AppResult<Json<Value>> {
+    let row = sqlx::query(
+        r#"select i.email, o.name,
+             exists (select 1 from "user" u where lower(u.email) = i.email),
+             coalesce(not (i.status = 'pending' and i.expires_at > now() at time zone 'utc'), true)
+           from invitation i join organization o on o.id = i.organization_id
+           where i.id = $1"#,
+    )
+    .bind(&token)
+    .fetch_optional(&app.pool)
+    .await?
+    .ok_or(AppError::NotFound)?;
+    let email: String = row.get(0);
+    let signed_in = session
+        .ok()
+        .is_some_and(|s| s.email.to_lowercase() == email.to_lowercase());
+    Ok(Json(json!({
+        "email": email,
+        "organization": row.get::<String, _>(1),
+        "hasAccount": row.get::<bool, _>(2),
+        "expired": row.get::<bool, _>(3),
+        "signedIn": signed_in,
+    })))
+}
+
+pub async fn backup_files(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    let found = crate::backups::stored(&app, &actor, &id).await?;
+    let items: Vec<Value> = found
+        .into_iter()
+        .map(|(time, size, name)| {
+            let modified = time.clone();
+            json!({"name": name, "size": size, "modified": time, "modifiedAt": modified})
+        })
+        .collect();
+    Ok(Json(json!({"items": items})))
+}
+
+pub async fn vault_names(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    require_admin(&actor)?;
+    let (vault, names) = crate::vaults::names_json(&app, &actor.org_id, &id).await?;
+    Ok(Json(
+        json!({"vault": vault, "names": names, "items": names}),
+    ))
+}
+
+pub async fn volume_backup_files(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    let found = crate::volumes::stored_files(&app, &actor, &id).await?;
+    let items: Vec<Value> = found
+        .into_iter()
+        .map(|(time, size, name)| {
+            json!({"name": name, "size": size, "modified": time, "modifiedAt": time})
+        })
+        .collect();
+    Ok(Json(json!({"items": items})))
+}
+
+#[derive(Deserialize)]
+struct ZoneQuery {
+    #[serde(default)]
+    zone: String,
+}
+
+fn dns_input(zone: &str) -> AppResult<crate::api::Input> {
+    serde_json::from_value(json!({"zoneId": zone}))
+        .map_err(|_| AppError::BadRequest("The zone is not valid.".into()))
+}
+
+pub async fn dns_zones(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+) -> AppResult<Json<Value>> {
+    require_admin(&actor)?;
+    let items = crate::dns::api::run(app, actor, "listZones", id, dns_input("")?).await?;
+    Ok(Json(json!({"items": items})))
+}
+
+pub async fn dns_records(
+    State(app): State<App>,
+    actor: Actor,
+    Path(id): Path<String>,
+    Query(query): Query<ZoneQuery>,
+) -> AppResult<Json<Value>> {
+    require_admin(&actor)?;
+    let items =
+        crate::dns::api::run(app, actor, "listRecords", id, dns_input(&query.zone)?).await?;
     Ok(Json(json!({"items": items})))
 }
