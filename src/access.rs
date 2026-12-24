@@ -279,7 +279,26 @@ fn permits(l: &Limits, reads: bool, route: &str, id: &str, in_container: bool) -
         "backups" | "volume-backups" | "schedules" => true,
         "ssh-keys" => l.ssh_keys,
         "git-accounts" => l.git,
-        "api" => l.git && rest.starts_with("providers/"),
+        "api" => {
+            (reads
+                && (matches!(
+                    rest,
+                    "projects"
+                        | "projects/{id}"
+                        | "me"
+                        | "server-time"
+                        | "jobs"
+                        | "overview"
+                        | "services/{kind}/{id}"
+                        | "servers"
+                        | "servers/{id}"
+                        | "monitoring/server/{id}"
+                        | "monitoring/service/{kind}/{id}"
+                        | "templates"
+                        | "templates/{id}"
+                ) || rest.starts_with("settings/")))
+                || (l.git && rest.starts_with("providers/"))
+        }
         "servers" => {
             let docker = rest == "{id}/docker" || rest.starts_with("{id}/docker/");
             let terminal = matches!(rest, "{id}/terminal" | "{id}/terminal/connect");

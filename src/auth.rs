@@ -346,9 +346,9 @@ pub async fn setup_form(
         return Ok(Redirect::to("/login").into_response());
     }
     Ok(ui::bare_page(
-        "Create the owner account",
+        "Setup the server",
         html! {
-            p.muted { "Create the first account for this OpenDeploy workspace. This person becomes its owner." }
+            p.muted { "Enter your email and password to setup the server" }
             form method="post" action="/setup" {
                 @if query.token.is_empty() {
                     label { "Setup token" input name="setup_token" type="password" required autocomplete="off"; }
@@ -356,11 +356,11 @@ pub async fn setup_form(
                 } @else {
                     input type="hidden" name="setup_token" value=(query.token);
                 }
-                label { "Name" input name="name" required autocomplete="name"; }
-                label { "Email" input name="email" type="email" required autocomplete="username"; }
-                label { "Password" input name="password" type="password" required minlength="8" autocomplete="new-password"; }
-                label { "Confirm password" input name="confirm_password" type="password" required minlength="8" autocomplete="new-password"; }
-                button { "Create account" }
+                label { "First Name" input name="name" required autocomplete="name" placeholder="John"; }
+                label { "Email" input name="email" type="email" required autocomplete="username" placeholder="email@dokploy.com"; }
+                label { "Password" input name="password" type="password" required minlength="8" autocomplete="new-password" placeholder="Password"; }
+                label { "Confirm password" input name="confirm_password" type="password" required minlength="8" autocomplete="new-password" placeholder="Password"; }
+                button { "Register" }
             }
         },
     )
@@ -466,18 +466,17 @@ fn login_page(error: Option<&str>, invitation: &str) -> maud::Html {
     ui::bare_page(
         "Sign in",
         html! {
-            p.muted { "Sign in to your OpenDeploy workspace to continue." }
+            p.muted { "Enter your email and password to sign in" }
             @if let Some(e) = error { p.error role="alert" { (e) } }
             form method="post" action="/login" {
                 @if !invitation.is_empty() { input type="hidden" name="invitation" value=(invitation); }
-                label { "Email" input name="email" type="email" required autocomplete="username"; }
-                label { "Password" input name="password" type="password" required autocomplete="current-password"; }
-                button { "Sign in" }
+                label { "Email" input name="email" type="email" required autocomplete="username" placeholder="john@example.com"; }
+                label { "Password" input name="password" type="password" required autocomplete="current-password" placeholder="Enter your password"; }
+                button { "Login" }
             }
-            div.auth-divider hidden aria-hidden="true" { hr; span { "or" } hr; }
             form method="post" action="/login/passkey/start" data-passkey="use" data-invitation=(invitation) hidden {
                 p.error role="alert" hidden {}
-                button { "Sign in with a passkey" }
+                button { (ui::icon("fingerprint")) "Sign in with Passkey" }
             }
             @if !invitation.is_empty() {
                 p { a href=(format!("/invitation?token={invitation}")) { "Back to your invitation" } }

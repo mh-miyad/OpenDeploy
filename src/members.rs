@@ -557,7 +557,7 @@ pub async fn invitation(
         .ok()
         .is_some_and(|s| s.email.to_lowercase() == i.email);
     Ok(ui::bare_page(
-        &format!("Join {}", i.organization),
+        "Invitation",
         html! {
             @if signed_in {
                 form method="post" action="/invitation/accept" { (token) button { "Join" } }
@@ -565,13 +565,14 @@ pub async fn invitation(
                 p { "Sign in as " strong { (i.email) } " to join." }
                 p { a href=(format!("/login?invitation={}", q.token)) { "Sign in" } }
             } @else {
+                p.muted { "Fill the form below to create your account" }
                 form method="post" action="/invitation" {
                     (token)
-                    label { "Email" input type="email" value=(i.email) readonly autocomplete="username"; }
-                    label { "Name" input name="name" required maxlength="100" autocomplete="name"; }
-                    label { "Password" input name="password" type="password" required minlength="8" autocomplete="new-password"; }
-                    label { "Confirm password" input name="confirm_password" type="password" required minlength="8" autocomplete="new-password"; }
-                    button { "Create account" }
+                    label { "Email" input type="email" value=(i.email) readonly autocomplete="username" placeholder="Email"; }
+                    label { "First Name" input name="name" required maxlength="100" autocomplete="name" placeholder="John"; }
+                    label { "Password" input name="password" type="password" required minlength="8" autocomplete="new-password" placeholder="Password"; }
+                    label { "Confirm password" input name="confirm_password" type="password" required minlength="8" autocomplete="new-password" placeholder="Confirm Password"; }
+                    button { "Register" }
                 }
             }
         },

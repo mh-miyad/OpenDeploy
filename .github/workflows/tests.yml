@@ -26,6 +26,12 @@ jobs:
           cargo +stable fmt --check
           bash -n install.sh
           bash -n tests/quick-connect.sh
+      - uses: oven-sh/setup-bun@v2
+      - name: Build web UI
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
       - run: cargo +stable test --locked
       - name: Exercise the SSH lifecycle against a disposable localhost container
         run: bash tests/quick-connect.sh

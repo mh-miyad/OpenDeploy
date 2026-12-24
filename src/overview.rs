@@ -70,7 +70,7 @@ fn relative(epoch: i64) -> String {
 fn services_sql() -> String {
     format!(
         r#"with svc as ({SERVICES}), statuses as ({STATUSES})
-           select svc.kind as type, svc.id, svc.name, p."projectId", p.name as "projectName", e.name as "environmentName",
+           select * from (select svc.kind as type, svc.id, svc.name, p."projectId", p.name as "projectName", e.name as "environmentName",
              coalesce(s.name, 'This server') as "serverName", coalesce(t.status, '') as status,
              (select left(max(d."createdAt"), 16) from deployment d where d."applicationId" = svc.id or d."composeId" = svc.id) as "deployedAt",
              extract(epoch from (select min(x.created) from (
@@ -91,10 +91,11 @@ fn services_sql() -> String {
              and ($5 = '' or svc.kind = $5 or ($5 = 'database' and svc.kind not in ('application', 'compose')))
              and ($6 = '' or coalesce(t.status, '') = $6 or ($6 = 'idle' and coalesce(t.status, '') = ''))
              and ($7 = '' or coalesce(s.name, 'This server') = $7)
-           order by case when $8 = 'name' then lower(svc.name) end asc nulls last,
+           ) ranked
+           order by case when $8 = 'name' then lower(name) end asc nulls last,
              case when $8 = 'created' then "createdEpoch" end desc nulls last,
              case when $8 = 'recent' then "deployedAt" end desc nulls last,
-             lower(svc.name)"#
+             lower(name)"#
     )
 }
 

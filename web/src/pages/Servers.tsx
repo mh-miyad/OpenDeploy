@@ -1,0 +1,641 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link, useParams } from "@tanstack/react-router";
+import {
+  ArrowDownUp,
+  Blocks,
+  Cpu,
+  Flame,
+  Folder,
+  Globe,
+  HardDrive,
+  HeartPulse,
+  Loader2,
+  MemoryStick,
+  Network,
+  Package,
+  Server,
+  Settings,
+  ShieldCheck,
+  Terminal,
+  type LucideIcon,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { PageFrame } from "@/components/layout/AppShell";
+import { StatCard, StatusDot } from "@/components/shared";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { apiGet } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+interface ServerLoad {
+  cpu: number | null;
+  memory: number | null;
+  disk: number | null;
+  received: number | null;
+  sent: number | null;
+}
+
+interface ServerSummary {
+  id: string;
+  name: string;
+  address: string;
+  local: boolean;
+  load: ServerLoad | null;
+}
+
+function num(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function pick(source: any, keys: string[]): number | null {
+  for (const key of keys) {
+    const value = num(source?.[key]);
+    if (value !== null) return value;
+  }
+  return null;
+}
+
+function clampPercent(value: number): number {
+  return Math.min(100, Math.max(0, value));
+}
+
+function fmtPercent(value: number | null): string {
+  return value === null ? "—" : `${Math.round(clampPercent(value))}%`;
+}
+
+function fmtRate(value: number | null): string {
+  if (value === null || value < 0) return "—";
+  const units = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"];
+  let unit = 0;
+  let current = value;
+  while (current >= 1024 && unit < units.length - 1) {
+    current /= 1024;
+    unit += 1;
+  }
+  return `${current >= 100 || unit === 0 ? Math.round(current) : current.toFixed(1)} ${units[unit]}`;
+}
+
+function normalizeServer(raw: any): ServerSummary {
+  const load = raw?.load ?? null;
+  return {
+    id: String(raw?.id ?? raw?.serverId ?? ""),
+    name: String(raw?.name ?? "Server"),
+    address: String(raw?.address ?? raw?.ipAddress ?? ""),
+    local: Boolean(raw?.local ?? raw?.isLocal),
+    load: load
+      ? {
+          cpu: pick(load, ["cpu", "cpuPercent"]),
+          memory: pick(load, ["memory", "memoryPercent"]),
+          disk: pick(load, ["disk", "diskPercent"]),
+          received: pick(load, ["received", "receivedPerSecond"]),
+          sent: pick(load, ["sent", "sentPerSecond"]),
+        }
+      : null,
+  };
+}
+
+function normalizeServers(data: any): ServerSummary[] {
+  const rows = Array.isArray(data) ? data : (data?.servers ?? data?.data ?? []);
+  if (!Array.isArray(rows)) return [];
+  return rows.map(normalizeServer).filter((s) => s.id);
+}
+
+function normalizePoints(data: any): any[] {
+  const rows = Array.isArray(data)
+    ? data
+    : (data?.points ?? data?.monitoring ?? data?.data ?? data?.series ?? []);
+  return Array.isArray(rows) ? rows : [];
+}
+
+function latestValue(points: any[], keys: string[]): number | null {
+  for (let i = points.length - 1; i >= 0; i -= 1) {
+    const value = pick(points[i], keys);
+    if (value !== null) return value;
+  }
+  return null;
+}
+
+function bucketize(
+  points: any[],
+  pickValue: (point: any) => number | null,
+  maxBuckets = 120,
+): (number | null)[] {
+  if (points.length <= maxBuckets) return points.map(pickValue);
+  const out: (number | null)[] = [];
+  const size = Math.ceil(points.length / maxBuckets);
+  for (let i = 0; i < points.length; i += size) {
+    const values = points
+      .slice(i, i + size)
+      .map(pickValue)
+      .filter((v): v is number => v !== null);
+    out.push(values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : null);
+  }
+  return out;
+}
+
+function fmtTime(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "";
+  const numeric = num(value);
+  const date =
+    numeric !== null ? new Date(numeric > 1e11 ? numeric : numeric * 1000) : new Date(String(value));
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+}
+
+function ProgressBar({ value }: { value: number | null }) {
+  return (
+    <div
+      className="h-1.5 w-full overflow-hidden rounded bg-muted"
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={value === null ? undefined : Math.round(clampPercent(value))}
+    >
+      <div
+        className="h-full rounded bg-primary"
+        style={{ width: `${value === null ? 0 : clampPercent(value)}%` }}
+      />
+    </div>
+  );
+}
+
+interface ChartSeries {
+  label: string;
+  values: (number | null)[];
+  strokeClass: string;
+  dotClass: string;
+}
+
+function seriesPath(values: (number | null)[], max: number): string {
+  const height = 120;
+  const pad = 6;
+  let d = "";
+  let pen = false;
+  values.forEach((value, i) => {
+    if (value === null) {
+      pen = false;
+      return;
+    }
+    const x = values.length === 1 ? 300 : (i / (values.length - 1)) * 600;
+    const ratio = max > 0 ? Math.min(1, Math.max(0, value / max)) : 0;
+    const y = height - pad - ratio * (height - pad * 2);
+    d += `${pen ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
+    pen = true;
+  });
+  return d;
+}
+
+function ChartCard({
+  title,
+  description,
+  series,
+  max,
+}: {
+  title: string;
+  description: string;
+  series: ChartSeries[];
+  max?: number;
+}) {
+  const computedMax =
+    max ??
+    Math.max(
+      1,
+      ...series.flatMap((s) => s.values.filter((v): v is number => v !== null)),
+    );
+  const hasData = series.some((s) => s.values.some((v) => v !== null));
+  const gridFractions = [0, 0.25, 0.5, 0.75, 1];
+
+  return (
+    <div className="rounded-xl border bg-transparent p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-medium">{title}</h3>
+        <p className="text-xs text-muted-foreground">{description}</p>
+      </div>
+      {!hasData ? (
+        <div className="mt-4 flex h-32 items-center justify-center text-sm text-muted-foreground">
+          No data for this range yet.
+        </div>
+      ) : (
+        <>
+          <svg
+            viewBox="0 0 600 120"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label={title}
+            className="mt-4 h-32 w-full"
+          >
+            {gridFractions.map((fraction) => {
+              const y = 114 - fraction * 108;
+              return (
+                <line
+                  key={fraction}
+                  x1={0}
+                  x2={600}
+                  y1={y}
+                  y2={y}
+                  stroke="currentColor"
+                  strokeWidth={1}
+                  opacity={0.15}
+                  className="text-muted-foreground"
+                />
+              );
+            })}
+            {series.map((s) => (
+              <path
+                key={s.label}
+                d={seriesPath(s.values, computedMax)}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+                className={s.strokeClass}
+              />
+            ))}
+          </svg>
+          {series.length > 1 && (
+            <div className="mt-3 flex flex-wrap gap-4 text-xs text-muted-foreground">
+              {series.map((s) => (
+                <span key={s.label} className="inline-flex items-center gap-1.5">
+                  <span className={cn("size-2 rounded-full", s.dotClass)} aria-hidden />
+                  {s.label}
+                </span>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function StatLabel({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <Icon className="size-3.5" aria-hidden />
+      {children}
+    </span>
+  );
+}
+
+export function ServersPage() {
+  const { data, isPending, isError } = useQuery({
+    queryKey: ["servers"],
+    queryFn: () => apiGet("/api/servers"),
+  });
+  const servers = normalizeServers(data);
+
+  return (
+    <PageFrame>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-semibold">
+            <Server className="size-6 self-center text-muted-foreground" />
+            Remote Servers
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Add servers to deploy your applications remotely.
+          </p>
+        </div>
+        <Button asChild>
+          <a href="/servers#new">+ Add Server</a>
+        </Button>
+      </div>
+
+      <div className="flex min-h-[60vh] flex-col gap-4 border-t pt-8">
+        {isPending ? (
+          <div className="flex min-h-[50vh] items-center justify-center gap-2 text-sm text-muted-foreground">
+            <span>Loading...</span>
+            <Loader2 className="size-4 animate-spin" />
+          </div>
+        ) : isError ? (
+          <div className="flex min-h-[50vh] items-center justify-center text-sm text-muted-foreground">
+            Could not load servers.
+          </div>
+        ) : servers.length === 0 ? (
+          <div className="flex min-h-[50vh] flex-col items-center justify-center gap-4">
+            <Server className="size-8 self-center text-muted-foreground" />
+            <span className="text-center font-medium text-muted-foreground">
+              No servers yet. Add a server to deploy your applications remotely.
+            </span>
+          </div>
+        ) : (
+          <div className="grid w-full grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-5">
+            {servers.map((server) => (
+              <div
+                key={server.id}
+                className="relative flex h-full w-full flex-col rounded-xl border bg-transparent p-5"
+              >
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <StatusDot status={server.load ? "done" : "idle"} />
+                    <Link
+                      to="/servers/$id"
+                      params={{ id: server.id }}
+                      className="truncate text-base leading-none font-medium hover:underline"
+                    >
+                      {server.name}
+                    </Link>
+                    {server.local && (
+                      <Badge variant="outline" className="shrink-0">
+                        This server
+                      </Badge>
+                    )}
+                  </span>
+                  {server.address && (
+                    <span className="truncate text-sm text-muted-foreground">{server.address}</span>
+                  )}
+                </div>
+                {server.load ? (
+                  <div className="mt-auto flex flex-wrap gap-x-4 gap-y-1 pt-6 text-xs text-muted-foreground">
+                    <span>
+                      CPU <span className="font-medium text-foreground">{fmtPercent(server.load.cpu)}</span>
+                    </span>
+                    <span>
+                      Memory{" "}
+                      <span className="font-medium text-foreground">{fmtPercent(server.load.memory)}</span>
+                    </span>
+                    <span>
+                      Disk <span className="font-medium text-foreground">{fmtPercent(server.load.disk)}</span>
+                    </span>
+                  </div>
+                ) : (
+                  <div className="mt-auto pt-6 text-xs text-muted-foreground">Load unavailable</div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </PageFrame>
+  );
+}
+
+const RANGES = [
+  { label: "1 hour", hours: 1 },
+  { label: "12 hours", hours: 12 },
+  { label: "24 hours", hours: 24 },
+  { label: "7 days", hours: 168 },
+  { label: "30 days", hours: 720 },
+];
+
+export function ServerDetailPage() {
+  const { id } = useParams({ from: "/servers/$id" });
+  const [hours, setHours] = useState(24);
+
+  const serverQuery = useQuery({
+    queryKey: ["server", id],
+    queryFn: () => apiGet(`/api/servers/${encodeURIComponent(id)}`),
+  });
+  const monitorQuery = useQuery({
+    queryKey: ["server-monitoring", id, hours],
+    queryFn: () => apiGet(`/api/monitoring/server/${encodeURIComponent(id)}?hours=${hours}`),
+  });
+
+  if (serverQuery.isPending) {
+    return (
+      <PageFrame>
+        <div className="flex min-h-[50vh] items-center justify-center gap-2 text-sm text-muted-foreground">
+          <span>Loading...</span>
+          <Loader2 className="size-4 animate-spin" />
+        </div>
+      </PageFrame>
+    );
+  }
+
+  if (serverQuery.isError || !serverQuery.data) {
+    return (
+      <PageFrame>
+        <div className="flex min-h-[50vh] items-center justify-center text-sm text-muted-foreground">
+          Could not load this server.
+        </div>
+      </PageFrame>
+    );
+  }
+
+  const rawServer: any = (serverQuery.data as any)?.server ?? serverQuery.data;
+  const server = normalizeServer(rawServer);
+  const load = server.load;
+  const points = normalizePoints(monitorQuery.data);
+
+  const cpu = load?.cpu ?? latestValue(points, ["cpu", "cpuPercent"]);
+  const memory = load?.memory ?? latestValue(points, ["memory", "memoryPercent"]);
+  const disk = load?.disk ?? latestValue(points, ["disk", "diskPercent"]);
+  const received =
+    latestValue(points, ["receivedPerSecond", "received"]) ?? load?.received ?? null;
+  const sent = latestValue(points, ["sentPerSecond", "sent"]) ?? load?.sent ?? null;
+
+  const facts =
+    rawServer?.facts && typeof rawServer.facts === "object" && !Array.isArray(rawServer.facts)
+      ? Object.entries(rawServer.facts).filter(([, v]) =>
+          ["string", "number", "boolean"].includes(typeof v),
+        )
+      : [];
+
+  const firstTime = points.length ? fmtTime(points[0]?.at ?? points[0]?.timestamp ?? points[0]?.time) : "";
+  const lastTime = points.length
+    ? fmtTime(points[points.length - 1]?.at ?? points[points.length - 1]?.timestamp ?? points[points.length - 1]?.time)
+    : "";
+
+  const links: { label: string; href: string; icon: LucideIcon; spa?: boolean }[] = [
+    { label: "Docker", href: `/servers/${id}/docker`, icon: Blocks },
+    { label: "Networks", href: `/servers/${id}/networks`, icon: Network },
+    { label: "Web Server", href: `/servers/${id}/web`, icon: Globe },
+    { label: "Terminal", href: `/servers/${id}/terminal`, icon: Terminal, spa: true },
+    { label: "Files", href: `/servers/${id}/files`, icon: Folder },
+    { label: "Packages", href: `/servers/${id}/packages`, icon: Package },
+    { label: "Firewall", href: `/servers/${id}/firewall`, icon: Flame },
+    { label: "Security", href: `/servers/${id}/security`, icon: ShieldCheck },
+    { label: "Health", href: `/servers/${id}/health`, icon: HeartPulse },
+    { label: "Settings", href: `/servers/${id}/settings`, icon: Settings },
+  ];
+
+  return (
+    <PageFrame>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-semibold">
+            <StatusDot status={load ? "done" : "idle"} />
+            <Server className="size-6 self-center text-muted-foreground" />
+            <span className="truncate">{server.name}</span>
+            {server.local && (
+              <Badge variant="outline" className="shrink-0">
+                This server
+              </Badge>
+            )}
+          </h1>
+          {server.address && <p className="mt-1 text-sm text-muted-foreground">{server.address}</p>}
+        </div>
+        <Button asChild variant="outline">
+          <Link to="/servers">Remote Servers</Link>
+        </Button>
+      </div>
+
+      <div className="flex flex-col gap-6 border-t pt-6">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label={
+              <StatLabel icon={Cpu}>CPU</StatLabel>
+            }
+            value={fmtPercent(cpu)}
+            delta={<ProgressBar value={cpu} />}
+          />
+          <StatCard
+            label={<StatLabel icon={MemoryStick}>Memory</StatLabel>}
+            value={fmtPercent(memory)}
+            delta={<ProgressBar value={memory} />}
+          />
+          <StatCard
+            label={<StatLabel icon={HardDrive}>Disk</StatLabel>}
+            value={fmtPercent(disk)}
+            delta={<ProgressBar value={disk} />}
+          />
+          <StatCard
+            label={<StatLabel icon={ArrowDownUp}>Network</StatLabel>}
+            value={fmtRate(received)}
+            delta={`↑ ${fmtRate(sent)} sent`}
+          />
+        </div>
+
+        {facts.length > 0 && (
+          <div>
+            <h2 className="text-sm font-medium">Server facts</h2>
+            <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {facts.slice(0, 8).map(([key, value]) => (
+                <div key={key} className="min-w-0">
+                  <dt className="truncate text-xs text-muted-foreground">
+                    {key.replace(/([a-z])([A-Z])/g, "$1 $2")}
+                  </dt>
+                  <dd className="truncate text-sm font-medium">{String(value)}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold">Monitoring</h2>
+            {firstTime && lastTime && (
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {firstTime} → {lastTime}
+              </p>
+            )}
+          </div>
+          <select
+            aria-label="Monitoring range"
+            value={hours}
+            onChange={(e) => setHours(Number(e.target.value))}
+            className="h-10 rounded-md border border-input bg-transparent px-3 text-sm dark:bg-input/30"
+          >
+            {RANGES.map((range) => (
+              <option key={range.hours} value={range.hours}>
+                {range.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {monitorQuery.isPending ? (
+          <div className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
+            <span>Loading...</span>
+            <Loader2 className="size-4 animate-spin" />
+          </div>
+        ) : (
+          <div className="grid gap-4 xl:grid-cols-2">
+            <ChartCard
+              title="CPU"
+              description={cpu === null ? "No data" : `Current ${fmtPercent(cpu)}`}
+              max={100}
+              series={[
+                {
+                  label: "CPU",
+                  values: bucketize(points, (p) => pick(p, ["cpu", "cpuPercent"])),
+                  strokeClass: "text-primary",
+                  dotClass: "bg-primary",
+                },
+              ]}
+            />
+            <ChartCard
+              title="Memory"
+              description={memory === null ? "No data" : `Current ${fmtPercent(memory)}`}
+              max={100}
+              series={[
+                {
+                  label: "Memory",
+                  values: bucketize(points, (p) => pick(p, ["memory", "memoryPercent"])),
+                  strokeClass: "text-emerald-500",
+                  dotClass: "bg-emerald-500",
+                },
+              ]}
+            />
+            <ChartCard
+              title="Disk"
+              description={disk === null ? "No data" : `Current ${fmtPercent(disk)}`}
+              max={100}
+              series={[
+                {
+                  label: "Disk",
+                  values: bucketize(points, (p) => pick(p, ["disk", "diskPercent"])),
+                  strokeClass: "text-amber-500",
+                  dotClass: "bg-amber-500",
+                },
+              ]}
+            />
+            <ChartCard
+              title="Network"
+              description={`↓ ${fmtRate(received)} · ↑ ${fmtRate(sent)}`}
+              series={[
+                {
+                  label: "Received",
+                  values: bucketize(points, (p) => pick(p, ["receivedPerSecond", "received"])),
+                  strokeClass: "text-primary",
+                  dotClass: "bg-primary",
+                },
+                {
+                  label: "Sent",
+                  values: bucketize(points, (p) => pick(p, ["sentPerSecond", "sent"])),
+                  strokeClass: "text-violet-500",
+                  dotClass: "bg-violet-500",
+                },
+              ]}
+            />
+          </div>
+        )}
+
+        <nav aria-label="Server tools" className="flex flex-wrap gap-2 border-t pt-6">
+          {links.map((link) => {
+            const Icon = link.icon;
+            return (
+              <Button key={link.label} asChild variant="outline" size="sm">
+                {link.spa ? (
+                  <Link to="/servers/$id/terminal" params={{ id }}>
+                    <Icon className="size-4" />
+                    {link.label}
+                  </Link>
+                ) : (
+                  <a href={link.href}>
+                    <Icon className="size-4" />
+                    {link.label}
+                  </a>
+                )}
+              </Button>
+            );
+          })}
+        </nav>
+      </div>
+    </PageFrame>
+  );
+}

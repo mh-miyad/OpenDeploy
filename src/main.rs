@@ -6,8 +6,10 @@ mod api_files;
 mod api_keys;
 mod api_more;
 mod api_people;
+mod api_reads;
 mod api_servers;
 mod api_services;
+mod api_settings;
 mod api_update;
 mod apps;
 mod archive;
@@ -65,6 +67,7 @@ mod servers;
 mod services;
 mod settings_shell;
 mod setup;
+mod spa;
 mod storage;
 mod swarm;
 mod swarm_settings;
@@ -892,6 +895,61 @@ fn router(app: App) -> Router {
         .route("/jobs/{id}", get(jobs::show))
         .route("/jobs/{id}/log", get(jobs::log))
         .route("/jobs/{id}/stop", post(jobs::stop))
+        .route("/api/me", get(api_reads::me))
+        .route("/api/server-time", get(api_reads::server_time))
+        .route("/api/jobs", get(api_reads::jobs))
+        .route("/api/overview", get(api_reads::overview))
+        .route("/api/services/{kind}/{id}", get(api_reads::service_detail))
+        .route("/api/servers", get(api_reads::servers))
+        .route("/api/servers/{id}", get(api_reads::server_detail))
+        .route(
+            "/api/monitoring/server/{id}",
+            get(api_reads::monitoring_server),
+        )
+        .route(
+            "/api/monitoring/service/{kind}/{id}",
+            get(api_reads::monitoring_service),
+        )
+        .route("/api/templates", get(api_reads::templates))
+        .route("/api/templates/{id}", get(api_reads::template))
+        .route("/api/settings/sessions", get(api_settings::list_sessions))
+        .route("/api/settings/users", get(api_settings::list_users))
+        .route("/api/settings/tags", get(api_settings::list_tags))
+        .route("/api/settings/ssh-keys", get(api_settings::list_ssh_keys))
+        .route(
+            "/api/settings/git-accounts",
+            get(api_settings::list_git_accounts),
+        )
+        .route(
+            "/api/settings/registries",
+            get(api_settings::list_registries),
+        )
+        .route(
+            "/api/settings/certificates",
+            get(api_settings::list_certificates),
+        )
+        .route(
+            "/api/settings/dns-providers",
+            get(api_settings::list_dns_providers),
+        )
+        .route("/api/settings/storage", get(api_settings::list_storage))
+        .route(
+            "/api/settings/notifications",
+            get(api_settings::list_notifications),
+        )
+        .route("/api/settings/vaults", get(api_settings::list_vaults))
+        .route(
+            "/api/settings/ai-assistants",
+            get(api_settings::list_ai_assistants),
+        )
+        .route("/api/settings/telemetry", get(api_settings::list_telemetry))
+        .route("/api/settings/backups", get(api_settings::list_backups))
+        .route("/api/settings/schedules", get(api_settings::list_schedules))
+        .route("/api/projects", get(api_reads::projects))
+        .route("/api/projects/{id}", get(api_reads::project))
+        .route("/v2/assets/{*path}", get(spa::asset))
+        .route("/v2/{*path}", get(spa::root_file))
+        .fallback(spa::index)
         .layer(middleware::from_fn(auth::guard))
         .with_state(app)
 }

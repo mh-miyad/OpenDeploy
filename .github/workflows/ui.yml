@@ -34,6 +34,14 @@ jobs:
             ~/.cargo/registry
             target
           key: ui-release-${{ matrix.revision }}-${{ hashFiles('Cargo.lock') }}-v1
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.revision == 'after'
+      - name: Build web UI
+        if: matrix.revision == 'after'
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
       - name: Build Linux release
         run: cargo +stable build --locked --release
       - name: Browser and isolated Postgres
