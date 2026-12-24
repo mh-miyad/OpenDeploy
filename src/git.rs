@@ -817,7 +817,11 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
                 }))
             }
             h2 { "Add an account" }
-            p { @for k in &KINDS { a href=(format!("/git-accounts/new/{}", k.id)) { (k.name) } " " } }
+            div.provider-grid {
+                @for k in &KINDS {
+                    a.button.quiet.provider-btn href=(format!("/git-accounts/new/{}", k.id)) { (ui::icon("git-branch")) (k.name) }
+                }
+            }
         },
     ))
 }

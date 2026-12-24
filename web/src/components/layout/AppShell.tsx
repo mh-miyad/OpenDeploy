@@ -40,6 +40,8 @@ import {
   Vault,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { Logo } from "@/components/Logo";
+import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { apiGet, apiPost, UnauthenticatedError, type Me } from "@/lib/api";
@@ -106,7 +108,7 @@ export function AppShell() {
   const { data: me, error: meError } = useMe();
 
   useEffect(() => {
-    if (meError instanceof UnauthenticatedError) window.location.href = "/v2/login";
+    if (meError instanceof UnauthenticatedError) window.location.href = "/login";
   }, [meError]);
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(false);
@@ -207,7 +209,7 @@ export function AppShell() {
   };
   const logout = async () => {
     await apiPost("/logout", new URLSearchParams()).catch(() => undefined);
-    window.location.href = "/v2/login";
+    window.location.href = "/login";
   };
   const toggleTheme = () => {
     const dark = !document.documentElement.classList.contains("dark");
@@ -259,7 +261,7 @@ export function AppShell() {
         <div className="flex h-full w-full flex-col rounded-xl bg-sidebar shadow-sm ring-1 ring-sidebar-border">
           <div className="flex items-center gap-2 p-2 pb-0">
             <div className="flex size-6 shrink-0 items-center justify-center rounded-sm border text-xs font-bold">
-              <img src="/v2/dokploy-logo.svg" alt="" className="size-5" />
+              <Logo className="size-5" />
             </div>
             {!collapsed && (
               <>
@@ -424,6 +426,7 @@ export function AppShell() {
           </div>
         </div>
       )}
+      <Toaster />
     </div>
   );
 }

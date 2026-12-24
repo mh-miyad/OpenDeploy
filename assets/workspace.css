@@ -266,7 +266,9 @@ a.button.quiet.round { width:2.25rem; height:2.25rem; padding:0; display:inline-
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap }
 .org-row { display:flex; align-items:center; gap:.25rem }
 .org-logo { width:1.75rem; height:1.75rem; flex:none; border:1px solid var(--line); border-radius:6px; display:flex; align-items:center; justify-content:center }
-.org-logo .logo { width:1.1rem; height:1.1rem }
+.org-logo .logo { width:1.35rem; height:1.35rem }
+.provider-grid { display:grid; grid-template-columns:1fr 1fr; gap:.5rem; margin-top:.5rem }
+.provider-btn { justify-content:flex-start; border:1px solid var(--line) }
 label.switcher select { border:0; background:transparent; font-weight:600; color:var(--text); padding:.3rem .4rem }
 .canvas-empty .i { width:2rem; height:2rem; color:var(--muted) }
 .org-row form { flex:1; min-width:0 }

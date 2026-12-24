@@ -1,5 +1,6 @@
 import { Fingerprint } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { login } from "@/lib/api";
@@ -12,6 +13,15 @@ export function LoginPage() {
 
   useEffect(() => {
     setPasskeyOk(!!window.PublicKeyCredential);
+    void (async () => {
+      const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
+      if (r && r.ok && !r.url.includes("/login")) {
+        window.location.href = "/";
+        return;
+      }
+      const s = await fetch("/setup", { credentials: "same-origin" }).catch(() => null);
+      if (s && s.url.includes("/setup")) window.location.href = "/setup";
+    })();
   }, []);
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -22,7 +32,7 @@ export function LoginPage() {
     const ok = await login(String(data.get("email")), String(data.get("password"))).catch(() => false);
     setBusy(false);
     if (ok) {
-      window.location.href = "/v2/";
+      window.location.href = "/";
     } else {
       setError("Invalid email or password.");
     }
@@ -31,8 +41,8 @@ export function LoginPage() {
   return (
     <div className="container relative flex min-h-svh w-full flex-col items-center justify-center lg:grid lg:max-w-none lg:grid-cols-2 lg:px-0">
       <div className="relative hidden h-full flex-col p-10 text-foreground lg:flex" style={{ background: "hsl(var(--muted))" }}>
-        <a href="/v2/login" className="flex items-center gap-4">
-          <img src="/v2/dokploy-logo.svg" alt="" className="size-10" />
+        <a href="/login" className="flex items-center gap-4">
+          <Logo className="size-10" />
           <span className="text-lg font-medium">OpenDeploy</span>
         </a>
         <p className="mt-auto text-lg">“The Open Source alternative to Netlify, Vercel, Heroku.”</p>
@@ -41,7 +51,7 @@ export function LoginPage() {
         <div className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center space-y-6 px-4 py-8">
           <div className="flex flex-col space-y-2 text-center">
             <h1 className="flex flex-row items-center justify-center gap-2 text-2xl font-semibold tracking-tight">
-              <img src="/v2/dokploy-logo.svg" alt="" className="size-12" />
+              <Logo className="size-12" />
               Sign in
             </h1>
             <p className="text-sm text-muted-foreground">Enter your email and password to sign in</p>
@@ -81,17 +91,10 @@ export function LoginPage() {
               )}
             </>
           )}
-          <div className="flex flex-row justify-between flex-wrap">
-            <span className="mt-4 text-sm text-muted-foreground" />
-            <a
-              className="mt-4 text-sm text-muted-foreground hover:underline"
-              href="https://docs.dokploy.com/docs/core/reset-password"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Lost your password?
-            </a>
-          </div>
+          <p className="text-center text-[13px] text-muted-foreground">
+            Forgot your password? Reset it on the server with{" "}
+            <code className="rounded bg-muted px-1 py-0.5 font-mono text-[12px]">opendeploy reset-password</code>
+          </p>
         </div>
       </div>
     </div>

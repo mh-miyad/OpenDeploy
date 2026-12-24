@@ -12,6 +12,7 @@ import {
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "@/components/layout/AppShell";
+import { Toaster } from "@/components/ui/sonner";
 import { UnauthenticatedError } from "@/lib/api";
 import { DeployWizardPage } from "@/pages/DeployWizard";
 import { HomePage } from "@/pages/Home";
@@ -51,7 +52,13 @@ document.documentElement.dataset.theme = dark ? "dark" : "light";
 
 function ShellOrBare() {
   const { pathname } = useLocation();
-  if (pathname.startsWith("/login") || pathname.startsWith("/v2/login")) return <Outlet />;
+  if (pathname.startsWith("/login") || pathname.startsWith("/v2/login"))
+    return (
+      <>
+        <Outlet />
+        <Toaster />
+      </>
+    );
   return <AppShell />;
 }
 
@@ -86,7 +93,7 @@ const projectsRoute = createRoute({
   path: "/projects",
   component: ProjectsPage,
   errorComponent: ({ error }) => {
-    if (error instanceof UnauthenticatedError) window.location.href = "/v2/login";
+    if (error instanceof UnauthenticatedError) window.location.href = "/login";
     return <div className="p-6 text-sm text-muted-foreground">Could not load projects.</div>;
   },
 });
@@ -315,7 +322,7 @@ const routeTree = rootRoute.addChildren([
   settingsServerRoute,
   settingsDeploymentsRoute,
 ]);
-const router = createRouter({ routeTree, basepath: "/v2", history: createBrowserHistory() });
+const router = createRouter({ routeTree, history: createBrowserHistory() });
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },

@@ -224,7 +224,7 @@ async fn start(user: auth::User) -> Redirect {
 
 fn router(app: App) -> Router {
     Router::new()
-        .route("/", get(start))
+        .route("/", get(spa::index))
         .route("/health", get(|| async { "ok" }))
         .route(
             "/style.css",
@@ -287,7 +287,7 @@ fn router(app: App) -> Router {
         .route("/home", get(home::show))
         .route("/settings", get(settings_shell::page))
         .route("/setup", get(auth::setup_form).post(auth::setup))
-        .route("/login", get(auth::login_form).post(auth::login))
+        .route("/login", get(spa::index).post(auth::login))
         .route("/login/passkey/start", post(passkeys::ask_login))
         .route("/login/passkey", post(passkeys::login))
         .route("/account/passkeys/start", post(passkeys::begin))
@@ -947,8 +947,8 @@ fn router(app: App) -> Router {
         .route("/api/settings/schedules", get(api_settings::list_schedules))
         .route("/api/projects", get(api_reads::projects))
         .route("/api/projects/{id}", get(api_reads::project))
-        .route("/v2/assets/{*path}", get(spa::asset))
-        .route("/v2/{*path}", get(spa::root_file))
+        .route("/assets/{*path}", get(spa::asset))
+        .route("/{*path}", get(spa::root_file))
         .fallback(spa::index)
         .layer(middleware::from_fn(auth::guard))
         .with_state(app)

@@ -1,32 +1,45 @@
-const CONTAINER_ID = "toaster-fixed";
+"use client";
 
-function getContainer(): HTMLDivElement {
-  let container = document.getElementById(CONTAINER_ID) as HTMLDivElement | null;
-  if (!container) {
-    container = document.createElement("div");
-    container.id = CONTAINER_ID;
-    container.setAttribute("role", "status");
-    container.setAttribute("aria-live", "polite");
-    container.className =
-      "fixed bottom-4 right-4 z-[100] flex flex-col items-end gap-2 pointer-events-none";
-    document.body.appendChild(container);
-  }
-  return container;
-}
+import {
+	CircleCheckIcon,
+	InfoIcon,
+	Loader2Icon,
+	OctagonXIcon,
+	TriangleAlertIcon,
+} from "lucide-react";
+import { useTheme } from "next-themes";
+import { Toaster as Sonner, type ToasterProps } from "sonner";
 
-export function toast(message: string): void {
-  if (typeof document === "undefined") return;
-  const container = getContainer();
-  const element = document.createElement("div");
-  element.textContent = message;
-  element.className =
-    "pointer-events-auto rounded-lg border bg-background px-4 py-3 text-sm shadow-lg";
-  container.appendChild(element);
-  window.setTimeout(() => {
-    element.remove();
-  }, 3500);
-}
+const Toaster = ({ ...props }: ToasterProps) => {
+	const { theme = "system" } = useTheme();
 
-export function Toaster() {
-  return null;
-}
+	return (
+		<Sonner
+			theme={theme as ToasterProps["theme"]}
+			className="toaster group"
+			icons={{
+				success: <CircleCheckIcon className="size-4" />,
+				info: <InfoIcon className="size-4" />,
+				warning: <TriangleAlertIcon className="size-4" />,
+				error: <OctagonXIcon className="size-4" />,
+				loading: <Loader2Icon className="size-4 animate-spin" />,
+			}}
+			style={
+				{
+					"--normal-bg": "var(--popover)",
+					"--normal-text": "var(--popover-foreground)",
+					"--normal-border": "var(--border)",
+					"--border-radius": "var(--radius)",
+				} as React.CSSProperties
+			}
+			toastOptions={{
+				classNames: {
+					toast: "cn-toast",
+				},
+			}}
+			{...props}
+		/>
+	);
+};
+
+export { Toaster };

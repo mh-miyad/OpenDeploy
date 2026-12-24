@@ -4,7 +4,13 @@ import { useMemo, useState } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -248,13 +254,16 @@ export function JobsPage() {
         onOpenChange={(open) => {
           if (!open && !stopMutation.isPending) setStopTarget(null);
         }}
-        title="Stop deployment?"
       >
-        <p className="mt-2 text-sm text-muted-foreground">
-          Stop {stopTarget?.title || "this deployment"} now? What it was changing may
-          stay half done.
-        </p>
-        <div className="mt-6 flex justify-end gap-2">
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Stop deployment?</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Stop {stopTarget?.title || "this deployment"} now? What it was changing may
+            stay half done.
+          </p>
+          <DialogFooter>
           <Button
             variant="outline"
             disabled={stopMutation.isPending}
@@ -271,7 +280,8 @@ export function JobsPage() {
           >
             Stop
           </Button>
-        </div>
+          </DialogFooter>
+        </DialogContent>
       </Dialog>
     </PageFrame>
   );

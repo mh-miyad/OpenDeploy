@@ -31,9 +31,18 @@ fn file(path: &str, cache: &str) -> Response {
         .unwrap()
 }
 
-pub async fn root_file(Path(path): Path<String>) -> Response {
+pub async fn root_file(uri: Uri, Path(path): Path<String>) -> Response {
+    if let Some(rest) = uri.path().strip_prefix("/v2/") {
+        let target = format!("/{rest}");
+        let target = if uri.query().is_some_and(|q| !q.is_empty()) {
+            format!("{target}?{}", uri.query().unwrap_or(""))
+        } else {
+            target
+        };
+        return axum::response::Redirect::to(&target).into_response();
+    }
     if path.contains("..") || DIST.get_file(&path).is_none() {
-        return index(Uri::from_static("/")).await;
+        return index(uri).await;
     }
     file(&path, "public, max-age=3600")
 }
@@ -49,6 +58,15 @@ pub async fn asset(Path(path): Path<String>) -> Response {
 }
 
 pub async fn index(uri: Uri) -> Response {
+    if let Some(rest) = uri.path().strip_prefix("/v2/") {
+        let target = format!("/{rest}");
+        let target = if uri.query().is_some_and(|q| !q.is_empty()) {
+            format!("{target}?{}", uri.query().unwrap_or(""))
+        } else {
+            target
+        };
+        return axum::response::Redirect::to(&target).into_response();
+    }
     if uri.path().starts_with("/api/") {
         return StatusCode::NOT_FOUND.into_response();
     }
