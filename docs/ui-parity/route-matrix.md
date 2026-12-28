@@ -13,14 +13,14 @@ this slice), so no row is a visual PASS.
 | 2 | `/home` | HomePage | `_app/projects` | shell changed, visual not checked | P1 |
 | 3 | `/login` | LoginPage | `routes/index.tsx` sign-in | not checked | P0 |
 | 4 | `/overview` | OverviewPage | services overview (`_app/services`) | not checked | P1 |
-| 5 | `/projects` | ProjectsPage | `_app/projects` + `projects-home` | implemented this slice; build/typecheck pass, visual + HTTP E2E pending | P0 |
-| 6 | `/projects/$id` | ProjectDetailPage | `_app/project/$projectId` | not checked | P0 |
+| 5 | `/projects` | ProjectsPage | `_app/projects` + `projects-home` | stats Deploying/Failed/Servers + service chips from extended `/api/projects`; card actions (update/copy/environment/delete) wired to Rust handlers; build/typecheck pass, visual + HTTP E2E pending | P0 |
+| 6 | `/projects/$id` | ProjectDetailPage | `_app/project/$projectId` | HeaderSlot (project + environment switcher) and database-kind icons ported; canvas/tabs/Add Service layout not yet ported, visual not checked | P0 |
 | 7 | `/services/application/$id` | ServiceAppPage | application panel | not checked | P0 |
 | 8 | `/services/application/$id/previews` | ServicePreviewsPage | application previews | not checked | P1 |
 | 9 | `/services/application/$id/patches` | ServicePatchesPage | application patches | not checked | P1 |
 | 10 | `/services/compose/$id` | ServiceComposePage | compose panel | not checked | P0 |
 | 11 | `/services/compose/$id/patches` | ServicePatchesPage | compose patches | not checked | P1 |
-| 12 | `/services/database/$kind/$id` | ServiceDbPage | database panels (postgres/mysql/mariadb/mongo/redis/libsql) | not checked | P0 |
+| 12 | `/services/database/$kind/$id` | ServiceDbPage | database panels (postgres/mysql/mariadb/mongo/redis/libsql) | header icon now the real provider icon by `$kind`; page layout not checked | P0 |
 | 13 | `/logs/service/$kind/$id` | ServiceLogsPage | deployment/service logs | not checked | P0 |
 | 14 | `/monitoring/service/$kind/$id` | ServiceMonitoringPage | service monitoring | not checked | P1 |
 | 15 | `/deploy` | DeployWizardPage | application create flow | not checked | P0 |

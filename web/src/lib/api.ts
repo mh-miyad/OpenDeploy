@@ -68,6 +68,49 @@ export async function apiPost(path: string, body: URLSearchParams) {
   return res;
 }
 
+function errorMessageFromText(text: string, status: number): string {
+  const trimmed = text.trim();
+  // An HTML error/SPA page is not a server message; never surface markup.
+  if (!trimmed || trimmed.startsWith("<")) return `Request failed (${status})`;
+  return trimmed.slice(0, 300);
+}
+
+/**
+ * Form POST for the legacy Axum handlers, with redirect/HTML handling:
+ * a redirect to /login (or a 401) means the session is gone, and a non-2xx
+ * response throws the server's own message instead of letting callers treat
+ * an HTML page as success. Successful responses are returned raw because
+ * several handlers answer with a redirect whose target URL carries the new
+ * entity id; callers must still verify persistence through the JSON API.
+ */
+export async function postForm(path: string, body: URLSearchParams): Promise<Response> {
+  const res = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  });
+  if (res.url.includes("/login") || res.status === 401) throw new UnauthenticatedError("unauthenticated");
+  if (!res.ok) {
+    throw new Error(errorMessageFromText(await res.text().catch(() => ""), res.status));
+  }
+  return res;
+}
+
+/** Multipart variant of {@link postForm} (e.g. organization logo upload). */
+export async function postMultipart(path: string, body: FormData): Promise<Response> {
+  const res = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    body,
+  });
+  if (res.url.includes("/login") || res.status === 401) throw new UnauthenticatedError("unauthenticated");
+  if (!res.ok) {
+    throw new Error(errorMessageFromText(await res.text().catch(() => ""), res.status));
+  }
+  return res;
+}
+
 export async function login(email: string, password: string): Promise<boolean> {
   const body = new URLSearchParams({ email, password });
   const res = await apiPost("/login", body);

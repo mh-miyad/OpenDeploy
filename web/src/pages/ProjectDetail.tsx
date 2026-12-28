@@ -4,6 +4,8 @@ import { Box, ChevronDown, Database, Globe, Layers, Loader2, Search } from "luci
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/layout/AppShell";
+import { HeaderSlot } from "@/components/layout/HeaderSlot";
+import { DatabaseKindIcon } from "@/components/icons/ProviderIcon";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -59,7 +61,7 @@ function KindIcon({ kind, domain }: { kind: string; domain: string }) {
   if (domain) return <Globe className="size-5 text-muted-foreground" />;
   if (kind === "compose") return <Layers className="size-5 text-muted-foreground" />;
   if (kind === "application") return <Globe className="size-5 text-muted-foreground" />;
-  return <Database className="size-5 text-muted-foreground" />;
+  return <DatabaseKindIcon kind={kind} className="size-5" />;
 }
 
 export function ProjectDetailPage() {
@@ -164,28 +166,36 @@ export function ProjectDetailPage() {
 
   return (
     <PageFrame>
+      <HeaderSlot>
+        <span aria-hidden className="text-lg text-muted-foreground/30">
+          /
+        </span>
+        <span className="max-w-40 truncate text-sm font-semibold max-[520px]:hidden">{data.name}</span>
+        <span aria-hidden className="text-lg text-muted-foreground/30 max-sm:hidden">
+          /
+        </span>
+        <label className="relative inline-flex items-center">
+          <select
+            aria-label="Environment"
+            value={env?.id ?? ""}
+            onChange={(e) => setEnvId(e.target.value)}
+            className="h-[34px] appearance-none rounded-md border border-transparent bg-transparent pr-7 pl-2 text-sm font-medium outline-none hover:border-muted-foreground/30 hover:bg-accent"
+          >
+            {environments.map((e) => (
+              <option key={e.id} value={e.id}>
+                {String(e.name ?? "")}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-2 size-3.5 text-muted-foreground" />
+        </label>
+      </HeaderSlot>
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-semibold">{data.name}</h1>
-            <span className="text-muted-foreground">/</span>
-            <label className="relative inline-flex items-center">
-              <select
-                aria-label="Environment"
-                value={env?.id ?? ""}
-                onChange={(e) => setEnvId(e.target.value)}
-                className="appearance-none bg-transparent pr-6 text-xl font-semibold outline-none"
-              >
-                {environments.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {String(e.name ?? "")}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-0 size-4 opacity-50" />
-            </label>
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground">{env ? `${String(env.name ?? "")} environment` : ""}</p>
+        <div className="min-w-0">
+          <h1 className="sr-only">{data.name}</h1>
+          <p className="text-sm text-muted-foreground">
+            {data.description || (env ? `${String(env.name ?? "")} environment` : "")}
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <Button asChild variant="outline">

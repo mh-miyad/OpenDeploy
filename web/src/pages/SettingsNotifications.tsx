@@ -3,6 +3,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { Bell, Loader2, Send, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
+import { ProviderIcon } from "@/components/icons/ProviderIcon";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -547,7 +548,11 @@ export function NotificationsPage() {
                       aria-hidden
                       className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted text-sm font-semibold"
                     >
-                      {(label.charAt(0) || "?").toUpperCase()}
+                      <ProviderIcon
+                        id={itemKind(item)}
+                        className="size-5"
+                        fallback={(label.charAt(0) || "?").toUpperCase()}
+                      />
                     </span>
                     <span className="flex min-w-0 flex-col gap-0.5">
                       <span className="truncate text-sm font-semibold">{itemName(item)}</span>
@@ -600,7 +605,7 @@ export function NotificationNewPage() {
     <PageFrame>
       <div>
         <h1 className="flex items-center gap-2 text-xl font-semibold">
-          <Bell className="size-6 self-center text-muted-foreground" />
+          <ProviderIcon id={kind} className="size-6" fallback={<Bell className="size-6 text-muted-foreground" />} />
           Add {channelLabel(kind)}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -660,7 +665,11 @@ export function NotificationEditPage() {
     <PageFrame>
       <div>
         <h1 className="flex items-center gap-2 text-xl font-semibold">
-          <Bell className="size-6 self-center text-muted-foreground" />
+          <ProviderIcon
+            id={kind || undefined}
+            className="size-6"
+            fallback={<Bell className="size-6 text-muted-foreground" />}
+          />
           {item ? itemName(item) : "Notification"}
         </h1>
         {item && <p className="mt-1 text-sm text-muted-foreground">{itemLabel(item)}</p>}

@@ -77,13 +77,46 @@ pub async fn projects(State(app): State<App>, actor: Actor) -> AppResult<Json<Va
     .bind(actor.environments())
     .fetch_all(&app.pool)
     .await?;
+    // One scoped query for every project's service summaries (id, kind, name,
+    // status), grouped in Rust below — no per-project request from the client.
+    let summary_rows = sqlx::query(AssertSqlSafe(format!(
+        r#"with svc as ({SERVICES}), statuses as ({STATUSES})
+           select e."projectId", svc.id, svc.kind, svc.name, coalesce(t.status, '')
+             from svc join environment e on e."environmentId" = svc."environmentId"
+             join project p on p."projectId" = e."projectId"
+             left join statuses t on t.id = svc.id
+            where p."organizationId" = $1 and ($2::text[] is null or p."projectId" = any($2))
+              and ($3::text[] is null or svc.id = any($3))
+              and ($4::text[] is null or e."environmentId" = any($4))
+            order by svc.name"#
+    )))
+    .bind(&actor.org_id)
+    .bind(actor.projects())
+    .bind(actor.services())
+    .bind(actor.environments())
+    .fetch_all(&app.pool)
+    .await?;
+    let mut summaries: std::collections::HashMap<String, Vec<Value>> =
+        std::collections::HashMap::new();
+    for r in &summary_rows {
+        summaries
+            .entry(r.get::<String, _>(0))
+            .or_default()
+            .push(json!({
+                "id": r.get::<String, _>(1),
+                "kind": r.get::<String, _>(2),
+                "name": r.get::<String, _>(3),
+                "status": r.get::<String, _>(4),
+            }));
+    }
     let out: Vec<Value> = rows
         .iter()
         .map(|r| {
             let own: Vec<String> = r.get(4);
             let n = |i: usize| r.get::<i64, _>(i);
+            let id = r.get::<String, _>(0);
             json!({
-                "id": r.get::<String, _>(0),
+                "id": id,
                 "name": r.get::<String, _>(1),
                 "description": r.get::<String, _>(2),
                 "environments": n(3),
@@ -92,6 +125,10 @@ pub async fn projects(State(app): State<App>, actor: Actor) -> AppResult<Json<Va
                 "applications": n(6),
                 "databases": n(7),
                 "compose": n(5) - n(6) - n(7),
+                "done": n(8),
+                "error": n(9),
+                "running": n(10),
+                "serviceSummaries": summaries.get(&id).cloned().unwrap_or_default(),
                 "createdEpoch": n(13),
                 "lastDeployAt": r.get::<String, _>(11),
             })

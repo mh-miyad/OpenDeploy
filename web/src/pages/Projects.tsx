@@ -3,7 +3,9 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowRight, ChevronLeft, ChevronRight, FolderInput, FolderKanban, LayoutGrid, List, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { PageFrame } from "@/components/layout/AppShell";
+import { PageFrame, useMeQuery } from "@/components/layout/AppShell";
+import { ProjectActions } from "@/components/projects/ProjectActions";
+import { StatusDot } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,13 +18,20 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { apiGet, apiPost } from "@/lib/api";
+import { apiGet, postForm } from "@/lib/api";
 import { cn, relative } from "@/lib/utils";
 
 interface Tag {
   id: string;
   name: string;
   color: string;
+}
+
+interface ServiceSummary {
+  id: string;
+  kind: string;
+  name: string;
+  status: string;
 }
 
 interface Project {
@@ -35,6 +44,10 @@ interface Project {
   applications: number;
   databases: number;
   compose: number;
+  done: number;
+  error: number;
+  running: number;
+  serviceSummaries: ServiceSummary[];
   createdEpoch: number;
   lastDeployAt: string;
 }
@@ -56,26 +69,36 @@ function formatDuration(seconds: number | null) {
   return total < 60 ? `${total}s` : `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, "0")}s`;
 }
 
-function statusDot(status: string) {
-  const s = (status ?? "").toLowerCase();
-  return cn(
-    "size-2 shrink-0 rounded-full",
-    s === "done" || s === "completed"
-      ? "bg-emerald-500"
-      : s === "running" || s === "active"
-        ? "animate-pulse bg-amber-500"
-        : s === "error" || s === "failed"
-          ? "bg-red-500"
-          : "bg-muted-foreground/40",
-  );
+// Labels ported from Dokploy v0.32.0 dashboard/projects/status-dot.tsx
+// (Apache-2.0); the dot itself is the shared StatusDot component.
+const STATUS_LABEL: Record<string, string> = {
+  done: "Healthy",
+  running: "Deploying",
+  error: "Failed",
+  cancelled: "Cancelled",
+  idle: "Idle",
+};
+
+type Health = "idle" | "running" | "done" | "error";
+
+function getHealth(services: ServiceSummary[]): Health {
+  if (services.some((s) => s.status === "error")) return "error";
+  if (services.some((s) => s.status === "running")) return "running";
+  if (services.some((s) => s.status === "done")) return "done";
+  return "idle";
 }
 
-function Stat({ label, value, hint }: { label: string; value: ReactNode; hint: string }) {
+const MAX_CHIPS = 6;
+
+function Stat({ label, value, hint, status }: { label: string; value: ReactNode; hint: string; status?: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-1 bg-card px-4 py-3">
       <span className="app-label">{label}</span>
       <div className="flex min-w-0 items-baseline gap-2">
-        <span className="truncate text-lg leading-none font-medium tabular-nums">{value}</span>
+        <span className="flex items-center gap-1.5 text-lg leading-none font-medium tabular-nums">
+          {status && <StatusDot status={status} />}
+          {value}
+        </span>
         <span className="truncate text-xs text-muted-foreground/70">{hint}</span>
       </div>
     </div>
@@ -94,10 +117,17 @@ export function ProjectsPage() {
     queryKey: ["jobs-recent"],
     queryFn: () => apiGet("/api/jobs?limit=5") as Promise<{ jobs: RecentJob[] }>,
   });
+  const { data: serversData } = useQuery({
+    queryKey: ["servers"],
+    queryFn: () => apiGet("/api/servers") as Promise<{ servers: { id: string; status: string }[] }>,
+  });
+  const { data: me } = useMeQuery();
+  const canCreate = Boolean(me?.permissions?.createProjects);
+  const canDelete = Boolean(me?.permissions?.deleteProjects);
   const [searchInput, setSearchInput] = useState(q);
   const [sort, setSort] = useState("createdAt-desc");
   const [tagId, setTagId] = useState("");
-  const [filter, setFilter] = useState<"all" | "services" | "empty">("all");
+  const [filter, setFilter] = useState<"all" | "deploying" | "failing">("all");
   const [view, setView] = useState<"grid" | "list">("grid");
   const [page, setPage] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
@@ -125,8 +155,7 @@ export function ProjectsPage() {
     const body = new URLSearchParams({ name: trimmedName, description: trimmedDescription });
     setCreating(true);
     try {
-      const res = await apiPost("/projects", body);
-      if (!res.ok || res.url.includes("/login")) throw new Error(`Request failed (${res.status})`);
+      const res = await postForm("/projects", body);
       const match = res.url ? new URL(res.url).pathname.match(/^\/projects\/([^/]+)$/) : null;
       // A 200 alone is not proof (the SPA fallback also returns 200): confirm
       // the project really persisted in the API before claiming success.
@@ -158,8 +187,8 @@ export function ProjectsPage() {
     const term = q.trim().toLowerCase();
     if (term) rows = rows.filter((p) => `${p.name} ${p.description}`.toLowerCase().includes(term));
     if (tagId) rows = rows.filter((p) => p.tags.some((t) => t.id === tagId));
-    if (filter === "services") rows = rows.filter((p) => p.services > 0);
-    if (filter === "empty") rows = rows.filter((p) => p.services === 0);
+    if (filter === "deploying") rows = rows.filter((p) => (p.serviceSummaries ?? []).some((s) => s.status === "running"));
+    if (filter === "failing") rows = rows.filter((p) => (p.serviceSummaries ?? []).some((s) => s.status === "error"));
     const [field, dir] = sort.split("-");
     rows.sort((a, b) => {
       let c = 0;
@@ -173,16 +202,18 @@ export function ProjectsPage() {
 
   const totals = useMemo(() => {
     const projects = data?.projects ?? [];
+    const allServices = projects.flatMap((p) =>
+      (p.serviceSummaries ?? []).map((s) => ({ ...s, project: p.name })),
+    );
     return {
       projects: projects.length,
-      services: projects.reduce((sum, p) => sum + p.services, 0),
-      applications: projects.reduce((sum, p) => sum + p.applications, 0),
-      databases: projects.reduce((sum, p) => sum + p.databases, 0),
-      compose: projects.reduce((sum, p) => sum + p.compose, 0),
-      environments: projects.reduce((sum, p) => sum + p.environments, 0),
-      newest: projects.reduce<Project | null>((best, p) => (!best || p.createdEpoch > best.createdEpoch ? p : best), null),
+      services: allServices,
+      deploying: allServices.filter((s) => s.status === "running"),
+      failed: allServices.filter((s) => s.status === "error"),
     };
   }, [data]);
+  const servers = serversData?.servers;
+  const activeServers = servers?.filter((s) => s.status === "done").length ?? 0;
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
@@ -208,42 +239,60 @@ export function ProjectsPage() {
               <span className="app-label">Workspace</span>
               <h1 className="text-[28px] leading-[1.05] font-medium tracking-[-0.03em]">Your projects</h1>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button asChild variant="outline">
-                <Link to="/templates/import">
-                  <FolderInput className="size-4" />
-                  Import
-                </Link>
-              </Button>
-              <Button type="button" onClick={() => setCreateOpen(true)}>
-                <Plus className="size-4" />
-                Create Project
-              </Button>
-            </div>
+            {canCreate && (
+              <div className="flex flex-wrap gap-2">
+                <Button asChild variant="outline">
+                  <Link to="/templates/import">
+                    <FolderInput className="size-4" />
+                    Import
+                  </Link>
+                </Button>
+                <Button type="button" onClick={() => setCreateOpen(true)}>
+                  <Plus className="size-4" />
+                  Create Project
+                </Button>
+              </div>
+            )}
           </div>
 
           <div className="sm:px-3.5">
             <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-px overflow-hidden rounded-lg border border-border bg-border">
               <Stat
-                label="Projects"
-                value={totals.projects}
-                hint={`Across ${totals.environments} ${totals.environments === 1 ? "environment" : "environments"}`}
-              />
-              <Stat
                 label="Services"
-                value={totals.services}
-                hint={`${totals.applications} applications · ${totals.databases} databases · ${totals.compose} compose`}
+                value={totals.services.length}
+                hint={`Across ${totals.projects} ${totals.projects === 1 ? "project" : "projects"}`}
               />
               <Stat
-                label="Environments"
-                value={totals.environments}
-                hint={totals.projects === 1 ? "In 1 project" : `In ${totals.projects} projects`}
+                label="Deploying"
+                status={totals.deploying.length ? "running" : undefined}
+                value={totals.deploying.length}
+                hint={totals.deploying.map((s) => s.name).join(", ") || "Nothing in progress"}
               />
               <Stat
-                label="Newest"
-                value={totals.newest ? totals.newest.name : "—"}
-                hint={totals.newest ? relative(totals.newest.createdEpoch) : "No projects yet"}
+                label="Failed"
+                status={totals.failed.length ? "error" : undefined}
+                value={totals.failed.length}
+                hint={totals.failed.map((s) => `${s.name} · ${s.project}`).join(", ") || "No failing services"}
               />
+              {servers && (
+                <Stat
+                  label="Servers"
+                  status={activeServers === servers.length ? undefined : "error"}
+                  value={
+                    <>
+                      {activeServers}
+                      <span className="text-sm text-muted-foreground/70">/{servers.length}</span>
+                    </>
+                  }
+                  hint={
+                    servers.length === 0
+                      ? "No remote servers"
+                      : activeServers === servers.length
+                        ? "All active"
+                        : `${servers.length - activeServers} not checked`
+                  }
+                />
+              )}
             </div>
           </div>
 
@@ -265,8 +314,8 @@ export function ProjectsPage() {
               {(
                 [
                   { id: "all", label: "All" },
-                  { id: "services", label: "With services" },
-                  { id: "empty", label: "Empty" },
+                  { id: "deploying", label: "Deploying" },
+                  { id: "failing", label: "Failing" },
                 ] as const
               ).map((f) => (
                 <button
@@ -373,10 +422,12 @@ export function ProjectsPage() {
               <p className="max-w-md text-sm text-muted-foreground">
                 Create a project to group your apps, databases and environments.
               </p>
-              <Button type="button" className="mt-2" onClick={() => setCreateOpen(true)}>
-                <Plus className="size-4" />
-                Create Project
-              </Button>
+              {canCreate && (
+                <Button type="button" className="mt-2" onClick={() => setCreateOpen(true)}>
+                  <Plus className="size-4" />
+                  Create Project
+                </Button>
+              )}
             </div>
           ) : filtered.length === 0 ? (
             <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground sm:mx-3.5">
@@ -386,7 +437,10 @@ export function ProjectsPage() {
             <div className="flex flex-col gap-5 sm:px-3.5">
               {view === "grid" ? (
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
-                  {pageRows.map((project) => (
+                  {pageRows.map((project) => {
+                    const summaries = project.serviceSummaries ?? [];
+                    const health = getHealth(summaries);
+                    return (
                     <article
                       key={project.id}
                       className="relative flex flex-col gap-[18px] rounded-lg border border-border bg-card p-[22px] transition-[border-color,transform] duration-200 ease-[cubic-bezier(.22,1,.36,1)] hover:-translate-y-0.5 hover:border-muted-foreground/40"
@@ -407,27 +461,39 @@ export function ProjectsPage() {
                             <p className="line-clamp-2 text-[13px] leading-[1.45] text-muted-foreground">{project.description}</p>
                           )}
                         </div>
+                        {health !== "done" && health !== "idle" && (
+                          <span className="flex flex-none items-center gap-1.5 text-xs text-foreground/85">
+                            <StatusDot status={health} className="size-2" />
+                            {STATUS_LABEL[health]}
+                          </span>
+                        )}
+                        <ProjectActions
+                          project={project}
+                          canDelete={canDelete}
+                          onChanged={async () => {
+                            await queryClient.invalidateQueries({ queryKey: ["projects"] });
+                          }}
+                        />
                       </div>
 
                       <div className="flex flex-wrap gap-1.5">
-                        {project.services === 0 && (
+                        {summaries.length === 0 && (
                           <span className="inline-flex h-[26px] items-center rounded-md px-2 text-xs text-muted-foreground/70 ring-1 ring-border ring-inset">
                             No services yet
                           </span>
                         )}
-                        {project.applications > 0 && (
-                          <span className="inline-flex h-[26px] items-center rounded-md px-2 text-xs text-foreground/85 ring-1 ring-border ring-inset">
-                            {project.applications} {project.applications === 1 ? "application" : "applications"}
+                        {summaries.slice(0, MAX_CHIPS).map((service) => (
+                          <span
+                            key={service.id}
+                            className="inline-flex h-[26px] items-center gap-1.5 rounded-md px-2 text-xs text-foreground/85 ring-1 ring-border ring-inset"
+                          >
+                            <StatusDot status={service.status || "idle"} />
+                            {service.name}
                           </span>
-                        )}
-                        {project.databases > 0 && (
-                          <span className="inline-flex h-[26px] items-center rounded-md px-2 text-xs text-foreground/85 ring-1 ring-border ring-inset">
-                            {project.databases} {project.databases === 1 ? "database" : "databases"}
-                          </span>
-                        )}
-                        {project.compose > 0 && (
-                          <span className="inline-flex h-[26px] items-center rounded-md px-2 text-xs text-foreground/85 ring-1 ring-border ring-inset">
-                            {project.compose} compose
+                        ))}
+                        {summaries.length > MAX_CHIPS && (
+                          <span className="inline-flex h-[26px] items-center rounded-md px-2 text-xs text-muted-foreground ring-1 ring-border ring-inset">
+                            +{summaries.length - MAX_CHIPS}
                           </span>
                         )}
                       </div>
@@ -461,7 +527,8 @@ export function ProjectsPage() {
                         <span>{relative(project.createdEpoch)}</span>
                       </div>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="overflow-x-auto rounded-lg border border-border bg-card">
@@ -573,7 +640,7 @@ export function ProjectsPage() {
                     </td>
                     <td className="border-b border-accent px-[18px] py-[13px]">
                       <span className="inline-flex items-center gap-1.5 text-[13px]">
-                        <span className={statusDot(job.status)} />
+                        <StatusDot status={job.status} className="size-2" />
                         {job.status}
                       </span>
                     </td>

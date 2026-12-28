@@ -4,6 +4,7 @@ import { ArrowUpRight, Database, Loader2, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/layout/AppShell";
+import { DatabaseKindIcon } from "@/components/icons/ProviderIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -493,7 +494,7 @@ export function ServiceDbPage() {
             aria-label={`${kind} database`}
             className="relative flex size-11 shrink-0 items-center justify-center rounded-xl border bg-muted/40"
           >
-            <Database className="size-5 text-muted-foreground" />
+            <DatabaseKindIcon kind={kind} className="size-6" />
             <StatusDot status={data.status} />
           </div>
           <div className="min-w-0">

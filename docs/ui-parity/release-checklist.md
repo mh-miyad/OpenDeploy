@@ -6,13 +6,13 @@ until every P0 gate below passes.
 
 | Gate | State |
 |---|---|
-| Frontend typecheck (`cd web && bun run typecheck`) | Pass (this slice) |
-| Frontend build (`cd web && bun run build`, Bun lockfile) | Pass (this slice); pre-existing chunk-size warning |
-| Rust format (`cargo fmt --check`) | Not run this slice |
-| Rust tests (`cargo test --locked`) | Not run this slice |
+| Frontend typecheck (`cd web && bun run typecheck`) | Pass (second slice) |
+| Frontend build (`cd web && bun run build`, Bun lockfile) | Pass (second slice); pre-existing chunk-size warning |
+| Rust format (`cargo fmt --check`) | Not run — no Rust formatting drift expected (`src/api_reads.rs` only); run in Docker/CI |
+| Rust tests (`cargo test --locked`) | Not run on this Windows host (Linux-only `pty-process` dep); Docker/CI run pending |
 | Rust clippy (repo policy) | Not run this slice |
-| Packaged binary smoke (frontend built first, then release binary) | Not run — placeholder/stale `web/dist` embed check (V2-08) pending |
-| Disposable DB E2E (setup → login → create project → detail → create service) | Not run — Docker + PostgreSQL smoke pending |
+| Packaged binary smoke (frontend built first, then release binary) | Docker debug build + disposable PostgreSQL smoke started; result pending at commit time — placeholder/stale `web/dist` embed check (V2-08) after it finishes |
+| Disposable DB E2E (setup → login → create project → detail → create service) | Org/project handler flows coded with persistence verification; HTTP E2E against the Docker-smoke binary pending |
 | Visual parity screenshots (dark/light, 1440x900, 390x844, …) | Not captured; no route is visual PASS |
 | Route matrix complete | 63 SPA routes inventoried in `route-matrix.md`; only shell/Projects/Search touched |
 | License/NOTICE | Dokploy v0.32.0 Apache-2.0 adaptations documented in `reference-map.md`; no proprietary code copied; OpenDeploy `LICENSE`/`NOTICE` unchanged |

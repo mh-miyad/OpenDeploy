@@ -35,27 +35,30 @@ export function StatCard({
   return <div className={className}>{content}</div>;
 }
 
+// Colors ported from Dokploy v0.32.0 dashboard/projects/status-dot.tsx
+// (Apache-2.0); "failed" is OpenDeploy's job-status alias for "error".
 const STATUS_COLORS: Record<string, string> = {
-  done: "bg-emerald-500",
-  running: "bg-amber-500",
-  error: "bg-red-500",
-  failed: "bg-red-500",
-  cancelled: "bg-yellow-500",
+  done: "bg-muted-foreground/70",
+  running: "bg-yellow-600 dark:bg-yellow-500 app-pulse",
+  error: "bg-destructive",
+  failed: "bg-destructive",
+  cancelled: "bg-muted-foreground/70",
+  idle: "bg-muted-foreground/70",
 };
 
 export function StatusDot({
   status,
   className,
 }: {
-  status: string;
+  status?: string | null;
   className?: string;
 }) {
   return (
     <span
       aria-hidden="true"
       className={cn(
-        "size-2 rounded-full shrink-0",
-        STATUS_COLORS[status] ?? "bg-muted-foreground/40",
+        "size-[7px] flex-none rounded-full",
+        STATUS_COLORS[status ?? "idle"] ?? "bg-muted-foreground/70",
         className
       )}
     />

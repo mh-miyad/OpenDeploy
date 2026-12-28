@@ -3,6 +3,7 @@ import { Bell, GitBranch, Globe, HardDrive, Loader2, Package, ScrollText, Vault,
 import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/layout/AppShell";
+import { ProviderIcon } from "@/components/icons/ProviderIcon";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -98,6 +99,7 @@ interface ListCardProps {
   addDialog?: ReactNode;
   itemTitle: (item: AnyItem) => string;
   itemSubtitles: (item: AnyItem) => Array<string | undefined>;
+  itemIcon?: (item: AnyItem) => ReactNode;
   itemId?: (item: AnyItem) => string | undefined;
   itemHref?: (item: AnyItem) => string | undefined;
   beforeList?: (items: AnyItem[]) => ReactNode;
@@ -115,6 +117,7 @@ function ListCard({
   addDialog,
   itemTitle,
   itemSubtitles,
+  itemIcon,
   itemId,
   itemHref,
   beforeList,
@@ -158,6 +161,9 @@ function ListCard({
               const href = itemHref?.(item);
               const content = (
                 <>
+                  {itemIcon && (
+                    <span className="flex size-9 flex-none items-center justify-center">{itemIcon(item)}</span>
+                  )}
                   <span className="flex min-w-0 flex-col gap-1">
                     <span className="truncate text-sm font-semibold">{itemTitle(item)}</span>
                     {itemSubtitles(item)
@@ -317,6 +323,7 @@ function GitCreateDialog({ endpoint, addLabel }: { endpoint: string; addLabel: s
                   setError(null);
                 }}
               >
+                <ProviderIcon id={provider.id} className="size-4" fallback={<GitBranch className="size-4" />} />
                 {provider.name}
               </Button>
             ))}
@@ -534,6 +541,7 @@ function DnsCreateDialog({ endpoint, addLabel }: { endpoint: string; addLabel: s
                   setError(null);
                 }}
               >
+                <ProviderIcon id={provider.id} className="size-4" fallback={<Globe className="size-4" />} />
                 {provider.name}
               </Button>
             ))}
@@ -675,6 +683,13 @@ export function GitPage() {
       addLabel="Add Provider"
       addDialog={<GitCreateDialog endpoint="/api/settings/git-accounts" addLabel="Add Provider" />}
       beforeList={gitKindStrip}
+      itemIcon={(item) => (
+        <ProviderIcon
+          id={kindId(item, ["providerType", "kind", "service", "provider"])}
+          className="size-5"
+          fallback={<GitBranch className="size-5 text-muted-foreground" />}
+        />
+      )}
       itemTitle={(item) => text(item, ["name"]) ?? "Unnamed"}
       itemId={(item) => text(item, ["gitProviderId", "id", "providerId", "provider"])}
       itemHref={(item) => {
@@ -727,6 +742,13 @@ export function DnsPage() {
       emptyDescription="Add Cloudflare or Route53 credentials to manage domain records without leaving OpenDeploy."
       addLabel="Add Provider"
       addDialog={<DnsCreateDialog endpoint="/api/settings/dns-providers" addLabel="Add Provider" />}
+      itemIcon={(item) => (
+        <ProviderIcon
+          id={kindId(item, ["providerType", "kind", "type"])}
+          className="size-5"
+          fallback={<Globe className="size-5 text-muted-foreground" />}
+        />
+      )}
       itemTitle={(item) => text(item, ["name"]) ?? "Unnamed"}
       itemId={(item) => text(item, ["dnsProviderId", "id", "providerId"])}
       itemHref={(item) => {
@@ -775,6 +797,13 @@ export function NotificationsPage() {
       emptyDescription="Nobody is told about anything yet. To send notifications it is required to set at least 1 provider."
       addLabel="Add Notification"
       addHref="/notifications"
+      itemIcon={(item) => (
+        <ProviderIcon
+          id={kindId(item, ["notificationType", "type", "kind", "channel", "providerType"])}
+          className="size-5"
+          fallback={<Bell className="size-5 text-muted-foreground" />}
+        />
+      )}
       itemTitle={(item) => text(item, ["name"]) ?? "Unnamed"}
       itemId={(item) => text(item, ["notificationId", "id"])}
       itemSubtitles={(item) => [
@@ -795,6 +824,13 @@ export function SecretsPage() {
       emptyDescription="You don't have any secrets providers configured. Add a vault to reference its secrets."
       addLabel="Add Provider"
       addHref="/vaults"
+      itemIcon={(item) => (
+        <ProviderIcon
+          id={kindId(item, ["providerType", "kind", "type"])}
+          className="size-5"
+          fallback={<Vault className="size-5 text-muted-foreground" />}
+        />
+      )}
       itemTitle={(item) => text(item, ["name"]) ?? "Unnamed"}
       itemId={(item) => text(item, ["vaultProviderId", "id", "vaultId"])}
       itemHref={(item) => {
@@ -824,6 +860,13 @@ export function TelemetryPage() {
       emptyDescription="Add a service, then choose what each server sends to it."
       addLabel="Add provider"
       addHref="/telemetry"
+      itemIcon={(item) => (
+        <ProviderIcon
+          id={kindId(item, ["providerType", "kind", "type"])}
+          className="size-5"
+          fallback={<ScrollText className="size-5 text-muted-foreground" />}
+        />
+      )}
       itemTitle={(item) => text(item, ["name"]) ?? "Unnamed"}
       itemId={(item) => text(item, ["telemetryProviderId", "id", "providerId"])}
       itemSubtitles={(item) => {

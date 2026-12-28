@@ -9,3 +9,10 @@ OpenDeploy is not affiliated with or endorsed by Dokploy Technology, Inc.
 
 Third-party parts keep their own licenses: the Inter font (assets/fonts/LICENSE), Lucide icons
 (assets/icons/LICENSE-lucide), Simple Icons (CC0) and xterm.js (assets/xterm).
+
+UI components, styles and provider icons adapted on the fix/dokploy-v2-ui-parity branch are
+taken from Dokploy v0.32.0 (commit 4a224a1488a4a232308286ceb97b4122e189e2c1), Apache License 2.0:
+web/src/components/icons/ (provider brand icons), the header/HeaderSlot layout in
+web/src/components/layout/, and the Projects components in web/src/pages/Projects.tsx and
+web/src/components/projects/. No proprietary Dokploy code or brand assets are included;
+provider logos themselves remain trademarks of their respective owners.

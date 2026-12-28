@@ -28,6 +28,7 @@ export default defineConfig({
       "/api": "http://127.0.0.1:3000",
       "/ws": { target: "http://127.0.0.1:3000", ws: true },
       "/servers": { target: "http://127.0.0.1:3000", ws: true },
+      "/opendeploy.svg": "http://127.0.0.1:3000",
       "/login": "http://127.0.0.1:3000",
       "/logout": "http://127.0.0.1:3000",
       "/organizations/switch": "http://127.0.0.1:3000",

@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Database, Globe, Layers, Loader2, MoreHorizontal, Search, Server } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { PageFrame } from "@/components/layout/AppShell";
+import { DatabaseKindIcon } from "@/components/icons/ProviderIcon";
 import { StatusDot } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -133,7 +134,7 @@ function serviceUrl(row: any): string {
 function KindIcon({ kind }: { kind: string }) {
   if (kind === "application") return <Globe className="size-5 text-muted-foreground" />;
   if (kind === "compose") return <Layers className="size-5 text-muted-foreground" />;
-  return <Database className="size-5 text-muted-foreground" />;
+  return <DatabaseKindIcon kind={kind} className="size-5" />;
 }
 
 export function OverviewPage() {
