@@ -126,7 +126,7 @@ export function LoginPage() {
 
   return (
     <div className="container relative flex min-h-svh w-full flex-col items-center justify-center lg:grid lg:max-w-none lg:grid-cols-2 lg:px-0">
-      <div className="relative hidden h-full flex-col p-10 text-foreground lg:flex" style={{ background: "hsl(var(--muted))" }}>
+      <div className="relative hidden h-full flex-col p-10 text-foreground lg:flex" style={{ background: "var(--muted)" }}>
         <div className="flex items-center gap-4">
           <Logo className="size-10" />
           <span className="text-lg font-medium">OpenDeploy</span>

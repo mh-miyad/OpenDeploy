@@ -26,6 +26,7 @@ import {
   LayoutGrid,
   LayoutTemplate,
   LogOut,
+  Menu,
   Moon,
   Package,
   ScrollText,
@@ -39,18 +40,11 @@ import {
   User,
   Users,
   Vault,
+  X,
 } from "lucide-react";
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
-import { Button } from "@/components/ui/button";
 import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbList,
-  BreadcrumbPage,
-} from "@/components/ui/breadcrumb";
-import {
-  Command,
   CommandDialog,
   CommandEmpty,
   CommandGroup,
@@ -66,25 +60,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Separator } from "@/components/ui/separator";
-import {
-  SIDEBAR_COOKIE_NAME,
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  SidebarRail,
-  SidebarTrigger,
-  useSidebar,
-} from "@/components/ui/sidebar";
 import { apiGet, apiPost, UnauthenticatedError, type Me } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -100,147 +75,6 @@ function useMe() {
   return useQuery({ queryKey: ["me"], queryFn: () => apiGet("/api/me") as Promise<Me> });
 }
 
-function useServerClock() {
-  const [time, setTime] = useState<Date | null>(null);
-  useEffect(() => {
-    let base: Date | null = null;
-    let stamp = 0;
-    apiGet("/api/server-time")
-      .then((d: any) => {
-        base = new Date(d.time);
-        stamp = Date.now();
-        setTime(base);
-      })
-      .catch(() => {
-        base = new Date();
-        stamp = Date.now();
-        setTime(base);
-      });
-    const timer = setInterval(() => {
-      if (base) setTime(new Date(base.getTime() + (Date.now() - stamp)));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return time;
-}
-
-function TimeBadge() {
-  const time = useServerClock();
-  if (!time) return null;
-  const formatted = new Intl.DateTimeFormat("en-US", {
-    timeZone: "UTC",
-    timeStyle: "medium",
-    hour12: false,
-  }).format(time);
-  return (
-    <div className="inline-flex items-center gap-1 overflow-hidden rounded-full border p-1 text-xs whitespace-nowrap">
-      <div className="inline-flex items-center gap-1 px-1">
-        <span className="hidden sm:inline">Server Time:</span>
-        <span className="font-medium tabular-nums">{formatted}</span>
-      </div>
-      <span className="hidden rounded-full border bg-foreground/5 px-1.5 py-0.5 text-primary/70 sm:inline">
-        UTC | UTC+00:00
-      </span>
-    </div>
-  );
-}
-
-function MobileCloser() {
-  const { pathname } = useLocation();
-  const { setOpenMobile, isMobile } = useSidebar();
-
-  useEffect(() => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-  }, [pathname, isMobile, setOpenMobile]);
-
-  return null;
-}
-
-function OrgSwitcher({
-  orgs,
-  orgId,
-  onSwitch,
-}: {
-  orgs: Me["orgs"];
-  orgId: string;
-  onSwitch: (id: string) => void;
-}) {
-  const { isMobile } = useSidebar();
-  const [open, setOpen] = useState(false);
-  const activeOrg = orgs.find((o) => o.id === orgId);
-
-  return (
-    <SidebarMenu className="flex gap-2 group-data-[collapsible=icon]:flex-col">
-      <SidebarMenuItem className="w-full min-w-0">
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger asChild>
-            <SidebarMenuButton
-              size="lg"
-              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground group-data-[collapsible=icon]:mx-auto"
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <div className="flex size-6 shrink-0 items-center justify-center rounded-sm border">
-                  <img src="/opendeploy.svg" alt="" className="size-5 transition-all" />
-                </div>
-                <div className="flex min-w-0 flex-1 flex-col items-start group-data-[collapsible=icon]:hidden">
-                  <span className="w-full truncate text-sm font-medium">
-                    {activeOrg?.name ?? "Select Organization"}
-                  </span>
-                </div>
-              </div>
-              <ChevronsUpDown className="ml-auto shrink-0 group-data-[collapsible=icon]:hidden" />
-            </SidebarMenuButton>
-          </PopoverTrigger>
-          <PopoverContent className="w-96 p-0" align="start" side={isMobile ? "bottom" : "right"} sideOffset={4}>
-            <Command>
-              <CommandInput placeholder="Search organizations..." className="h-9" />
-              <CommandList className="max-h-[min(60vh,24rem)]">
-                <CommandEmpty>No organizations found.</CommandEmpty>
-                <CommandGroup heading="Organizations">
-                  {orgs.map((org) => (
-                    <CommandItem
-                      key={org.id}
-                      value={org.name}
-                      onSelect={async () => {
-                        setOpen(false);
-                        await onSwitch(org.id);
-                      }}
-                      className="flex items-center justify-between gap-1"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <div className="flex size-6 shrink-0 items-center justify-center rounded-sm border">
-                          <img src="/opendeploy.svg" alt="" className="size-5 transition-all" />
-                        </div>
-                        <span className="truncate">{org.name}</span>
-                      </div>
-                      {org.id === orgId && <Check className="ml-auto size-4 shrink-0" />}
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              </CommandList>
-            </Command>
-          </PopoverContent>
-        </Popover>
-      </SidebarMenuItem>
-      <SidebarMenuItem className="group-data-[collapsible=icon]:mt-2">
-        <Button
-          asChild
-          variant="ghost"
-          size="icon"
-          className="relative shrink-0 group-data-[collapsible=icon]:mx-auto"
-          aria-label="Notifications"
-        >
-          <Link to="/settings/notifications">
-            <Bell className="size-4" />
-          </Link>
-        </Button>
-      </SidebarMenuItem>
-    </SidebarMenu>
-  );
-}
-
 export function AppShell() {
   const { data: me, error: meError } = useMe();
 
@@ -249,6 +83,7 @@ export function AppShell() {
   }, [meError]);
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [debouncedPaletteQuery, setDebouncedPaletteQuery] = useState("");
@@ -272,13 +107,6 @@ export function AppShell() {
       }>,
     enabled: debouncedPaletteQuery.length > 0,
   });
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
-    const value = document.cookie
-      .split("; ")
-      .find((row) => row.startsWith(`${SIDEBAR_COOKIE_NAME}=`))
-      ?.split("=")[1];
-    return value === undefined ? true : value === "true";
-  });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -291,6 +119,10 @@ export function AppShell() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
 
   if (!me) {
     return (
@@ -337,33 +169,42 @@ export function AppShell() {
     { title: "S3 Destinations", href: "/settings/destinations", icon: <HardDrive />, show: me.isAdmin, internal: true },
     { title: "Certificates", href: "/settings/certificates", icon: <ShieldCheck />, show: me.isAdmin, internal: true },
     { title: "Notifications", href: "/settings/notifications", icon: <Bell />, show: me.isAdmin, internal: true },
-    { title: "Settings", href: "/settings/profile", icon: <Settings />, internal: true },
     { title: "Updates", href: "/opendeploy-update", icon: <Download />, show: me.local && me.isAdmin },
   ];
   const visibleHome = homeItems.filter((i) => i.show !== false);
   const visibleSettings = settingsItems.filter((i) => i.show !== false);
   const allItems = [...visibleHome, ...visibleSettings];
-  const crumb =
-    pathname.startsWith("/projects/")
-      ? "Project"
-      : pathname.startsWith("/projects")
-        ? "Projects"
-        : pathname.startsWith("/overview")
-          ? "Overview"
-          : pathname.startsWith("/jobs")
-            ? "Deployments"
-            : pathname.startsWith("/servers")
-              ? "Remote Servers"
-              : pathname.startsWith("/templates")
-                ? "Templates"
-                : pathname.startsWith("/deploy")
-                  ? "Deploy"
-                  : pathname.startsWith("/settings")
-                    ? "Settings"
-                    : pathname.startsWith("/services") || pathname.startsWith("/logs") || pathname.startsWith("/monitoring")
-                      ? "Service"
-                      : "Home";
   const initial = me.email.charAt(0).toUpperCase();
+  const activeOrg = me.orgs.find((o) => o.id === me.orgId);
+  const canSeeInfrastructure = Boolean(p.docker || p.traefikFiles);
+
+  const section: "settings" | "servers" | "workspace" = pathname.startsWith("/settings")
+    ? "settings"
+    : pathname.startsWith("/servers")
+      ? "servers"
+      : "workspace";
+
+  const serverMatch = pathname.match(/^\/servers\/([^/]+)/);
+  const serverItems: NavItem[] = serverMatch
+    ? [
+        { title: "Overview", href: `/servers/${serverMatch[1]}`, icon: <Server />, internal: true },
+        { title: "Docker", href: `/servers/${serverMatch[1]}/docker`, icon: <Blocks />, internal: true },
+        { title: "Files", href: `/servers/${serverMatch[1]}/files`, icon: <Folder />, internal: true },
+        { title: "Web", href: `/servers/${serverMatch[1]}/web`, icon: <Globe />, internal: true },
+        { title: "Networks", href: `/servers/${serverMatch[1]}/networks`, icon: <Activity />, internal: true },
+        { title: "Packages", href: `/servers/${serverMatch[1]}/packages`, icon: <Download />, internal: true },
+        { title: "Firewall", href: `/servers/${serverMatch[1]}/firewall`, icon: <ShieldCheck />, internal: true },
+        { title: "Security", href: `/servers/${serverMatch[1]}/security`, icon: <ShieldCheck />, internal: true },
+        { title: "Health", href: `/servers/${serverMatch[1]}/health`, icon: <Activity />, internal: true },
+        { title: "Nodes", href: `/servers/${serverMatch[1]}/nodes`, icon: <Server />, internal: true },
+        { title: "Command", href: `/servers/${serverMatch[1]}/command`, icon: <Blocks />, internal: true },
+      ]
+    : [{ title: "Remote Servers", href: "/servers", icon: <Server />, internal: true }];
+
+  const workspaceItems = visibleHome.filter((i) =>
+    ["/", "/overview", "/schedules", "/backups", "/templates", "/deploy"].includes(i.href),
+  );
+  const subItems = section === "settings" ? visibleSettings : section === "servers" ? serverItems : workspaceItems;
 
   const switchOrg = async (id: string) => {
     const body = new URLSearchParams({ id });
@@ -381,159 +222,232 @@ export function AppShell() {
     localStorage.setItem("theme", dark ? "dark" : "light");
   };
 
-  const renderItem = (item: NavItem) => {
-    const active =
-      item.internal &&
-      (item.href === "/"
-        ? pathname === "/" || pathname === "/home"
-        : pathname === item.href || pathname.startsWith(`${item.href}/`));
-    return (
-      <SidebarMenuItem key={item.title}>
-        <SidebarMenuButton asChild isActive={active} tooltip={item.title}>
-          {item.internal ? (
-            <Link to={item.href as any} className="flex w-full items-center gap-2">
-              {item.icon}
-              <span>{item.title}</span>
-            </Link>
-          ) : (
-            <a href={item.href} className="flex w-full items-center gap-2">
-              {item.icon}
-              <span>{item.title}</span>
-            </a>
-          )}
-        </SidebarMenuButton>
-      </SidebarMenuItem>
+  const isActive = (item: NavItem) =>
+    item.internal &&
+    (item.href === "/"
+      ? pathname === "/" || pathname === "/home"
+      : pathname === item.href || pathname.startsWith(`${item.href}/`));
+
+  const renderSubItem = (item: NavItem) => {
+    const active = isActive(item);
+    const cls = cn(
+      "flex shrink-0 items-center px-3 text-sm font-medium whitespace-nowrap transition-colors",
+      active
+        ? "text-foreground shadow-[inset_0_-1px_0_var(--foreground)]"
+        : "text-muted-foreground hover:text-foreground",
+    );
+    return item.internal ? (
+      <Link key={item.title} to={item.href as any} className={cls}>
+        {item.title}
+      </Link>
+    ) : (
+      <a key={item.title} href={item.href} className={cls}>
+        {item.title}
+      </a>
     );
   };
 
+  const renderMenuItem = (item: NavItem) => {
+    const cls = "flex h-11 items-center justify-between border-b border-border text-[15px] font-medium text-muted-foreground";
+    return item.internal ? (
+      <Link key={item.title} to={item.href as any} className={cls} onClick={() => setMenuOpen(false)}>
+        {item.title}
+        <span className="text-muted-foreground/70">→</span>
+      </Link>
+    ) : (
+      <a key={item.title} href={item.href} className={cls}>
+        {item.title}
+        <span className="text-muted-foreground/70">→</span>
+      </a>
+    );
+  };
+
+  const primaryNav: { to: string; label: string; show: boolean }[] = [
+    { to: "/projects", label: "Projects", show: true },
+    { to: "/servers", label: "Infrastructure", show: canSeeInfrastructure },
+    { to: "/settings/profile", label: "Settings", show: true },
+  ];
+
   return (
-    <SidebarProvider
-      open={sidebarOpen}
-      onOpenChange={setSidebarOpen}
-      style={
-        {
-          "--sidebar-width": "19.5rem",
-          "--sidebar-width-mobile": "19.5rem",
-        } as CSSProperties
-      }
-    >
-      <MobileCloser />
-      <Sidebar collapsible="icon" variant="floating">
-        <SidebarHeader>
-          <OrgSwitcher orgs={me.orgs} orgId={me.orgId} onSwitch={switchOrg} />
-        </SidebarHeader>
-        <SidebarContent>
-          <SidebarGroup>
-            <SidebarGroupLabel>Home</SidebarGroupLabel>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton tooltip="Search" onClick={() => setPaletteOpen(true)}>
-                  <Search />
-                  <span>Search</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              {visibleHome.map(renderItem)}
-            </SidebarMenu>
-          </SidebarGroup>
-          <SidebarGroup>
-            <SidebarGroupLabel>Settings</SidebarGroupLabel>
-            <SidebarMenu className="gap-1">{visibleSettings.map(renderItem)}</SidebarMenu>
-          </SidebarGroup>
-        </SidebarContent>
-        <SidebarFooter>
-          <SidebarMenu className="flex flex-col gap-2">
-            {me.local && me.isAdmin && (
-              <SidebarMenuItem className="group-data-[collapsible=icon]:hidden">
-                <Button asChild variant="outline" className="w-full justify-center">
-                  <a href="/opendeploy-update">
-                    <Download className="size-4" /> Update Available
-                    <span className="ml-auto size-2 rounded-full bg-emerald-500" aria-hidden />
-                  </a>
-                </Button>
-              </SidebarMenuItem>
-            )}
-            <SidebarMenuItem>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <SidebarMenuButton
-                    size="lg"
-                    className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground group-data-[collapsible=icon]:mx-auto"
-                  >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-sm font-semibold">
-                      {initial}
-                    </span>
-                    <span className="grid min-w-0 flex-1 text-left leading-tight group-data-[collapsible=icon]:hidden">
-                      <span className="truncate text-sm font-semibold">Account</span>
-                      <span className="truncate text-xs text-muted-foreground">{me.email}</span>
-                    </span>
-                    <ChevronsUpDown className="ml-auto size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
-                  </SidebarMenuButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" side="top" className="w-56">
-                  <DropdownMenuLabel>
-                    <span className="flex flex-col text-sm font-medium">
-                      My Account
-                      <span className="text-xs font-normal text-muted-foreground">{me.email}</span>
-                    </span>
-                  </DropdownMenuLabel>
+    <div className="flex min-h-screen flex-col bg-background text-foreground">
+      <header className="group/header sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur-md">
+        <div className="flex h-14 items-center gap-4 px-5">
+          <Link to="/projects" aria-label="Home" className="flex-none">
+            <img src="/opendeploy.svg" alt="OpenDeploy" className="size-6" />
+          </Link>
+          <span aria-hidden className="text-lg text-muted-foreground/30 max-md:hidden">
+            /
+          </span>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger className="flex h-[34px] items-center gap-2 rounded-md border border-transparent px-2 text-sm font-semibold hover:border-muted-foreground/30 hover:bg-accent">
+              <span className="flex size-4 flex-none items-center justify-center overflow-hidden rounded-[4px] bg-foreground text-[10px] text-background">
+                {activeOrg?.name.charAt(0).toUpperCase() ?? "O"}
+              </span>
+              <span className="max-w-48 truncate max-md:hidden">{activeOrg?.name ?? "Select Organization"}</span>
+              <ChevronsUpDown className="size-3.5 text-muted-foreground" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-80 p-0">
+              <div className="border-b border-border p-2">
+                <span className="app-label pl-1.5">Organizations</span>
+              </div>
+              <div className="max-h-80 overflow-y-auto p-1">
+                {me.orgs.length === 0 && (
+                  <p className="px-2 py-6 text-center text-sm text-muted-foreground">No organizations found</p>
+                )}
+                {me.orgs.map((org) => (
                   <DropdownMenuItem
-                    onSelect={(e) => {
-                      e.preventDefault();
-                      toggleTheme();
+                    key={org.id}
+                    className="h-9 gap-2.5"
+                    onSelect={async () => {
+                      if (org.id !== me.orgId) await switchOrg(org.id);
                     }}
                   >
-                    <Sun className="size-4 dark:hidden" />
-                    <Moon className="hidden size-4 dark:block" />
-                    Toggle theme
+                    <span className="flex size-5 flex-none items-center justify-center rounded-[5px] bg-input text-[11px] font-medium text-foreground">
+                      {org.name.charAt(0).toUpperCase()}
+                    </span>
+                    <span className="flex-1 truncate font-medium">{org.name}</span>
+                    {org.id === me.orgId && <Check className="size-3.5" />}
                   </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link to="/settings/profile">Profile</Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link to="/projects">Projects</Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => void logout()}>
-                    <LogOut className="size-4" /> Log out
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </SidebarMenuItem>
-            <div className="px-3 text-center text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
-              Version v{me.version}
-            </div>
-          </SidebarMenu>
-        </SidebarFooter>
-        <SidebarRail />
-      </Sidebar>
-      <SidebarInset>
-        <header className="flex h-16 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
-          <div className="flex w-full items-center justify-between px-4">
-            <div className="flex items-center gap-2">
-              <SidebarTrigger className="-ml-1" />
-              <Separator orientation="vertical" className="mr-2 h-4" />
-              <Breadcrumb>
-                <BreadcrumbList>
-                  <BreadcrumbItem className="block">
-                    <BreadcrumbPage>{crumb}</BreadcrumbPage>
-                  </BreadcrumbItem>
-                </BreadcrumbList>
-              </Breadcrumb>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" className="hidden h-9 w-56 justify-start text-muted-foreground md:inline-flex" onClick={() => setPaletteOpen(true)}>
-                <Search className="size-3.5" />
-                <span className="flex-1 text-left">Search or jump to...</span>
-                <kbd className="rounded border px-1 font-sans text-[11px]">Ctrl K</kbd>
-              </Button>
-              <TimeBadge />
-            </div>
-          </div>
-        </header>
-        <div className="flex w-full min-w-0 flex-1 flex-col p-4 pt-0">
-          <Outlet />
+                ))}
+              </div>
+              <div className="border-t border-border p-1">
+                <DropdownMenuItem asChild className="h-8">
+                  <Link to="/settings/organizations">Manage organizations</Link>
+                </DropdownMenuItem>
+              </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <nav aria-label="Primary" className="ml-3 flex self-stretch max-md:hidden">
+            {primaryNav
+              .filter((item) => item.show)
+              .map((item) => (
+                <Link
+                  key={item.to}
+                  to={item.to as any}
+                  className="flex items-center px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+                  activeProps={{
+                    className: "text-foreground! shadow-[inset_0_-1px_0_var(--foreground)]",
+                  }}
+                >
+                  {item.label}
+                </Link>
+              ))}
+          </nav>
+
+          <span className="flex-1" />
+
+          <button
+            type="button"
+            aria-label="Search"
+            onClick={() => setPaletteOpen(true)}
+            className="flex h-[34px] flex-none items-center gap-2.5 rounded-md border border-border bg-card px-2.5 text-left text-sm text-muted-foreground hover:border-muted-foreground/30 hover:text-foreground max-md:hidden lg:w-64"
+          >
+            <Search className="size-3.5" />
+            <span className="flex-1 max-lg:hidden">Search or jump to…</span>
+            <kbd className="rounded-md border border-input px-1.5 font-sans text-[11px] max-lg:hidden">Ctrl K</kbd>
+          </button>
+
+          <button
+            type="button"
+            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(!menuOpen)}
+            className="flex size-9 items-center justify-center rounded-md border border-input hover:border-muted-foreground/30 hover:bg-accent md:hidden"
+          >
+            {menuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
+          </button>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              aria-label="Account menu"
+              className="flex size-9 flex-none items-center justify-center rounded-full border border-input bg-muted text-sm font-semibold hover:border-muted-foreground/30"
+            >
+              {initial}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuLabel className="flex flex-col gap-0.5 py-2.5">
+                <span className="text-sm font-semibold">My Account</span>
+                <span className="text-xs font-normal text-muted-foreground">{me.email}</span>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem asChild className="h-8">
+                <Link to="/settings/profile">
+                  <User className="text-muted-foreground" /> Profile
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild className="h-8">
+                <Link to="/projects">
+                  <Folder className="text-muted-foreground" /> Projects
+                </Link>
+              </DropdownMenuItem>
+              {canSeeInfrastructure && (
+                <DropdownMenuItem asChild className="h-8">
+                  <Link to="/servers">
+                    <Server className="text-muted-foreground" /> Infrastructure
+                  </Link>
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem asChild className="h-8">
+                <Link to="/settings/profile">
+                  <Settings className="text-muted-foreground" /> Settings
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="h-8"
+                onSelect={(e) => {
+                  e.preventDefault();
+                  toggleTheme();
+                }}
+              >
+                <Sun className="size-4 dark:hidden" />
+                <Moon className="hidden size-4 dark:block" />
+                Toggle theme
+              </DropdownMenuItem>
+              <div className="px-2 py-1.5 text-xs text-muted-foreground">Version v{me.version}</div>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="h-8" onSelect={() => void logout()}>
+                <LogOut className="text-muted-foreground" /> Log out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-      </SidebarInset>
+
+        <nav
+          aria-label={section === "settings" ? "Settings" : section === "servers" ? "Infrastructure" : "Workspace"}
+          className="flex h-11 items-stretch gap-1 overflow-x-auto border-t border-border px-3 max-md:hidden"
+        >
+          {subItems.map(renderSubItem)}
+        </nav>
+
+        {menuOpen && (
+          <nav aria-label="Mobile" className="flex flex-col border-t border-border bg-background px-4 pt-2 pb-5 md:hidden">
+            <span className="app-label pt-2">Workspace</span>
+            {visibleHome.filter((i) => i.internal).map(renderMenuItem)}
+            <span className="app-label pt-4">Settings</span>
+            {visibleSettings.filter((i) => i.internal).map(renderMenuItem)}
+            <span className="app-label pt-4">More</span>
+            {[...visibleHome, ...visibleSettings].filter((i) => !i.internal).map(renderMenuItem)}
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                setPaletteOpen(true);
+              }}
+              className="mt-4 flex h-11 items-center gap-2 rounded-md border border-input bg-card px-3 text-left text-sm text-muted-foreground"
+            >
+              <Search className="size-4" />
+              Search
+            </button>
+          </nav>
+        )}
+      </header>
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        <Outlet />
+      </main>
 
       <CommandDialog
         open={paletteOpen}
@@ -643,16 +557,14 @@ export function AppShell() {
         </CommandList>
       </CommandDialog>
       <Toaster />
-    </SidebarProvider>
+    </div>
   );
 }
 
 export function PageFrame({ children }: { children: ReactNode }) {
   return (
-    <div className="w-full">
-      <div className="h-full rounded-xl bg-sidebar p-2.5">
-        <div className="flex h-full flex-col gap-6 rounded-xl bg-background p-6 shadow-md">{children}</div>
-      </div>
+    <div className="mx-auto w-full max-w-[1400px] px-4 sm:px-8">
+      <div className="flex flex-col gap-6 pt-8 pb-16">{children}</div>
     </div>
   );
 }

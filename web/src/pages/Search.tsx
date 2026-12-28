@@ -42,7 +42,7 @@ function KindIcon({ kind }: { kind: string }) {
 }
 
 export function SearchPage() {
-  const { q = "" } = useSearch({ strict: false }) as { q?: string };
+  const { q = "" } = useSearch({ from: "/search" });
   const navigate = useNavigate();
   const query = q.trim();
   const [input, setInput] = useState(q);
@@ -63,10 +63,9 @@ export function SearchPage() {
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     const value = input.trim();
-    // Routes here have no validateSearch, so TanStack's types reject arbitrary search keys.
-    void (navigate as any)({
+    void navigate({
       to: "/search",
-      search: (prev: Record<string, unknown>) => ({ ...prev, q: value }),
+      search: { q: value || undefined },
       replace: true,
     });
   };

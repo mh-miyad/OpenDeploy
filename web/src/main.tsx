@@ -128,6 +128,9 @@ const overviewRoute = createRoute({
 const projectsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/projects",
+  validateSearch: (search: Record<string, unknown>): { q?: string } => ({
+    q: typeof search.q === "string" && search.q ? search.q : undefined,
+  }),
   component: ProjectsPage,
   errorComponent: ({ error }) => {
     if (error instanceof UnauthenticatedError) window.location.href = "/login";
@@ -336,6 +339,9 @@ const invitationRoute = createRoute({
 const searchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/search",
+  validateSearch: (search: Record<string, unknown>): { q?: string } => ({
+    q: typeof search.q === "string" && search.q ? search.q : undefined,
+  }),
   component: SearchPage,
 });
 
