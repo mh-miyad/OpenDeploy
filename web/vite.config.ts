@@ -79,6 +79,47 @@ const brand = (): Plugin => ({
 	},
 });
 
+const PATCHES: Record<string, [string, string][]> = {
+	"src/components/layouts/app-sidebar.tsx": [
+		["	FolderKanban,\n", "	FolderKanban,\n	FolderOpen,\n"],
+		[
+			"					)}\n				</Group>\n				<SettingsGroups",
+			`					)}
+					{permissions?.organization.update && (
+						<ItemTooltip label="Files" collapsed={collapsed}>
+							<Link
+								to="/files"
+								{...itemProps(pathname.startsWith("/files"), collapsed)}
+							>
+								<ItemLabel icon={FolderOpen} label="Files" collapsed={collapsed} />
+							</Link>
+						</ItemTooltip>
+					)}
+				</Group>
+				<SettingsGroups`,
+		],
+	],
+};
+
+/** Small additions to files that are too large to keep a copy of. */
+const patches = (): Plugin => ({
+	name: "opendeploy-patches",
+	enforce: "pre",
+	transform(code, id) {
+		const [, name = ""] = id.split("?")[0]?.split("/upstream/") ?? [];
+		const changes = PATCHES[name];
+		if (!changes) return null;
+		let next = code.replaceAll("\r\n", "\n");
+		for (const [from, to] of changes) {
+			if (next.split(from).length !== 2) {
+				this.error(`The patch for ${name} no longer fits: ${from.trim()}`);
+			}
+			next = next.replace(from, () => to);
+		}
+		return { code: next, map: null };
+	},
+});
+
 const backend = process.env.OPENDEPLOY_BACKEND ?? "http://127.0.0.1:3000";
 const { version } = JSON.parse(readFileSync(`${root}/package.json`, "utf8"));
 
@@ -86,6 +127,7 @@ export default defineConfig({
 	plugins: [
 		layers(),
 		brand(),
+		patches(),
 		tanstackRouter({
 			target: "react",
 			routesDirectory: "./upstream/src/routes",

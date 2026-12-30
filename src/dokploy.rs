@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, PgConnection, PgPool};
@@ -100,10 +101,13 @@ pub async fn status(app: &App, actor: &Actor) -> AppResult<Value> {
         .map(|n| n.parse().unwrap_or(0));
     let mut count = || counts.next().unwrap_or(0_i64);
     let moved: Option<(String, String)> =
-        sqlx::query_as("select id, name from organization where id = $1")
-            .bind(found.get("organization"))
-            .fetch_optional(&app.pool)
-            .await?;
+        sqlx::query_as(
+            "select id, name from organization
+             where id = coalesce((select ours from opendeploy.moved_organization where theirs = $1), $1)",
+        )
+        .bind(found.get("organization"))
+        .fetch_optional(&app.pool)
+        .await?;
     Ok(json!({
         "found": found.exists(), "running": found.is_on(), "version": found.version(),
         "projects": count(), "applications": count(), "compose": count(), "databases": count(), "users": count(),
@@ -254,7 +258,7 @@ mv {file}.part {file}",
         tracing::warn!("The SSH keys from Dokploy stay as they are: {e:#}");
     }
     for (table, count) in &moved.counts {
-        job.line(&format!("  {count} {table}"));
+        job.line(&format!("  {table}: {count}"));
     }
     if moved.unreadable > 0 {
         job.line(&format!(
@@ -288,6 +292,8 @@ struct Moved {
     counts: BTreeMap<String, u64>,
     unreadable: usize,
     organization: String,
+    /// The organization of Dokploy whose content went into the unused one of this account.
+    joined: Option<(String, String)>,
     /// The domain at which Dokploy could be opened.
     host: Option<String>,
 }
@@ -303,12 +309,12 @@ async fn columns(db: impl sqlx::PgExecutor<'_>) -> AppResult<BTreeMap<String, Ve
     Ok(rows.into_iter().collect())
 }
 
-/// Changes the texts in a row: ids of people who are known here under another id, and saved
-/// secrets, which are encrypted with another key here.
-fn translate(value: &mut Value, people: &HashMap<String, String>, foreign: &Foreign, unreadable: &mut usize) {
+/// Changes the texts in a row: ids of what is known here under another id, and saved secrets,
+/// which are encrypted with another key here.
+fn translate(value: &mut Value, ids: &HashMap<String, String>, foreign: &Foreign, unreadable: &mut usize) {
     match value {
         Value::String(text) => {
-            if let Some(id) = people.get(text) {
+            if let Some(id) = ids.get(text) {
                 *text = id.clone();
             } else if let Some(converted) = foreign.convert(text) {
                 match converted {
@@ -319,16 +325,40 @@ fn translate(value: &mut Value, people: &HashMap<String, String>, foreign: &Fore
         }
         Value::Array(list) => {
             for item in list {
-                translate(item, people, foreign, unreadable);
+                translate(item, ids, foreign, unreadable);
             }
         }
         Value::Object(map) => {
             for item in map.values_mut() {
-                translate(item, people, foreign, unreadable);
+                translate(item, ids, foreign, unreadable);
             }
         }
         _ => {}
     }
+}
+
+/// Whether nothing was made in the organization yet. Then the one of Dokploy takes its place,
+/// instead of standing next to an empty one, often with the same name.
+async fn is_unused(tx: &mut PgConnection, organization: &str) -> AppResult<bool> {
+    let queries: Vec<String> = sqlx::query_scalar(
+        r#"select format('select exists (select 1 from %s where %I = $1)', c.conrelid::regclass, a.attname)
+           from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+           where c.contype = 'f' and c.confrelid = 'organization'::regclass
+             and c.conrelid not in ('member'::regclass, 'audit_log'::regclass, 'opendeploy.job'::regclass)"#,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let members = "select count(*) > 1 from member where organization_id = $1";
+    for query in queries.into_iter().chain([members.to_string()]) {
+        let used: bool = sqlx::query_scalar(AssertSqlSafe(query))
+            .bind(organization)
+            .fetch_one(&mut *tx)
+            .await?;
+        if used {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 async fn copy(
@@ -352,10 +382,35 @@ async fn copy(
             .filter_map(|(id, email)| Some((id, ours.get(&email)?.clone())))
             .collect()
     };
-    let slugs: Vec<String> =
-        sqlx::query_scalar("select slug from organization where slug is not null")
+    let organizations: Vec<(String, Option<String>)> =
+        sqlx::query_as("select name, slug from organization")
             .fetch_all(&mut *tx)
             .await?;
+    let main: Option<String> =
+        sqlx::query_scalar("select id from organization order by created_at, id limit 1")
+            .fetch_optional(from)
+            .await?;
+    let mut ids = people.clone();
+    if let Some(main) = main {
+        // Someone may go back to Dokploy and move again later.
+        let before: Option<String> =
+            sqlx::query_scalar("select ours from opendeploy.moved_organization where theirs = $1")
+                .bind(&main)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let ours = match before {
+            Some(ours) => Some(ours),
+            None if main != actor.org_id && is_unused(&mut *tx, &actor.org_id).await? => {
+                Some(actor.org_id.clone())
+            }
+            None => None,
+        };
+        if let Some(ours) = ours {
+            ids.insert(main.clone(), ours.clone());
+            moved.joined = Some((main, ours));
+        }
+    }
+    let joined = moved.joined.as_ref().map_or("", |(_, ours)| ours).to_string();
 
     // Rows may arrive before those they refer to. `check_references` looks at them afterwards.
     let free = "set local session_replication_role = replica";
@@ -385,7 +440,7 @@ async fn copy(
             })
             .collect();
         for row in &mut rows {
-            translate(row, &people, foreign, &mut moved.unreadable);
+            translate(row, &ids, foreign, &mut moved.unreadable);
             match table.as_str() {
                 "two_factor" => {
                     for column in ["secret", "backup_codes"] {
@@ -395,8 +450,21 @@ async fn copy(
                         }
                     }
                 }
-                "organization" if slugs.iter().any(|s| row["slug"] == s.as_str()) => {
-                    row["slug"] = Value::Null;
+                "organization" if row["id"] != joined.as_str() => {
+                    if organizations.iter().any(|(_, slug)| slug.as_deref() == row["slug"].as_str()) {
+                        row["slug"] = Value::Null;
+                    }
+                    if organizations.iter().any(|(name, _)| row["name"] == name.as_str()) {
+                        row["name"] = format!("{} (Dokploy)", row["name"].as_str().unwrap_or("")).into();
+                    }
+                }
+                // A key keeps its organization in a text of its own.
+                "apikey" => {
+                    if let (Some((main, ours)), Some(text)) =
+                        (&moved.joined, row["metadata"].as_str())
+                    {
+                        row["metadata"] = text.replace(main.as_str(), ours).into();
+                    }
                 }
                 // Whoever has an account here keeps opening the organization they chose here.
                 "member" if people.values().any(|id| row["user_id"] == id.as_str()) => {
@@ -404,6 +472,11 @@ async fn copy(
                 }
                 _ => {}
             }
+        }
+        if table == "member" {
+            rows.retain(|row| {
+                row["user_id"] != actor.id.as_str() || row["organization_id"] != joined.as_str()
+            });
         }
         let list = known
             .iter()
@@ -475,20 +548,49 @@ async fn claim(
     actor: &Actor,
     moved: &mut Moved,
 ) -> AppResult<()> {
-    let organizations: Vec<(String, String)> =
-        sqlx::query_as("select id, name from organization order by created_at, id")
+    if let Some((main, ours)) = &moved.joined {
+        let (name, logo, created): (String, Option<String>, NaiveDateTime) =
+            sqlx::query_as("select name, logo, created_at from organization where id = $1")
+                .bind(main)
+                .fetch_one(from)
+                .await?;
+        // It must stay the oldest one. See `User::load`.
+        sqlx::query(
+            "update organization set name = $1, logo = coalesce(logo, $2), created_at = least(created_at, $3) where id = $4",
+        )
+        .bind(name)
+        .bind(logo)
+        .bind(created)
+        .bind(ours)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "insert into opendeploy.moved_organization (theirs, ours) values ($1, $2) on conflict do nothing",
+        )
+        .bind(main)
+        .bind(ours)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let organizations: Vec<String> =
+        sqlx::query_scalar("select id from organization order by created_at, id")
             .fetch_all(from)
             .await?;
-    for (i, (id, name)) in organizations.iter().enumerate() {
+    for (i, id) in organizations.iter().enumerate() {
+        let id = match &moved.joined {
+            Some((main, ours)) if main == id => ours,
+            _ => id,
+        };
         // The first organization is the one whose members may use this machine. See `User::load`.
         let role = if i == 0 { "owner" } else { "admin" };
         if i == 0 {
-            moved.organization.clone_from(name);
-            sqlx::query("update organization set owner_id = $1 where id = $2")
-                .bind(&actor.id)
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
+            moved.organization = sqlx::query_scalar(
+                "update organization set owner_id = $1 where id = $2 returning name",
+            )
+            .bind(&actor.id)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
             sqlx::query(
                 "update member set role = 'admin' where organization_id = $1 and role = 'owner' and user_id <> $2",
             )

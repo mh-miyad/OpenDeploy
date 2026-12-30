@@ -173,6 +173,10 @@ pub async fn page(State(_): State<App>, actor: Actor) -> AppResult<Html> {
 
 pub async fn data(actor: &Actor) -> AppResult<Value> {
     owner_only(actor)?;
+    // The interface asks on every page. A program that was built from source has no releases.
+    if address().is_err() {
+        return Ok(json!({"latestVersion": null, "updateAvailable": false}));
+    }
     let found = releases().await?;
     let latest = found.first().map(Release::version);
     Ok(json!({"latestVersion": latest, "updateAvailable": latest.is_some()}))

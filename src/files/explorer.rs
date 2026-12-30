@@ -770,6 +770,24 @@ pub async fn link(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Value> 
     })
 }
 
+#[derive(Deserialize)]
+pub struct Wanted {
+    place: String,
+    path: String,
+}
+
+/// A plain link that starts a download, wherever the file is.
+pub async fn fetch(
+    State(app): State<App>,
+    actor: Actor,
+    Query(q): Query<Wanted>,
+) -> AppResult<Redirect> {
+    let fields = [("place", q.place), ("path", q.path)];
+    let input = api::Input::new(fields.map(|(name, v)| (name.into(), v.into())).into_iter().collect());
+    let found = link(&app, &actor, &input).await?;
+    Ok(Redirect::to(found["url"].as_str().unwrap_or("/")))
+}
+
 pub async fn job(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Value> {
     admin_only(actor)?;
     let job = jobs::load(app, actor, &i.text("jobId")).await?;

@@ -81,6 +81,19 @@ fn is_bucket(s: &str) -> bool {
 }
 
 impl Storage {
+    async fn try_out(&self, target: &Target) -> AppResult<()> {
+        let probe = quote(&self.path(&format!("opendeploy-test-{}", random(8))));
+        let script = format!(
+            "set -e\n{}flags='--retries 1 --low-level-retries 2 --contimeout 5s --timeout 10s'
+echo test | rclone rcat $flags {probe}
+[ \"$(rclone cat $flags {probe})\" = test ]
+rclone deletefile $flags {probe}",
+            self.script()?
+        );
+        target.root_secret(&script).await?.ok()?;
+        Ok(())
+    }
+
     fn text(&self, key: &str) -> &str {
         self.0[key].as_str().unwrap_or("")
     }
@@ -255,20 +268,55 @@ pub struct StorageInput {
     flags: String,
 }
 
-async fn save(app: App, actor: Actor, id: Option<String>, i: StorageInput) -> AppResult<Redirect> {
-    let name = clean_name(&i.name)?;
-    let (endpoint, bucket) = (i.endpoint.trim(), i.bucket.trim().trim_matches('/'));
+fn check(
+    endpoint: &str,
+    bucket: &str,
+    provider: &str,
+    access: &str,
+    flags: &[String],
+) -> AppResult<()> {
     if !is_plain(endpoint) || !(endpoint.starts_with("https://") || endpoint.starts_with("http://"))
     {
         return bad("The endpoint must start with https:// or http://.");
     }
-    if !is_bucket(bucket) || !is_plain(i.provider.trim()) || !is_plain(i.access.trim()) {
+    if !is_bucket(bucket) || !is_plain(provider) || !is_plain(access) {
         return bad("Enter the bucket name and the access key.");
     }
-    let flags: Vec<String> = i.flags.split_whitespace().map(str::to_string).collect();
     if !flags.iter().all(|f| is_extra_flag(f)) {
         return bad("Additional options must look like --s3-sign-accept-encoding=false.");
     }
+    Ok(())
+}
+
+/// Tries out what is typed in the form, before it is saved.
+pub async fn test_typed(app: &App, actor: &Actor, i: &Input) -> AppResult<()> {
+    if !actor.is_admin() {
+        return Err(AppError::NotFound);
+    }
+    let text = |name: &str| i.text(name).trim().to_string();
+    let bucket = text("bucket").trim_matches('/').to_string();
+    let flags = i.list("additionalFlags");
+    check(&text("endpoint"), &bucket, &text("provider"), &text("accessKey"), &flags)?;
+    if text("secretAccessKey").is_empty() {
+        return bad("Enter the secret key.");
+    }
+    let storage = Storage(json!({
+        "provider": text("provider"), "endpoint": text("endpoint"), "region": text("region"), "bucket": bucket,
+        "accessKey": text("accessKey"), "secretAccessKey": text("secretAccessKey"), "additionalFlags": flags,
+    }));
+    let server = match text("serverId") {
+        id if id.is_empty() => "local".to_string(),
+        id => id,
+    };
+    let (_, target) = servers::open(app, actor, &server).await?;
+    storage.try_out(&target).await
+}
+
+async fn save(app: App, actor: Actor, id: Option<String>, i: StorageInput) -> AppResult<Redirect> {
+    let name = clean_name(&i.name)?;
+    let (endpoint, bucket) = (i.endpoint.trim(), i.bucket.trim().trim_matches('/'));
+    let flags: Vec<String> = i.flags.split_whitespace().map(str::to_string).collect();
+    check(endpoint, bucket, i.provider.trim(), i.access.trim(), &flags)?;
     if i.secret.trim().is_empty() {
         let Some(id) = &id else {
             return bad("Enter the secret key.");
@@ -352,15 +400,7 @@ pub async fn test(
 ) -> AppResult<Html> {
     let storage = load(&app, &actor, &id).await?;
     let (view, target) = servers::open(&app, &actor, &i.server).await?;
-    let probe = quote(&storage.path(&format!("opendeploy-test-{}", random(8))));
-    let script = format!(
-        "set -e\n{}flags='--retries 1 --low-level-retries 2 --contimeout 5s --timeout 10s'
-echo test | rclone rcat $flags {probe}
-[ \"$(rclone cat $flags {probe})\" = test ]
-rclone deletefile $flags {probe}",
-        storage.script()?
-    );
-    target.root_secret(&script).await?.ok()?;
+    storage.try_out(&target).await?;
     Ok(ui::page(
         &actor,
         "S3 Destinations",

@@ -158,6 +158,10 @@ pub async fn run(pool: &PgPool) -> Result<()> {
              last_job text,
              created_at text not null
            );
+           create table if not exists opendeploy.moved_organization (
+             theirs text primary key,
+             ours text not null references public.organization(id) on delete cascade
+           );
            create table if not exists opendeploy.made_for (
              database_id text primary key,
              kind text not null,

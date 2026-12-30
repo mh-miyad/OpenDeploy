@@ -1,5 +1,5 @@
 use crate::{quick_connect, two_factor};
-use axum::Form;
+use axum::{Form, Json};
 use axum::extract::ConnectInfo;
 use axum::response::Redirect;
 use sha2::{Digest, Sha256};
@@ -15,13 +15,14 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use maud::html;
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::access::{self, Actor};
 use crate::auth;
 use crate::error::{AppError, AppResult, bad};
 use crate::exec::{Event, Feed, Session, as_root};
 use crate::util::{is_docker_name, quote, random};
-use crate::{App, servers, ui};
+use crate::{App, api, servers, ui};
 
 pub const RECHECK: Duration = Duration::from_secs(20);
 
@@ -83,6 +84,40 @@ fn grant(actor: &Actor, server: &str, issue: bool, consume: bool) -> bool {
     }
 }
 
+/// Whether each terminal on the server needs a new authenticator code. Servers that were connected
+/// by password always ask, the others as soon as the account has two-factor authentication.
+pub async fn guarded(app: &App, actor: &Actor, id: &str) -> AppResult<bool> {
+    Ok(quick_connect::managed(app, actor, id).await? || two_factor::is_on(app, actor).await?)
+}
+
+/// Uses up the permission that a code gave.
+pub fn enter(actor: &Actor, id: &str) -> bool {
+    grant(actor, id, false, true)
+}
+
+async fn admit(
+    app: &App,
+    actor: &Actor,
+    id: &str,
+    code: &str,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+) -> AppResult<()> {
+    if !auth::same_origin(headers) {
+        return Err(AppError::Forbidden("Cross-site request rejected."));
+    }
+    if !actor.is_admin() {
+        return Err(AppError::NotFound);
+    }
+    if quick_connect::managed(app, actor, id).await? {
+        quick_connect::transport(peer, headers)?;
+    }
+    servers::open(app, actor, id).await?;
+    two_factor::require_fresh(app, actor, code).await?;
+    grant(actor, id, true, false);
+    Ok(())
+}
+
 pub async fn unlock(
     State(app): State<App>,
     actor: Actor,
@@ -91,14 +126,29 @@ pub async fn unlock(
     headers: HeaderMap,
     Form(confirm): Form<quick_connect::Confirm>,
 ) -> AppResult<Redirect> {
-    quick_connect::transport(peer, &headers)?;
-    if !actor.is_admin() || !quick_connect::managed(&app, &actor, &id).await? {
-        return Err(AppError::NotFound);
-    }
-    servers::open(&app, &actor, &id).await?;
-    two_factor::require_fresh(&app, &actor, &confirm.code).await?;
-    grant(&actor, &id, true, false);
+    admit(&app, &actor, &id, &confirm.code, peer, &headers).await?;
     Ok(Redirect::to(&format!("/servers/{id}/terminal")))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unlock {
+    server_id: String,
+    code: String,
+}
+
+/// The same for the interface, which stays on its page.
+pub async fn unlock_here(
+    State(app): State<App>,
+    actor: Actor,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(i): Json<Unlock>,
+) -> Response {
+    match admit(&app, &actor, &i.server_id, &i.code, peer, &headers).await {
+        Ok(()) => Json(json!({"success": true})).into_response(),
+        Err(e) => api::refusal(e),
+    }
 }
 
 pub async fn show(
@@ -112,7 +162,7 @@ pub async fn show(
     view.changeable()?;
     let in_container = !q.container.is_empty();
     if !in_container
-        && quick_connect::managed(&app, &actor, &id).await?
+        && guarded(&app, &actor, &id).await?
         && !grant(&actor, &id, false, false)
     {
         let page = ui::server_page(
@@ -228,8 +278,8 @@ pub async fn connect(
     let (view, target) = servers::open(&app, &actor, &id).await?;
     view.changeable()?;
     if q.container.is_empty()
-        && quick_connect::managed(&app, &actor, &id).await?
-        && !grant(&actor, &id, false, true)
+        && guarded(&app, &actor, &id).await?
+        && !enter(&actor, &id)
     {
         return Err(AppError::Forbidden(
             "Reload Terminal and enter a new authenticator code.",

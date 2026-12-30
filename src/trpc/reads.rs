@@ -791,6 +791,11 @@ async fn servers(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult
                 _ => Value::Null,
             }
         }
+        "terminalAccess" => {
+            let server = i.text("serverId");
+            crate::servers::reach(app, actor, &server).await?;
+            json!({"needsCode": crate::terminal::guarded(app, actor, &server).await?})
+        }
         _ => return Ok(None),
     }))
 }

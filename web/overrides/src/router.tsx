@@ -1,8 +1,32 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createRouter } from "@tanstack/react-router";
+import {
+	createRoute,
+	createRouter,
+	lazyRouteComponent,
+} from "@tanstack/react-router";
 import { createTRPCQueryUtils } from "@trpc/react-query";
+import { Route as AppRoute } from "~/routes/_app/route";
 import { api, links } from "~/utils/api";
 import { routeTree } from "../../src/routeTree.gen";
+
+const text = (value: unknown) =>
+	typeof value === "string" && value ? value : undefined;
+
+const FilesRoute = createRoute({
+	getParentRoute: () => AppRoute,
+	path: "/files",
+	validateSearch: (
+		search: Record<string, unknown>,
+	): { place?: string; path?: string } => ({
+		place: text(search.place),
+		path: text(search.path),
+	}),
+	component: lazyRouteComponent(
+		() => import("~/components/dashboard/files/file-manager"),
+		"FileManager",
+	),
+});
+AppRoute.addChildren({ ...(AppRoute.children as object), FilesRoute });
 
 export function getRouter() {
 	const queryClient = new QueryClient({

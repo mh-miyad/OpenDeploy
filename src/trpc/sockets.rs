@@ -21,7 +21,7 @@ use crate::auth::same_origin;
 use crate::error::{AppError, AppResult, bad};
 use crate::exec::{Event, Feed, Session, Target, as_root};
 use crate::util::{is_docker_name, quote, random};
-use crate::{App, jobs, quick_connect, servers, swarm, terminal};
+use crate::{App, jobs, servers, swarm, terminal};
 
 const PAUSE: Duration = Duration::from_millis(400);
 
@@ -309,10 +309,8 @@ pub async fn server_terminal(
         actor.check(true, "/servers/{id}/terminal", &server)?;
         let (view, target) = servers::open(&app, &actor, &server).await?;
         view.changeable()?;
-        if quick_connect::managed(&app, &actor, &server).await? {
-            return bad(format!(
-                "This server asks for an authenticator code first. Open /servers/{server}/terminal instead."
-            ));
+        if terminal::guarded(&app, &actor, &server).await? && !terminal::enter(&actor, &server) {
+            return bad("Enter a new authenticator code to open a terminal.");
         }
         let size = terminal::size(q.cols.unwrap_or(80), q.rows.unwrap_or(24));
         Ok(move |socket| async move {

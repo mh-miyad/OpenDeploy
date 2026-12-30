@@ -8,7 +8,7 @@ use crate::access::Actor;
 use crate::api::Input;
 use crate::error::{AppError, AppResult, bad};
 use crate::files::explorer;
-use crate::{App, auth, dokploy, mcp, self_backup, two_factor};
+use crate::{App, auth, dokploy, mcp, self_backup, storage, two_factor};
 
 pub enum Outcome {
     Done(Value),
@@ -56,6 +56,10 @@ pub async fn run(
         ("mcp", "updateSettings") => {
             self_backup::owner_only(actor)?;
             mcp::turn(app, input.get("enabled") == Some(&true.into())).await?;
+            true.into()
+        }
+        ("destination", "testConnection") if text("destinationId").is_empty() => {
+            storage::test_typed(app, actor, &Input::new(input)).await?;
             true.into()
         }
         ("files", _) => explorer::writes(app, actor, action, &Input::new(input)).await?,

@@ -329,6 +329,8 @@ fn router(app: App) -> Router {
             "/api/docker.uploadFileToContainer",
             post(api_files::to_container).layer(DefaultBodyLimit::disable()),
         )
+        .route("/api/terminal/unlock", post(terminal::unlock_here))
+        .route("/api/files/download", get(files::explorer::fetch))
         .route(
             "/api/files/upload",
             post(files::explorer::receive_file).layer(DefaultBodyLimit::disable()),
