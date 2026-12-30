@@ -81,8 +81,8 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "user.createApiKey",
         "/account",
-        "name! expiresIn",
-        "Create a key for this organization. expiresIn is in seconds and is rounded up to days",
+        "name! expiresIn prefix metadata access rateLimitEnabled rateLimitTimeWindow rateLimitMax remaining refillAmount refillInterval",
+        "Create a key for this organization. expiresIn is in seconds and is rounded up to days. access limits it, such as {\"type\":\"readOnly\"}",
     ),
     post("user.deleteApiKey", "/account", "apiKeyId!", "Delete a key"),
     get(
@@ -352,7 +352,7 @@ pub async fn run(app: App, actor: Actor, name: &str, id: String, i: Input) -> Ap
             }
             let days = ((seconds.min(i64::MAX / 2) + 86_399) / 86_400).min(100_000);
             let Form(input) = form(json!({"name": id, "days": days}))?;
-            json!({"key": api_keys::make(&app, &actor, &input).await?})
+            json!({"key": api_keys::make(&app, &actor, &input, &i).await?})
         }
         "user.deleteApiKey" => {
             let _ = api_keys::delete(state, actor, form(json!({"id": id}))?).await?;

@@ -20,7 +20,7 @@ use tokio::io::AsyncReadExt;
 use crate::access::Actor;
 use crate::apps::check;
 use crate::error::{AppError, AppResult, bad};
-use crate::exec::{Event, Feed, Input, QUICK, Target, as_root};
+use crate::exec::{Event, Feed, Input, QUICK, Target, as_root, Session};
 use crate::servers::{self, ServerView};
 use crate::storage::human_size;
 use crate::util::{is_docker_name, quote, random};
@@ -554,6 +554,11 @@ pub async fn download(
         ),
     };
     let session = place.target.start(&place.command(&script), None).await?;
+    attachment(session, &name, size)
+}
+
+/// Hands on what a command prints as a file to download. Without `size` it is an archive.
+fn attachment(session: Session, name: &str, size: Option<u64>) -> AppResult<Response> {
     let ended_early = || std::io::Error::other("the command failed");
     let stream = futures_util::stream::unfold(Some(session), move |session| async move {
         let mut session = session?;
@@ -572,7 +577,7 @@ pub async fn download(
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(
             header::CONTENT_DISPOSITION,
-            format!("attachment; filename*=UTF-8''{}", encode(&name)),
+            format!("attachment; filename*=UTF-8''{}", encode(name)),
         );
     if let Some(size) = size {
         response = response.header(header::CONTENT_LENGTH, size);

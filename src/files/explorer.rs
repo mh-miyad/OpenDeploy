@@ -157,7 +157,9 @@ pub async fn list(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Value> 
                         .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
                     json!({
                         "name": e["Name"], "isFolder": e["IsDir"], "isLink": false,
-                        "size": e["Size"].as_i64().unwrap_or(0).max(0), "modified": time.map(|t| t.timestamp()),
+                        "size": e["Size"].as_i64().unwrap_or(0).max(0),
+                        // Folders of a bucket have no time of their own.
+                        "modified": time.filter(|_| e["IsDir"] != true).map(|t| t.timestamp()),
                     })
                 })
                 .collect();
@@ -253,15 +255,8 @@ async fn save(
     if !replace && !bucket.taken(std::slice::from_ref(&path)).await?.is_empty() {
         return bad("Something with this name already exists.");
     }
-    // The keys come first on the input, so that they do not show up in a process list.
-    let setup = storage::remotes(&[(A, &bucket.storage)], None)?;
-    let command = format!(
-        "eval \"$(head -c {})\"; rclone rcat {}",
-        setup.len(),
-        bucket.at(&path)
-    );
-    let mut session = bucket.helper.start(&as_root(&command), None).await?;
-    let mut alive = session.input.send(Feed::Data(setup.into())).await.is_ok();
+    let mut session = bucket.start(&format!("rclone rcat {}", bucket.at(&path))).await?;
+    let mut alive = true;
     let mut pieces = std::pin::pin!(pieces);
     while alive && let Some(piece) = pieces.next().await {
         alive = session.input.send(Feed::Data(piece?)).await.is_ok();
@@ -283,6 +278,31 @@ async fn save(
 }
 
 impl Bucket {
+    /// Starts a command for this bucket. The keys come first on the input, so that they do not show
+    /// up in a process list.
+    async fn start(&self, command: &str) -> AppResult<Session> {
+        let setup = storage::remotes(&[(A, &self.storage)], None)?;
+        let command = format!("eval \"$(head -c {})\"; {command}", setup.len());
+        let session = self.helper.start(&as_root(&command), None).await?;
+        let _ = session.input.send(Feed::Data(setup.into())).await;
+        Ok(session)
+    }
+
+    async fn download(&self) -> AppResult<Response> {
+        let at = self.at(&self.path);
+        let found = self
+            .run(&format!("rclone lsjson --stat {at} </dev/null"))
+            .await?;
+        let found: Value = serde_json::from_str(&found).unwrap_or_default();
+        let size = found["Size"].as_u64().filter(|_| found["IsDir"] == false);
+        if size.is_none() {
+            return bad("There is no file at this path.");
+        }
+        let session = self.start(&format!("rclone cat {at} </dev/null")).await?;
+        let _ = session.input.send(Feed::End).await;
+        attachment(session, base_name(&self.path), size)
+    }
+
     /// Which of these paths exist.
     async fn taken(&self, paths: &[String]) -> AppResult<Vec<String>> {
         let script: String = paths
@@ -379,7 +399,7 @@ pub async fn rename(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Value
         Root::Bucket(bucket) => {
             bucket
                 .run(&format!(
-                    "rclone moveto --s3-directory-markers {} {} </dev/null",
+                    "{PUT}put move {} {}",
                     bucket.at(&from),
                     bucket.at(&to)
                 ))
@@ -463,6 +483,22 @@ fn copy_name(name: &str, number: usize) -> String {
         1 => format!("{stem} copy{extension}"),
         n => format!("{stem} copy {n}{extension}"),
     }
+}
+
+/// `put copy a:file b:file` for files and folders alike. `copyto` alone would lose empty folders, and
+/// `moveto` would leave the folders behind.
+const PUT: &str = r#"put() {
+  if rclone lsjson --stat --copy-links "$2" </dev/null | grep -q '"IsDir": *false'; then
+    rclone "${1}to" --copy-links "$2" "$3" </dev/null
+  else
+    [ "$1" = copy ] || set -- "$1" "$2" "$3" --delete-empty-src-dirs
+    rclone "$1" --s3-directory-markers --create-empty-src-dirs --copy-links "$2" "$3" ${4:+"$4"} </dev/null
+  fi
+}
+"#;
+
+fn verb(moves: bool) -> &'static str {
+    if moves { "move" } else { "copy" }
 }
 
 /// Copies or moves files and folders, also between servers and buckets.
@@ -573,7 +609,7 @@ async fn carry(
             let mut script = storage::remotes(&[(B, &b.storage)], Some(parent(source)))?;
             let at = quote(&b.storage.remote(B, target.trim_start_matches('/')));
             script += &format!(
-                "set -e\nrclone copyto --s3-directory-markers --create-empty-src-dirs --copy-links {} {at} </dev/null\n",
+                "set -e\n{PUT}put copy {} {at}\n",
                 quote(&format!("/data/{}", base_name(source)))
             );
             if moves {
@@ -583,9 +619,9 @@ async fn carry(
         }
         (Root::Bucket(a), Root::Server(b)) => {
             let mut script = storage::remotes(&[(A, &a.storage)], Some(parent(target)))?;
-            let (action, at) = (if moves { "moveto" } else { "copyto" }, a.at(source));
+            let (action, at) = (verb(moves), a.at(source));
             script += &format!(
-                "set -e\nrclone {action} --create-empty-src-dirs {at} {} </dev/null\nchown -R \"$(stat -c %u:%g {})\" {}\n",
+                "set -e\n{PUT}put {action} {at} {}\nchown -R \"$(stat -c %u:%g {})\" {}\n",
                 quote(&format!("/data/{}", base_name(target))),
                 quote(parent(target)),
                 quote(target)
@@ -598,11 +634,7 @@ async fn carry(
             // Within one bucket the storage can copy by itself, without a download.
             let name = if same { A } else { B };
             let at = quote(&b.storage.remote(name, target.trim_start_matches('/')));
-            let action = if moves { "moveto" } else { "copyto" };
-            script += &format!(
-                "rclone {action} --s3-directory-markers --create-empty-src-dirs {} {at} </dev/null\n",
-                a.at(source)
-            );
+            script += &format!("{PUT}put {} {} {at}\n", verb(moves), a.at(source));
             b.helper.root_secret_job(&script, job).await
         }
     }
@@ -781,11 +813,17 @@ pub async fn fetch(
     State(app): State<App>,
     actor: Actor,
     Query(q): Query<Wanted>,
-) -> AppResult<Redirect> {
+) -> AppResult<Response> {
+    // A bucket without HTTPS is often one that only the server can reach.
+    if let Root::Bucket(bucket) = Root::open(&app, &actor, &q.place, &q.path).await?
+        && bucket.storage.is_plain_http()
+    {
+        return bucket.download().await;
+    }
     let fields = [("place", q.place), ("path", q.path)];
     let input = api::Input::new(fields.map(|(name, v)| (name.into(), v.into())).into_iter().collect());
     let found = link(&app, &actor, &input).await?;
-    Ok(Redirect::to(found["url"].as_str().unwrap_or("/")))
+    Ok(Redirect::to(found["url"].as_str().unwrap_or("/")).into_response())
 }
 
 pub async fn job(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Value> {

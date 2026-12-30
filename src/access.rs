@@ -8,6 +8,7 @@ use axum::extract::{FromRequestParts, MatchedPath, Path, Query};
 use axum::http::Method;
 use axum::http::request::Parts;
 use serde::Deserialize;
+use serde_json::Value;
 use sqlx::{AssertSqlSafe, Row};
 
 use crate::App;
@@ -32,6 +33,10 @@ pub struct Limits {
     pub api: bool,
     /// The role comes from the enterprise edition, whose rules are not known here.
     pub unknown_role: bool,
+    /// These are the limits of an API key, not of its owner. Then nothing about the account or its
+    /// keys can be changed, or the key could make itself a better one.
+    pub key: bool,
+    pub read_only: bool,
 }
 
 /// The rights an admin can give to a member: form name, database column and text.
@@ -147,7 +152,88 @@ pub async fn limits(
         traefik_files: right("traefik_files"),
         api: right("api"),
         unknown_role: false,
+        ..Default::default()
     }))
+}
+
+/// Applies the `access` of an API key, which takes rights away from its owner and never adds any.
+/// Fails for a kind of access that is not known here, because the key must not get more than meant.
+pub async fn narrow(app: &App, actor: &mut Actor, access: &Value) -> AppResult<()> {
+    let kind = access["type"].as_str().unwrap_or("");
+    if !matches!(kind, "readOnly" | "custom") || actor.limits.as_ref().is_some_and(|l| l.unknown_role) {
+        return Err(AppError::Forbidden(NO_ACCESS));
+    }
+    let own = match actor.limits.take() {
+        Some(own) => own,
+        None => everything(app, &actor.org_id).await?,
+    };
+    let right = |name: &str| {
+        let column = RIGHTS.iter().find(|(n, _, _)| *n == name).map(|(_, c, _)| *c);
+        let given = column.is_some_and(|c| access["capabilities"][c] == true);
+        given && kind == "custom" && own.has(name)
+    };
+    let resources = &access["resources"];
+    let part = |name: &str, own: &[String]| -> Vec<String> {
+        let chosen = |id: &&String| {
+            resources.is_null()
+                || resources[name].as_array().is_some_and(|l| l.iter().any(|v| v == id.as_str()))
+        };
+        own.iter().filter(chosen).cloned().collect()
+    };
+    actor.limits = Some(Limits {
+        projects: part("accessedProjects", &own.projects),
+        environments: part("accessedEnvironments", &own.environments),
+        services: part("accessedServices", &own.services),
+        create_projects: right("create_projects"),
+        delete_projects: right("delete_projects"),
+        create_environments: right("create_environments"),
+        delete_environments: right("delete_environments"),
+        create_services: right("create_services"),
+        delete_services: right("delete_services"),
+        docker: right("docker"),
+        ssh_keys: right("ssh_keys"),
+        git: right("git"),
+        traefik_files: right("traefik_files"),
+        api: own.api,
+        unknown_role: false,
+        key: true,
+        read_only: kind == "readOnly",
+    });
+    actor.user.role = "member".into();
+    Ok(())
+}
+
+/// What an owner or admin has, written out as the limits of a member.
+async fn everything(app: &App, organization: &str) -> AppResult<Limits> {
+    let list = |sql: String| {
+        sqlx::query_scalar(AssertSqlSafe(sql))
+            .bind(organization)
+            .fetch_all(&app.pool)
+    };
+    Ok(Limits {
+        projects: list(r#"select "projectId" from project where "organizationId" = $1"#.into()).await?,
+        environments: list(
+            r#"select e."environmentId" from environment e join project p using ("projectId") where p."organizationId" = $1"#.into(),
+        )
+        .await?,
+        services: list(format!(
+            r#"select s.id from ({}) s where s."organizationId" = $1"#,
+            crate::runs::SERVICES
+        ))
+        .await?,
+        create_projects: true,
+        delete_projects: true,
+        create_environments: true,
+        delete_environments: true,
+        create_services: true,
+        delete_services: true,
+        docker: true,
+        ssh_keys: true,
+        git: true,
+        traefik_files: true,
+        api: true,
+        ..Default::default()
+    })
 }
 
 /// A signed-in person who may open the requested page.
@@ -167,6 +253,15 @@ impl Deref for Actor {
 impl Actor {
     pub fn is_admin(&self) -> bool {
         self.limits.is_none()
+    }
+
+    /// Whether an API key was used that may do less than its owner.
+    pub fn is_narrowed(&self) -> bool {
+        self.limits.as_ref().is_some_and(|l| l.key)
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.limits.as_ref().is_some_and(|l| l.read_only)
     }
 
     pub fn may(&self, right: &str) -> bool {
@@ -242,7 +337,8 @@ fn permits(l: &Limits, reads: bool, route: &str, id: &str, in_container: bool) -
     let project = l.projects.iter().any(|p| p == id);
     let service = l.services.iter().any(|s| s == id);
     match area {
-        "account" => true,
+        _ if l.read_only && !reads => false,
+        "account" => reads || !l.key,
         "organizations" => reads && matches!(rest, "" | "{id}/icon/image"),
         "settings" => reads,
         _ if l.unknown_role => false,
@@ -376,6 +472,24 @@ mod tests {
             services: vec!["s1".into()],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_limited_key_cannot_make_itself_a_better_one() {
+        let key = Limits {
+            key: true,
+            ..member()
+        };
+        assert!(!permits(&key, false, "/account", "", false));
+        assert!(permits(&key, true, "/account", "", false));
+        assert!(permits(&key, false, "/applications/{id}/deploy", "s1", false));
+        let read_only = Limits {
+            read_only: true,
+            ..key
+        };
+        assert!(!permits(&read_only, false, "/applications/{id}/deploy", "s1", false));
+        assert!(permits(&read_only, true, "/applications/{id}", "s1", false));
+        assert!(!permits(&read_only, true, "/applications/{id}", "s2", false));
     }
 
     #[test]

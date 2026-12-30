@@ -3,10 +3,12 @@ use axum::extract::{Path, State};
 use axum::response::Redirect;
 use maud::{Html, html};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::access::Actor;
+use crate::api::Input;
 use crate::error::{AppError, AppResult, bad};
+use crate::exec::Target;
 use crate::orgs::clean_name;
 use crate::util::{quote, random};
 use crate::{App, servers, ui};
@@ -92,6 +94,10 @@ rclone deletefile $flags {probe}",
         );
         target.root_secret(&script).await?.ok()?;
         Ok(())
+    }
+
+    pub fn is_plain_http(&self) -> bool {
+        self.text("endpoint").starts_with("http://")
     }
 
     fn text(&self, key: &str) -> &str {
@@ -295,7 +301,7 @@ pub async fn test_typed(app: &App, actor: &Actor, i: &Input) -> AppResult<()> {
     }
     let text = |name: &str| i.text(name).trim().to_string();
     let bucket = text("bucket").trim_matches('/').to_string();
-    let flags = i.list("additionalFlags");
+    let flags = i.list("additionalFlags")?;
     check(&text("endpoint"), &bucket, &text("provider"), &text("accessKey"), &flags)?;
     if text("secretAccessKey").is_empty() {
         return bad("Enter the secret key.");

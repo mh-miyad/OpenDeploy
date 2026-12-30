@@ -77,6 +77,7 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         }),
         ("files", _) => crate::files::explorer::reads(app, actor, action, i).await?,
         ("dokploy", "status") => crate::dokploy::status(app, actor).await?,
+        ("settings", "getReleaseTag") => "latest".into(),
         ("customRole", "all") | ("ownershipTransfer", "recipients") => json!([]),
         ("ownershipTransfer", "incoming" | "status") => Value::Null,
         ("licenseKey", "haveValidLicenseKey") => false.into(),

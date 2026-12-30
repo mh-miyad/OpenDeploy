@@ -96,7 +96,7 @@ fn hide(name: &str, text: &str) -> String {
     text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
-fn redact(value: &mut Value) {
+pub fn redact(value: &mut Value) {
     match value {
         Value::Object(map) => {
             for (name, value) in map {

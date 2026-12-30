@@ -8,11 +8,12 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use maud::{Html, html};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 use crate::access::{self, Actor};
+use crate::api::Input;
 use crate::auth::{Session, User};
 use crate::error::{AppError, AppResult, bad};
 use crate::util::random;
@@ -43,7 +44,7 @@ pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Actor, Refus
         .filter(|k| !k.is_empty())
         .ok_or(Refused::Invalid)?;
     let row = sqlx::query(
-        r#"select k.id, u.id, u.email, k.metadata from apikey k join "user" u on u.id = k.reference_id
+        r#"select k.id, u.id, u.email, k.metadata, k.access from apikey k join "user" u on u.id = k.reference_id
            where k.key = $1 and coalesce(k.enabled, true) and coalesce(u.banned, false) = false
              and (k.expires_at is null or k.expires_at > now() at time zone 'utc')"#,
     )
@@ -51,7 +52,7 @@ pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Actor, Refus
     .fetch_optional(&app.pool)
     .await?
     .ok_or(Refused::Invalid)?;
-    let metadata: serde_json::Value = row
+    let metadata: Value = row
         .get::<Option<&str>, _>(3)
         .and_then(|m| serde_json::from_str(m).ok())
         .unwrap_or_default();
@@ -91,9 +92,12 @@ pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Actor, Refus
         return Err(Refused::TooMany);
     }
     let limits = access::limits(app, &user.id, &user.org_id, &user.role).await?;
-    let actor = Actor { user, limits };
+    let mut actor = Actor { user, limits };
     if !actor.may("api") {
         return Err(Refused::Invalid);
+    }
+    if let Some(access) = row.get::<Option<Value>, _>(4).filter(|a| !a.is_null()) {
+        access::narrow(app, &mut actor, &access).await?;
     }
     Ok(actor)
 }
@@ -172,13 +176,56 @@ pub async fn create(
     actor: Actor,
     Form(i): Form<KeyInput>,
 ) -> AppResult<Html> {
-    let key = make(&app, &actor, &i).await?;
+    let key = make(&app, &actor, &i, &Input::new(Map::new())).await?;
     page(&app, &actor, Some(&key)).await
 }
 
-pub async fn make(app: &App, actor: &Actor, i: &KeyInput) -> AppResult<String> {
-    if !actor.may("api") {
+/// Whether someone may have keys in an organization, which need not be the open one.
+async fn may_have_keys(app: &App, actor: &Actor, organization: &str) -> AppResult<bool> {
+    if organization == actor.org_id {
+        return Ok(actor.may("api"));
+    }
+    let role: Option<String> =
+        sqlx::query_scalar("select role from member where user_id = $1 and organization_id = $2")
+            .bind(&actor.id)
+            .bind(organization)
+            .fetch_optional(&app.pool)
+            .await?;
+    let Some(role) = role else {
+        return Ok(false);
+    };
+    let limits = access::limits(app, &actor.id, organization, &role).await?;
+    Ok(limits.is_none_or(|l| l.api))
+}
+
+/// Makes a key. `more` holds limits that only the API and the interface offer.
+pub async fn make(app: &App, actor: &Actor, i: &KeyInput, more: &Input) -> AppResult<String> {
+    let metadata: Value = serde_json::from_str(&more.text("metadata")).unwrap_or_default();
+    let organization = metadata["organizationId"].as_str().unwrap_or(&actor.org_id);
+    if !may_have_keys(app, actor, organization).await? {
         return Err(AppError::Forbidden(NO_API));
+    }
+    let access: Option<Value> = serde_json::from_str(&more.text("access")).ok();
+    if let Some(access) = &access
+        && !matches!(access["type"].as_str(), Some("readOnly" | "custom"))
+    {
+        return bad("A key can be read-only or have chosen permissions. Custom roles are not supported.");
+    }
+    let prefix = more.text("prefix");
+    if prefix.len() > 32 || !prefix.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) {
+        return bad("The prefix may have up to 32 letters, digits, _ and -.");
+    }
+    let amount = |name: &str| -> AppResult<Option<i32>> {
+        match i32::try_from(more.number(name, 0)?) {
+            Ok(0) => Ok(None),
+            Ok(n) if n > 0 => Ok(Some(n)),
+            _ => bad(format!("{name} is too small or too large.")),
+        }
+    };
+    let (window, most) = (amount("rateLimitTimeWindow")?, amount("rateLimitMax")?);
+    let limited = more.flag("rateLimitEnabled");
+    if limited && (window.is_none() || most.is_none()) {
+        return bad("Enter how many requests are allowed in which time.");
     }
     let name = i.name.trim();
     if name.is_empty() || name.chars().count() > 32 {
@@ -187,13 +234,14 @@ pub async fn make(app: &App, actor: &Actor, i: &KeyInput) -> AppResult<String> {
     if !(0..=3650).contains(&i.days) {
         return bad("Choose when the key expires.");
     }
-    let key = random(64);
+    let key = format!("{prefix}{}", random(64));
     sqlx::query(
         "insert into apikey (id, name, start, key, reference_id, enabled, rate_limit_enabled, request_count,
-           expires_at, created_at, updated_at, metadata)
-         values ($1, $2, $3, $4, $5, true, false, 0,
+           expires_at, created_at, updated_at, metadata, access, prefix, rate_limit_time_window, rate_limit_max,
+           remaining, refill_amount, refill_interval)
+         values ($1, $2, $3, $4, $5, true, $15, 0,
            case when $6 > 0 then now() at time zone 'utc' + $6 * interval '1 day' end,
-           now() at time zone 'utc', now() at time zone 'utc', $7)",
+           now() at time zone 'utc', now() at time zone 'utc', $7, $8, nullif($9, ''), $10, $11, $12, $13, $14)",
     )
     .bind(random(32))
     .bind(name)
@@ -201,7 +249,15 @@ pub async fn make(app: &App, actor: &Actor, i: &KeyInput) -> AppResult<String> {
     .bind(hash(&key))
     .bind(&actor.id)
     .bind(i.days)
-    .bind(json!({"organizationId": actor.org_id}).to_string())
+    .bind(json!({"organizationId": organization}).to_string())
+    .bind(access)
+    .bind(&prefix)
+    .bind(window)
+    .bind(most)
+    .bind(amount("remaining")?)
+    .bind(amount("refillAmount")?)
+    .bind(amount("refillInterval")?)
+    .bind(limited)
     .execute(&app.pool)
     .await?;
     Ok(key)

@@ -766,8 +766,14 @@ async fn handle(
         }
         Some(_) => {}
     }
+    let hides = actor.is_read_only();
     match call(app, actor, &name, Input(input), None).await {
-        Ok(value) => Json(value).into_response(),
+        Ok(mut value) => {
+            if hides {
+                crate::mcp::redact(&mut value);
+            }
+            Json(value).into_response()
+        }
         Err(e) => refusal(e),
     }
 }
@@ -793,6 +799,9 @@ pub async fn call(
 
 fn check_access(actor: &Actor, operation: &Operation, id: &str, input: &Input) -> AppResult<()> {
     if operation.route.is_empty() {
+        if !operation.reads && actor.is_narrowed() {
+            return Err(AppError::Forbidden("This API key may not do this."));
+        }
         return Ok(());
     }
     // The first field names a service or a server, except where the server has its own field.

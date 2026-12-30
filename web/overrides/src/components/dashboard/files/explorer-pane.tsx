@@ -276,11 +276,11 @@ export const ExplorerPane = ({
 						<ContextMenuShortcut>Enter</ContextMenuShortcut>
 					</ContextMenuItem>
 				)}
-				{single && !entry.isFolder && (
+				{single && (!entry.isFolder || !bucket) && (
 					<ContextMenuItem asChild>
 						<a href={downloadLink({ place: at.place, path })} download>
 							<Download />
-							Download
+							{entry.isFolder ? "Download as .tar.gz" : "Download"}
 						</a>
 					</ContextMenuItem>
 				)}
