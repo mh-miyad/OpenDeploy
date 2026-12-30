@@ -130,8 +130,8 @@ pub const OPERATIONS: &[Operation] = &[
     get(
         "compose.loadServices",
         "",
-        "composeId!",
-        "Names of the services in the Compose file",
+        "composeId! type",
+        "Names of the services in the Compose file. The type fetch reads the repository again",
     ),
     get(
         "compose.loadMountsByService",
@@ -619,7 +619,12 @@ async fn of_compose(
     Ok(match action {
         "restart" => started(compose::restart(state, actor, path).await?),
         "loadServices" => {
-            let file = yaml(&compose::current_file(&app, &actor, &s).await?)?;
+            let text = match i.text("type").as_str() {
+                "fetch" => compose::newest_file(&app, &actor, &s).await?,
+                "" | "cache" => compose::current_file(&app, &actor, &s).await?,
+                _ => return bad("type is fetch or cache."),
+            };
+            let file = yaml(&text)?;
             let names = file["services"].as_mapping().into_iter().flatten();
             names
                 .filter_map(|(name, _)| name.as_str())

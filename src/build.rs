@@ -179,6 +179,24 @@ pub fn default_branch_script(source: &Source) -> AppResult<String> {
     ))
 }
 
+/// Prints one file of a repository without touching what is on the server.
+pub fn file_script(source: &Source, path: &str) -> AppResult<String> {
+    if !is_git_url(&source.url) || !is_git_ref(&source.branch) {
+        return bad("Set a valid repository address and branch first.");
+    }
+    let (access, config) = access_script(source)?;
+    let path = path.trim_start_matches("./");
+    Ok(format!(
+        "set -e
+{access}git init -q --bare \"$work/repo\"
+timeout 35 git {config}-C \"$work/repo\" fetch -q --depth 1 -- {} {}
+git -C \"$work/repo\" show FETCH_HEAD:{}",
+        quote(&source.url),
+        quote(&source.branch),
+        quote(path)
+    ))
+}
+
 pub fn clone_script(app: &Service, source: &Source) -> AppResult<String> {
     let (url, branch) = (source.url.as_str(), source.branch.as_str());
     if !is_git_url(url) || !is_git_ref(branch) {

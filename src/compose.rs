@@ -741,7 +741,39 @@ pub async fn delete_domain(
     .await
 }
 
-/// The Compose file of a service. One from a repository is there only after a deployment.
+/// The Compose file as the repository has it now, with the change that a patch makes to it.
+pub async fn newest_file(app: &App, actor: &Actor, s: &Service) -> AppResult<String> {
+    if s.text("sourceType") == "raw" {
+        return Ok(s.text("composeFile").into());
+    }
+    let path = file(s)?;
+    let patched: Option<String> = sqlx::query_scalar(
+        r#"select content from patch where "composeId" = $1 and enabled and type <> 'delete'
+           and ltrim("filePath", './') = ltrim($2, './')"#,
+    )
+    .bind(&s.id)
+    .bind(&path)
+    .fetch_optional(&app.pool)
+    .await?;
+    if let Some(text) = patched {
+        return Ok(text);
+    }
+    let source = git::source(app, actor, s).await?;
+    let (_, target) = servers::open(app, actor, s.server_id()).await?;
+    let out = target
+        .root_secret(&build::file_script(&source, &path)?)
+        .await?;
+    if out.code != 0 {
+        let said: Vec<_> = out.stderr.lines().take(3).collect();
+        return bad(format!(
+            "The Compose file {path} could not be read from the repository.\n{}",
+            said.join("\n")
+        ));
+    }
+    Ok(out.stdout)
+}
+
+/// The Compose file of a service: the deployed one, or before that the one in the repository.
 pub async fn current_file(app: &App, actor: &Actor, s: &Service) -> AppResult<String> {
     if s.text("sourceType") == "raw" {
         return Ok(s.text("composeFile").into());
@@ -752,10 +784,10 @@ pub async fn current_file(app: &App, actor: &Actor, s: &Service) -> AppResult<St
         .root(&format!("[ ! -f {path} ] || cat {path}"))
         .await?
         .ok()?;
-    if out.is_empty() {
-        return bad("The file is not on the server yet. Deploy the service once first.");
+    match out.is_empty() {
+        true => newest_file(app, actor, s).await,
+        false => Ok(out),
     }
-    Ok(out)
 }
 
 /// The file with everything that a deployment changes in it, and the second file that it adds.
