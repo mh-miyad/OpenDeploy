@@ -99,6 +99,128 @@ const PATCHES: Record<string, [string, string][]> = {
 				<SettingsGroups`,
 		],
 	],
+	"src/components/dashboard/project/add-template.tsx": [
+		[
+			'import { CreateMenuItemContent } from "~/components/dashboard/project/create-menu-item";\n',
+			`import { CreateMenuItemContent } from "~/components/dashboard/project/create-menu-item";
+import {
+	CATALOG,
+	TemplatePicture,
+	TemplateSources,
+	useTemplateSources,
+} from "~/components/dashboard/project/template-sources";
+`,
+		],
+		[
+			`	const [customBaseUrl, setCustomBaseUrl] = useState<string | undefined>(() => {
+		if (baseUrl) return baseUrl;
+		if (typeof window !== "undefined") {
+			return localStorage.getItem(TEMPLATE_BASE_URL_KEY) || undefined;
+		}
+		return undefined;
+	});
+
+	useEffect(() => {
+		if (customBaseUrl) {
+			localStorage.setItem(TEMPLATE_BASE_URL_KEY, customBaseUrl);
+		} else {
+			localStorage.removeItem(TEMPLATE_BASE_URL_KEY);
+		}
+	}, [customBaseUrl]);
+`,
+			`	const customBaseUrl = baseUrl;
+	const [source, setSource] = useState<string>();
+	const sources = useTemplateSources(open);
+`,
+		],
+		[
+			`				(selectedTags.length === 0 ||
+					template.tags.some(`,
+			`				(!source || (template.source ?? CATALOG) === source) &&
+				(selectedTags.length === 0 ||
+					template.tags.some(`,
+		],
+		[
+			`					template.description.toLowerCase().includes(q)) &&`,
+			`					template.description.toLowerCase().includes(q) ||
+					template.tags.some((tag) => tag.toLowerCase().includes(q))) &&`,
+		],
+		[
+			"	}, [data, deferredQuery, selectedTags, showBookmarksOnly, bookmarkIds]);",
+			"	}, [data, deferredQuery, selectedTags, showBookmarksOnly, bookmarkIds, source]);",
+		],
+		[
+			"	}, [deferredQuery, selectedTags, showBookmarksOnly, customBaseUrl]);",
+			"	}, [deferredQuery, selectedTags, showBookmarksOnly, source]);",
+		],
+		["	const imageBase = customBaseUrl || DEFAULT_BASE_URL;\n", ""],
+		[
+			"						<SourceSettings value={customBaseUrl} onChange={setCustomBaseUrl} />",
+			"						<TemplateSources value={source} onChange={setSource} />",
+		],
+		[
+			"								{data.length}\n",
+			"								{templates.length === data.length ? data.length : `${templates.length} of ${data.length}`}\n",
+		],
+		[
+			"										logo={`${imageBase}/blueprints/${template.id}/${template.logo}`}",
+			`										logo={template.picture}
+										from={sources.find((s) => s.sourceId === template.source)?.name}`,
+		],
+		[
+			`					logo={
+						selected
+							? \`\${imageBase}/blueprints/\${selected.id}/\${selected.logo}\`
+							: ""
+					}`,
+			`					logo={selected?.picture ?? ""}`,
+		],
+		[
+			`		logo,
+		bookmarked,
+		onSelect,`,
+			`		logo,
+		from,
+		bookmarked,
+		onSelect,`,
+		],
+		[
+			`		logo: string;
+		bookmarked: boolean;`,
+			`		logo: string;
+		from?: string;
+		bookmarked: boolean;`,
+		],
+		[
+			`					<img
+						src={logo}
+						alt=""
+						loading="lazy"
+						decoding="async"
+						className="size-6 object-contain"
+					/>`,
+			`					<TemplatePicture src={logo} className="size-6" />`,
+		],
+		[
+			`						{template.description}
+					</span>
+				</span>
+			</button>`,
+			`						{template.description}
+					</span>
+					{from && (
+						<span className="mt-1.5 inline-block max-w-full truncate rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+							{from}
+						</span>
+					)}
+				</span>
+			</button>`,
+		],
+		[
+			`<img src={logo} alt="" className="size-7 object-contain" />`,
+			`<TemplatePicture src={logo} className="size-7" />`,
+		],
+	],
 };
 
 /** Small additions to files that are too large to keep a copy of. */

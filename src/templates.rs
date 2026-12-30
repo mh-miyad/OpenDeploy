@@ -1,7 +1,8 @@
+pub mod sources;
+
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use anyhow::Context;
 use axum::Form;
 use axum::extract::{Path, Query, State};
 use axum::response::Redirect;
@@ -11,7 +12,7 @@ use hmac::{Hmac, Mac};
 use maud::{Html, html};
 use rand::{Rng, RngExt};
 use regex::{Captures, Regex};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
 
@@ -20,7 +21,9 @@ use crate::compose::{check_place, insert_file, is_file_name, place};
 use crate::error::{AppError, AppResult, bad};
 use crate::orgs::clean_name;
 use crate::util::{app_name, is_docker_name, now_iso, random};
-use crate::{App, compose, crypto, databases, icons, servers, swarm, traefik, ui};
+use crate::{build, patches};
+use crate::{App, api, compose, crypto, databases, git, icons, servers, swarm, traefik, ui};
+use sources::{Origin, Stored};
 
 const DEFAULT_SOURCE: &str = "https://templates.dokploy.com";
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -34,15 +37,20 @@ static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
 });
 static VARIABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{([^}]+)\}").unwrap());
 
-async fn fetch(path: &str) -> AppResult<String> {
-    let data = fetch_bytes(path).await?;
+/// The site of the catalog that every organization has.
+fn site() -> String {
+    let base = std::env::var("TEMPLATES_URL").unwrap_or_else(|_| DEFAULT_SOURCE.into());
+    base.trim_end_matches('/').into()
+}
+
+async fn fetch(base: &str, path: &str) -> AppResult<String> {
+    let data = fetch_bytes(base, path).await?;
     String::from_utf8(data)
         .map_err(|_| AppError::Remote(format!("The template file {path} is not text.")))
 }
 
-async fn fetch_bytes(path: &str) -> AppResult<Vec<u8>> {
-    let base = std::env::var("TEMPLATES_URL").unwrap_or_else(|_| DEFAULT_SOURCE.into());
-    let url = format!("{}/{path}", base.trim_end_matches('/'));
+async fn fetch_bytes(base: &str, path: &str) -> AppResult<Vec<u8>> {
+    let url = format!("{base}/{path}");
     let load = async {
         let mut response = HTTP.get(&url).send().await?.error_for_status()?;
         let mut body = Vec::new();
@@ -59,31 +67,46 @@ async fn fetch_bytes(path: &str) -> AppResult<Vec<u8>> {
     })
 }
 
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Entry {
-    id: String,
-    name: String,
     #[serde(default)]
-    description: String,
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub version: String,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
     logo: String,
+    #[serde(default)]
+    links: Value,
+    /// The address of the logo.
+    #[serde(default)]
+    picture: String,
+    /// Which of the organization's own sources it comes from.
+    #[serde(default)]
+    source: Option<String>,
 }
 
 /// Nothing if there is no usable picture: a service works without one.
-async fn logo(id: &str) -> Option<String> {
-    let entry = entries().await.ok()?.into_iter().find(|e| e.id == id)?;
-    if entry.logo.is_empty() || entry.logo.contains(['/', '?', '#']) {
+async fn logo(base: &str, id: &str) -> Option<String> {
+    let list = sources::at(base).await.ok()?;
+    let entry = list.into_iter().find(|e| e.id == id)?;
+    if entry.picture.is_empty() {
         return None;
     }
-    let data = fetch_bytes(&format!("blueprints/{id}/{}", entry.logo)).await;
+    let data = fetch_bytes(base, &format!("blueprints/{id}/{}", entry.logo)).await;
     icons::encode(&data.ok()?).ok()
 }
 
-pub async fn entries() -> AppResult<Vec<Entry>> {
-    let text = fetch("meta.json").await?;
-    Ok(serde_json::from_str(&text).context("the template list is not valid")?)
+/// All templates of the organization, or only those of the site `base`.
+pub async fn entries(app: &App, actor: &Actor, base: &str) -> AppResult<Vec<Entry>> {
+    match base.trim() {
+        "" => sources::everything(app, actor).await,
+        base => sources::at(&sources::clean_base(base)?).await,
+    }
 }
 
 #[derive(Deserialize)]
@@ -128,7 +151,7 @@ pub async fn list(
 ) -> AppResult<Html> {
     let marked = bookmarks(&app, &actor).await?;
     let query = search.q.trim().to_lowercase();
-    let mut found = entries().await?;
+    let mut found = entries(&app, &actor, "").await?;
     found.retain(|e| {
         is_docker_name(&e.id)
             && (e.name.to_lowercase().contains(&query)
@@ -172,15 +195,17 @@ pub async fn list(
     ))
 }
 
-async fn compose_file(id: &str) -> AppResult<String> {
-    if !is_docker_name(id) {
-        return Err(AppError::NotFound);
+pub async fn compose_file(app: &App, actor: &Actor, id: &str) -> AppResult<String> {
+    match sources::find(app, actor, id, "").await? {
+        Origin::Stored(t) => Ok(t.file),
+        Origin::Site { base, id } => {
+            fetch(&base, &format!("blueprints/{id}/docker-compose.yml")).await
+        }
     }
-    fetch(&format!("blueprints/{id}/docker-compose.yml")).await
 }
 
 pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) -> AppResult<Html> {
-    let file = compose_file(&id).await?;
+    let file = compose_file(&app, &actor, &id).await?;
     let marked = bookmarks(&app, &actor).await?.contains(&id);
     let environments = databases::environments(&app, &actor).await?;
     let servers = servers::for_services(&app, &actor).await?;
@@ -422,6 +447,8 @@ fn fill(template: &toml::Table, app: &str, c: &Place) -> Result<Filled, String> 
 pub struct CreateInput {
     server: String,
     environment: String,
+    #[serde(default)]
+    base: String,
 }
 
 pub async fn create(
@@ -431,8 +458,12 @@ pub async fn create(
     Form(i): Form<CreateInput>,
 ) -> AppResult<Redirect> {
     let server = check_place(&app, &actor, &i.server, &i.environment).await?;
-    let file = compose_file(&id).await?;
-    let template: toml::Table = fetch(&format!("blueprints/{id}/template.toml"))
+    let (base, id) = match sources::find(&app, &actor, &id, &i.base).await? {
+        Origin::Site { base, id } => (base, id),
+        Origin::Stored(t) => return create_stored(&app, actor, server, &i.environment, &t).await,
+    };
+    let file = fetch(&base, &format!("blueprints/{id}/docker-compose.yml")).await?;
+    let template: toml::Table = fetch(&base, &format!("blueprints/{id}/template.toml"))
         .await?
         .parse()
         .map_err(|e| AppError::Remote(format!("The template is not valid: {e}")))?;
@@ -451,15 +482,83 @@ pub async fn create(
         file: &file,
     };
     let to = add_service(&app, &actor, new, &filled).await?;
-    if let (Some(icon), Some(service)) = (logo(&id).await, to.location().strip_prefix("/compose/"))
-    {
-        swarm::update(
-            &app,
-            "compose",
-            service,
-            &serde_json::json!({ "icon": icon }),
-        )
-        .await?;
+    let icon = logo(&base, &id).await;
+    if let (Some(icon), Some(service)) = (icon, to.location().strip_prefix("/compose/")) {
+        swarm::update(&app, "compose", service, &json!({ "icon": icon })).await?;
+    }
+    Ok(to)
+}
+
+/// Creates a service from a template that was read from a repository.
+async fn create_stored(
+    app: &App,
+    actor: Actor,
+    server: Option<&str>,
+    environment: &str,
+    t: &Stored,
+) -> AppResult<Redirect> {
+    let name = app_name(&t.slug);
+    let ip = servers::address(app, server).await?;
+    let context = Place {
+        slug: t.slug.clone(),
+        ip: ip.unwrap_or_else(|| "127.0.0.1".into()),
+    };
+    let config = t.config.as_deref().unwrap_or("").parse::<toml::Table>();
+    let config = config.map_err(|e| AppError::Remote(format!("The template is not valid: {e}")))?;
+    let mut filled = fill(&config, &name, &context).map_err(AppError::Remote)?;
+    if t.config.is_none() {
+        filled.env = t.env.clone();
+        let web = sources::web_service(&t.file);
+        filled.domains = web
+            .map(|(service, port)| (domain(&context), "/".into(), service, port))
+            .into_iter()
+            .collect();
+    }
+    let account = match t.repository && t.key.is_none() && build::is_http_url(&t.url) {
+        true => git::account_for(app, &actor, &t.url).await?,
+        false => None,
+    };
+    let branch = match (t.branch.as_str(), &account) {
+        ("", Some(found)) => found.default_branch.clone(),
+        ("", None) if t.repository => sources::main_branch(app, &actor, t).await?,
+        (branch, _) => branch.into(),
+    };
+    let new = NewService {
+        name: &t.slug,
+        app_name: &name,
+        environment,
+        server,
+        file: if t.repository { "" } else { &t.file },
+    };
+    let to = add_service(app, &actor, new, &filled).await?;
+    let id = to.location().rsplit('/').next().unwrap_or("").to_string();
+    let actor = api::fresh(app, actor).await?;
+    let mut columns = json!({});
+    if let Some(icon) = &t.logo {
+        columns["icon"] = icon.as_str().into();
+    }
+    if t.repository && account.is_none() {
+        columns["sourceType"] = "git".into();
+        columns["customGitUrl"] = t.url.as_str().into();
+        columns["customGitBranch"] = branch.as_str().into();
+        columns["customGitSSHKeyId"] = t.key.clone().into();
+        columns["composePath"] = t.path.as_str().into();
+    }
+    swarm::update(app, "compose", &id, &columns).await?;
+    if let Some(found) = account {
+        let choice = git::ChooseInput {
+            account: found.account,
+            repository: found.path,
+            branch,
+            folder: t.path.clone(),
+            trigger: "push".into(),
+            submodules: None,
+            tags: None,
+        };
+        git::choose(app, &actor, "compose", &id, choice).await?;
+    }
+    if t.repository && t.changed {
+        patches::store(app, "compose", &id, &t.path, Some(&t.file)).await?;
     }
     Ok(to)
 }

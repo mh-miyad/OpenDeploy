@@ -917,6 +917,7 @@ fn router(app: App) -> Router {
         )
         .route("/api/templates", get(api_reads::templates))
         .route("/api/templates/{id}", get(api_reads::template))
+        .route("/api/templates/{id}/logo", get(templates::sources::logo))
         .route("/api/jobs/{id}", get(api_reads::job_detail))
         .route("/api/search", get(api_reads::search))
         .route(

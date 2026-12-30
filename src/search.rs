@@ -165,7 +165,7 @@ pub async fn commands(
     if actor.may("create_services") {
         if let Ok(Ok(entries)) = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            crate::templates::entries(),
+            crate::templates::entries(&app, &actor, ""),
         )
         .await
         {

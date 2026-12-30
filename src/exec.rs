@@ -176,6 +176,13 @@ impl Target {
             .await
     }
 
+    /// Runs a script with secrets as the user of this program.
+    pub async fn secret(&self, script: &str, limit: Duration) -> AppResult<Output> {
+        let body = stdin_script(script);
+        self.run("exec sh -s", Input::Data(body.as_bytes()), None, limit)
+            .await
+    }
+
     /// Runs a command until it ends, or until someone stops its job.
     pub async fn run(
         &self,

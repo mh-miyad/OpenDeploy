@@ -392,6 +392,7 @@ fn permits(l: &Limits, reads: bool, route: &str, id: &str, in_container: bool) -
                         | "monitoring/service/{kind}/{id}"
                         | "templates"
                         | "templates/{id}"
+                        | "templates/{id}/logo"
                         | "jobs/{id}"
                         | "search"
                         | "servers/{id}/docker/containers"

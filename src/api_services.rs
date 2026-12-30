@@ -199,12 +199,46 @@ pub const OPERATIONS: &[Operation] = &[
         "",
         "This list as an OpenAPI document",
     ),
-    get("compose.templates", TEMPLATES, "", "All templates"),
-    get("compose.getTags", TEMPLATES, "", "Tags of the templates"),
+    get(
+        "compose.templates",
+        TEMPLATES,
+        "baseUrl",
+        "All templates, or those of one site",
+    ),
+    get(
+        "compose.getTags",
+        TEMPLATES,
+        "baseUrl",
+        "Tags of the templates",
+    ),
+    get(
+        "compose.templateSources",
+        TEMPLATES,
+        "",
+        "Repositories and sites that templates come from",
+    ),
+    post(
+        "compose.addTemplateSource",
+        "",
+        "url! name branch sshKeyId",
+        "Add a Git repository or a site with templates. Every folder with a Compose file becomes one",
+    ),
+    post(
+        "compose.refreshTemplateSource",
+        "",
+        "sourceId!",
+        "Read the templates of a source again",
+    ),
+    post(
+        "compose.removeTemplateSource",
+        "",
+        "sourceId!",
+        "Remove a source. Services made from its templates stay",
+    ),
     post(
         "compose.deployTemplate",
         "/templates/{id}",
-        "environmentId! id! serverId",
+        "environmentId! id! serverId baseUrl",
         "Create a Compose service from a template. Deploy it with compose.deploy",
     ),
     post(
@@ -469,16 +503,28 @@ pub async fn run(
         }
         "settings.updateTraefik" => started(traefik::renew(state, actor, Path(server)).await?),
         "settings.getOpenApiDocument" => api::document(),
-        "compose.templates" => json!(templates::entries().await?),
+        "compose.templates" => json!(templates::entries(&app, &actor, &i.text("baseUrl")).await?),
+        "compose.templateSources" => templates::sources::list(&app, &actor).await?,
+        "compose.addTemplateSource" => {
+            let (name, branch, key) = (i.text("name"), i.text("branch"), i.text("sshKeyId"));
+            templates::sources::add(&app, &actor, &i.text("url"), &name, &branch, &key).await?
+        }
+        "compose.refreshTemplateSource" => {
+            templates::sources::refresh(&app, &actor, &i.text("sourceId")).await?
+        }
+        "compose.removeTemplateSource" => {
+            templates::sources::remove(&app, &actor, &i.text("sourceId")).await?;
+            done()
+        }
         "compose.getTags" => {
-            let all = templates::entries().await?;
+            let all = templates::entries(&app, &actor, &i.text("baseUrl")).await?;
             let tags: std::collections::BTreeSet<_> = all.into_iter().flat_map(|e| e.tags).collect();
             json!(tags)
         }
         "compose.deployTemplate" => {
-            let input = json!({"server": server, "environment": i.text("environmentId")});
+            let input = json!({"server": server, "environment": i.text("environmentId"), "base": i.text("baseUrl")});
             let to = templates::create(state, actor, Path(i.text("id")), form(input)?).await?;
-            json!({"composeId": last_part(&to)})
+            json!({"composeId": last_part(&to), "skippedDomains": []})
         }
         "compose.previewTemplate" => {
             servers::check(&app, &actor, &server).await?;

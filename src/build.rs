@@ -132,7 +132,7 @@ pub struct Source {
 
 /// Shell lines that fetch a service's Git source into its `code` folder.
 /// Lines that let `git` read a repository, and the options that it then needs.
-fn access_script(source: &Source) -> AppResult<(String, &'static str)> {
+pub fn access_script(source: &Source) -> AppResult<(String, &'static str)> {
     let url = source.url.as_str();
     let mut script = String::from(
             "command -v git >/dev/null || { echo 'Git is not installed. Install the package git on this server first.' >&2; exit 1; }

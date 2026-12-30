@@ -260,6 +260,18 @@ async fn save(
     if i.crlf.is_some() {
         content = content.replace('\n', "\r\n");
     }
+    store(&app, table, &s.id, &file, (!remove).then_some(&content)).await?;
+    Ok(Redirect::to(&format!("{base}/patches")))
+}
+
+/// Replaces a file of the repository in every deployment of a service, or deletes it.
+pub async fn store(
+    app: &App,
+    table: &'static str,
+    id: &str,
+    file: &str,
+    content: Option<&str>,
+) -> AppResult<()> {
     sqlx::query(AssertSqlSafe(format!(
         r#"insert into patch ("patchId", type, "filePath", content, "createdAt", "updatedAt", "{table}Id")
            values ($1, $2::"patchType", $3, $4, $5, $5, $6)
@@ -267,14 +279,14 @@ async fn save(
            set type = excluded.type, content = excluded.content, "updatedAt" = excluded."updatedAt", enabled = true"#
     )))
     .bind(random(21))
-    .bind(if remove { "delete" } else { "update" })
-    .bind(&file)
-    .bind(&content)
+    .bind(if content.is_some() { "update" } else { "delete" })
+    .bind(file)
+    .bind(content.unwrap_or(""))
     .bind(now_iso())
-    .bind(&s.id)
+    .bind(id)
     .execute(&app.pool)
     .await?;
-    Ok(Redirect::to(&format!("{base}/patches")))
+    Ok(())
 }
 
 #[derive(Deserialize)]

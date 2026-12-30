@@ -162,6 +162,31 @@ pub async fn run(pool: &PgPool) -> Result<()> {
              theirs text primary key,
              ours text not null references public.organization(id) on delete cascade
            );
+           create table if not exists opendeploy.template_source (
+             id text primary key,
+             organization_id text not null references public.organization(id) on delete cascade,
+             name text not null,
+             url text not null,
+             kind text not null,
+             branch text not null,
+             folder text not null,
+             ssh_key_id text,
+             read_at timestamptz,
+             created_at timestamptz not null default now()
+           );
+           create table if not exists opendeploy.template (
+             id text primary key,
+             source_id text not null references opendeploy.template_source(id) on delete cascade,
+             entry jsonb not null,
+             file text not null,
+             path text not null,
+             config text,
+             env text not null,
+             logo text,
+             repository boolean not null,
+             changed boolean not null
+           );
+           create index if not exists template_source_idx on opendeploy.template (source_id);
            create table if not exists opendeploy.made_for (
              database_id text primary key,
              kind text not null,

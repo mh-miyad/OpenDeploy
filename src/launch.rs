@@ -53,15 +53,15 @@ pub struct Input {
 
 /// What people copy from their browser, taken apart.
 #[derive(Debug, Default, PartialEq)]
-struct Place {
-    url: String,
-    branch: String,
-    folder: String,
-    name: String,
+pub struct Place {
+    pub url: String,
+    pub branch: String,
+    pub folder: String,
+    pub name: String,
 }
 
 impl Place {
-    fn read(text: &str) -> AppResult<Self> {
+    pub fn read(text: &str) -> AppResult<Self> {
         let text = text.trim().trim_end_matches('/');
         let text = text.strip_prefix("git clone ").unwrap_or(text).trim();
         let ssh = text.starts_with("ssh://") || text.contains('@') && !text.contains("://");
@@ -87,12 +87,23 @@ impl Place {
         let mut place = Self::default();
         let url = url.split(['?', '#']).next().unwrap_or("");
         // https://github.com/owner/name/tree/main/apps/web, with /-/ before it on GitLab.
-        let (url, rest) = match (ssh, url.split_once("/-/tree/").or(url.split_once("/tree/"))) {
+        let mark = match url.starts_with("https://bitbucket.org/") {
+            true => "/src/",
+            false => "/src/branch/",
+        };
+        let deep = url
+            .split_once("/-/tree/")
+            .or(url.split_once("/tree/"))
+            .or(url.split_once(mark));
+        let (url, rest) = match (ssh, deep) {
             (false, Some((url, rest))) => (url, rest),
             _ => (url, ""),
         };
         let (branch, folder) = rest.split_once('/').unwrap_or((rest, ""));
-        place.branch = branch.into();
+        // Bitbucket names the commit instead of the branch.
+        if branch.len() != 40 || !branch.bytes().all(|b| b.is_ascii_hexdigit()) {
+            place.branch = branch.into();
+        }
         place.folder = folder.into();
         place.url = url.into();
         let last = url.rsplit(['/', ':']).next().unwrap_or("");
@@ -190,7 +201,7 @@ pub async fn form(State(app): State<App>, actor: Actor, Query(q): Query<Asked>) 
 }
 
 /// The branch that a repository opens with.
-async fn default_branch(target: &Target, source: &Source) -> AppResult<String> {
+pub async fn default_branch(target: &Target, source: &Source) -> AppResult<String> {
     let out = target
         .root_secret(&build::default_branch_script(source)?)
         .await?;
@@ -420,6 +431,18 @@ mod tests {
         assert_eq!(
             place("https://gitlab.com/a/b/shop/-/tree/dev"),
             is("https://gitlab.com/a/b/shop", "dev", "", "shop")
+        );
+        assert_eq!(
+            place("https://bitbucket.org/acme/shop/src/dev/apps/web"),
+            is("https://bitbucket.org/acme/shop", "dev", "apps/web", "shop")
+        );
+        assert_eq!(
+            place("https://bitbucket.org/acme/shop/src/0123456789abcdef0123456789abcdef01234567/"),
+            is("https://bitbucket.org/acme/shop", "", "", "shop")
+        );
+        assert_eq!(
+            place("https://codeberg.org/acme/shop/src/branch/dev/web"),
+            is("https://codeberg.org/acme/shop", "dev", "web", "shop")
         );
         assert_eq!(
             place("git clone https://git.example.com/a/shop.git"),

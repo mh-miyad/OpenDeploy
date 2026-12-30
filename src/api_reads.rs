@@ -1,5 +1,3 @@
-use std::sync::LazyLock;
-use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -521,46 +519,10 @@ pub async fn monitoring_service(
     ))
 }
 
-// templates::Entry fields other than `tags` are private, so entries are read through their
-// serialized form; the compose file fetch is private too, so its URL logic is repeated here.
-static TEMPLATE_HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent("opendeploy")
-        .build()
-        .expect("valid HTTP client")
-});
-
-async fn template_entries() -> AppResult<Vec<Value>> {
-    let entries = serde_json::to_value(crate::templates::entries().await?)
+async fn template_entries(app: &App, actor: &Actor) -> AppResult<Vec<Value>> {
+    let entries = serde_json::to_value(crate::templates::entries(app, actor, "").await?)
         .map_err(|e| AppError::Internal(e.into()))?;
     Ok(entries.as_array().cloned().unwrap_or_default())
-}
-
-async fn template_file(id: &str) -> AppResult<String> {
-    let path = format!("blueprints/{id}/docker-compose.yml");
-    let base = std::env::var("TEMPLATES_URL")
-        .unwrap_or_else(|_| "https://templates.dokploy.com".to_string());
-    let url = format!("{}/{path}", base.trim_end_matches('/'));
-    let fail = |e: reqwest::Error| {
-        AppError::Remote(format!("The template could not be loaded from {url}: {e}"))
-    };
-    let mut response = TEMPLATE_HTTP
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| fail(e))?
-        .error_for_status()
-        .map_err(|e| fail(e))?;
-    let mut body = Vec::new();
-    while let Some(part) = response.chunk().await.map_err(|e| fail(e))? {
-        body.extend_from_slice(&part);
-        if body.len() > 8 * 1024 * 1024 {
-            return Err(AppError::Remote("the answer is too large".to_string()));
-        }
-    }
-    String::from_utf8(body)
-        .map_err(|_| AppError::Remote(format!("The template file {path} is not text.")))
 }
 
 fn template_tags(entry: &Value) -> Value {
@@ -573,7 +535,7 @@ fn template_tags(entry: &Value) -> Value {
 
 pub async fn templates(State(app): State<App>, actor: Actor) -> AppResult<Json<Value>> {
     let marked = crate::templates::bookmarks(&app, &actor).await?;
-    let mut entries: Vec<Value> = template_entries()
+    let mut entries: Vec<Value> = template_entries(&app, &actor)
         .await?
         .into_iter()
         .filter(|e| is_docker_name(e["id"].as_str().unwrap_or("")))
@@ -603,12 +565,12 @@ pub async fn template(
     if !is_docker_name(&id) {
         return Err(AppError::NotFound);
     }
-    let entry = template_entries()
+    let entry = template_entries(&app, &actor)
         .await?
         .into_iter()
         .find(|e| e["id"].as_str() == Some(id.as_str()))
         .ok_or(AppError::NotFound)?;
-    let file = template_file(&id).await?;
+    let file = crate::templates::compose_file(&app, &actor, &id).await?;
     let bookmarked = crate::templates::bookmarks(&app, &actor)
         .await?
         .iter()

@@ -1563,6 +1563,16 @@ pub async fn account_for(app: &App, actor: &Actor, url: &str) -> AppResult<Optio
     Ok(None)
 }
 
+/// The address and the login with which `git` reads a repository that an account can reach.
+pub async fn access(app: &App, actor: &Actor, r: &Reached) -> AppResult<(String, Access)> {
+    let account = find(app, actor, &r.account).await?;
+    let client = Client::new(app, &account).await?;
+    Ok((
+        format!("{}/{}.git", account.base(), r.path),
+        client.access(),
+    ))
+}
+
 fn base(table: &str, id: &str) -> String {
     match table {
         "application" => format!("/applications/{id}"),

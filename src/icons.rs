@@ -30,6 +30,15 @@ struct Picture {
     path: &'static str,
 }
 
+impl Picture {
+    fn svg(&self) -> String {
+        format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#{}"><path d="{}"/></svg>"##,
+            self.color, self.path
+        )
+    }
+}
+
 /// From Simple Icons, which are in the public domain (CC0).
 static PICTURES: LazyLock<Vec<Picture>> = LazyLock::new(|| {
     include_str!("../assets/icons/simple-icons.tsv")
@@ -103,6 +112,25 @@ pub fn from_api(value: &str) -> AppResult<Option<String>> {
     }
 }
 
+/// The mark of the first of these names that is a known product, as a data address.
+pub fn known<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
+    for name in names {
+        let slug = match name {
+            "postgres" => "postgresql",
+            "mongo" => "mongodb",
+            "golang" => "go",
+            "node" | "nodejs" => "nodedotjs",
+            "vue" | "vuejs" => "vuedotjs",
+            "next" | "nextjs" => "nextdotjs",
+            other => other,
+        };
+        if let Some(p) = PICTURES.iter().find(|p| p.slug == slug) {
+            return encode(p.svg().as_bytes()).ok();
+        }
+    }
+    None
+}
+
 pub fn image(base: &str) -> Html {
     html! { img.icon src=(format!("{base}/icon/image")) alt="" loading="lazy"; }
 }
@@ -134,7 +162,7 @@ pub fn link(base: &str, stored: &str) -> Html {
     }
 }
 
-fn answer(stored: Option<String>) -> AppResult<Response> {
+pub fn answer(stored: Option<String>) -> AppResult<Response> {
     let (kind, data) = stored
         .as_deref()
         .and_then(decode)
@@ -235,13 +263,7 @@ async fn choose(
 ) -> AppResult<Redirect> {
     let s = swarm::load(&app, &actor, table, &id).await?;
     let icon = match PICTURES.iter().find(|p| p.slug == slug) {
-        Some(p) => Some(encode(
-            format!(
-                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#{}"><path d="{}"/></svg>"##,
-                p.color, p.path
-            )
-            .as_bytes(),
-        )?),
+        Some(p) => Some(encode(p.svg().as_bytes())?),
         None if slug.is_empty() => None,
         None => return bad("There is no such icon."),
     };
