@@ -205,6 +205,14 @@ async fn signed_in(
         _ => {}
     }
     let actor = super::actor(app, session).await?;
+    let factor = name.starts_with("two-factor/") || name.starts_with("passkey/");
+    if !factor {
+        super::held_back(&actor)?;
+    } else if (name.starts_with("passkey/") || name == "two-factor/enable")
+        && !crate::sign_in::can_change_factors(app, &actor).await?
+    {
+        return Err(AppError::Forbidden(crate::sign_in::PASSKEY_REQUIRED));
+    }
     match name {
         "two-factor/enable" => {
             let (secret, codes) = two_factor::prepare(app, &actor, text("password")).await?;

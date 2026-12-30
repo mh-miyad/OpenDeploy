@@ -52,6 +52,7 @@ mod nodes;
 mod notify;
 mod orgs;
 mod overview;
+mod ownership;
 mod packages;
 mod passkeys;
 mod patches;
@@ -63,12 +64,16 @@ mod requests;
 mod resources;
 mod runs;
 mod schedules;
+mod server_admin;
+mod server_connect;
 mod search;
 mod self_backup;
+mod server_security;
 mod servers;
 mod services;
 mod settings_shell;
 mod setup;
+mod sign_in;
 mod spa;
 mod storage;
 mod swarm;
@@ -551,6 +556,12 @@ fn router(app: App) -> Router {
         .route("/git-accounts/{id}/repositories", get(git::repositories))
         .route("/git-accounts/{id}/share", post(git::share))
         .route("/git-accounts/{id}/delete", post(git::delete))
+        .route(
+            "/api/connect/{token}",
+            get(server_connect::script)
+                .post(server_connect::register)
+                .layer(DefaultBodyLimit::max(64)),
+        )
         .route("/api/providers/github/setup", get(git::github_setup))
         .route("/api/providers/{kind}/callback", get(git::oauth_callback))
         .route(

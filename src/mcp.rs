@@ -217,6 +217,69 @@ pub async fn is_on(app: &App) -> AppResult<bool> {
     Ok(on.unwrap_or(false))
 }
 
+pub async fn settings(app: &App) -> AppResult<Value> {
+    let host: Option<String> = sqlx::query_scalar(
+        r#"select case when https then nullif(host, '') end from "webServerSettings" limit 1"#,
+    )
+    .fetch_optional(&app.pool)
+    .await?
+    .flatten();
+    Ok(json!({
+        "enabled": is_on(app).await?,
+        "url": host.map(|host| format!("https://{host}/api/mcp")),
+    }))
+}
+
+// OpenDeploy signs MCP clients in with API keys, so the OAuth tables only hold what an imported
+// Dokploy left there.
+pub async fn client(app: &App, id: &str) -> AppResult<Value> {
+    let found: Option<Value> = sqlx::query_scalar(
+        "select jsonb_build_object('name', name, 'uri', uri) from oauth_client where client_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await?;
+    Ok(found.unwrap_or(Value::Null))
+}
+
+pub async fn connections(app: &App, user: &str) -> AppResult<Value> {
+    Ok(sqlx::query_scalar(
+        r#"select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'clientName', k.name, 'organizationName', o.name,
+             'createdAt', to_char(c.created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) order by c.created_at desc), '[]')
+           from oauth_consent c join oauth_client k on k.client_id = c.client_id
+           join organization o on o.id = c.reference_id where c.user_id = $1"#,
+    )
+    .bind(user)
+    .fetch_one(&app.pool)
+    .await?)
+}
+
+pub async fn revoke(app: &App, user: &str, id: &str) -> AppResult<()> {
+    let mut tx = app.pool.begin().await?;
+    let consent: Option<(String, Option<String>)> = sqlx::query_as(
+        "delete from oauth_consent where id = $1 and user_id = $2 returning client_id, reference_id",
+    )
+    .bind(id)
+    .bind(user)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((client, org)) = consent else {
+        return bad("Connection not found");
+    };
+    for table in ["oauth_access_token", "oauth_refresh_token"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "delete from {table} where client_id = $1 and user_id = $2 and reference_id is not distinct from $3"
+        )))
+        .bind(&client)
+        .bind(user)
+        .bind(&org)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 pub async fn turn(app: &App, on: bool) -> AppResult<()> {
     sqlx::query(r#"update "webServerSettings" set "mcpEnabled" = $1"#)
         .bind(on)

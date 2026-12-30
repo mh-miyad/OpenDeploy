@@ -70,6 +70,7 @@ const SENSITIVE: &[&str] = &[
     "organization.updateMemberRole",
     "organization.updateSensitiveActionVerification",
     "organization.updateSignInRequirement",
+    "ownershipTransfer.accept",
     "postgres.remove",
     "project.remove",
     "redis.remove",
@@ -120,7 +121,7 @@ async fn caller(app: &App, headers: &HeaderMap) -> AppResult<Caller> {
 }
 
 async fn actor(app: &App, session: Session) -> AppResult<Actor> {
-    let user = User::load(app, session, None).await?;
+    let user = User::load_blocked(app, session, None).await?;
     let limits = access::limits(app, &user.id, &user.org_id, &user.role).await?;
     Ok(Actor { user, limits })
 }
@@ -153,6 +154,13 @@ async fn check_sensitive(app: &App, actor: &Actor, name: &str) -> AppResult<()> 
     Ok(())
 }
 
+fn held_back(actor: &Actor) -> AppResult<()> {
+    match actor.block {
+        Some(reason) => Err(AppError::Forbidden(reason)),
+        None => Ok(()),
+    }
+}
+
 async fn call(
     app: &App,
     caller: &Caller,
@@ -168,7 +176,22 @@ async fn call(
         Err(AppError::Forbidden(m)) => return Err(AppError::Forbidden(m)),
         Err(_) => return Err(AppError::LoginRequired),
     };
+    if !crate::sign_in::open_while_blocked(name) {
+        held_back(&actor)?;
+    }
+    if name.starts_with("organization.")
+        && let Some(org) = input.get("organizationId").and_then(Value::as_str)
+        && org != actor.org_id
+    {
+        crate::sign_in::check_other(app, &actor, org).await?;
+    }
     check_sensitive(app, &actor, name).await?;
+    if let Some(value) = crate::server_connect::call(app, &actor, name, &input, writes).await? {
+        return Ok(value);
+    }
+    if let Some(value) = crate::server_admin::call(app, &actor, name, &input, writes).await? {
+        return Ok(value);
+    }
     if writes {
         let input = match writes::run(app, &actor, name, input).await? {
             writes::Outcome::Done(value) => return Ok(value),
@@ -192,7 +215,10 @@ async fn public(
 ) -> AppResult<Option<Value>> {
     Ok(Some(match name {
         "settings.isCloud" | "sso.showSignInWithSSO" | "sso.enforceSSO" => false.into(),
-        "settings.demo" | "whitelabeling.getPublic" | "whitelabeling.get" => Value::Null,
+        "settings.demo"
+        | "settings.getPostHogConfig"
+        | "whitelabeling.getPublic"
+        | "whitelabeling.get" => Value::Null,
         "settings.health" => json!({"status": "ok"}),
         "settings.isAdminPresent" => crate::auth::has_owner(app).await?.into(),
         "user.session" => match (&caller.session, &caller.actor) {
@@ -222,6 +248,7 @@ async fn panel_port(
     let Ok(actor) = &caller.actor else {
         return Err(AppError::LoginRequired);
     };
+    held_back(actor)?;
     if !actor.is_admin() {
         return Err(AppError::Forbidden("Only owners and admins can see this."));
     }
@@ -280,7 +307,10 @@ fn find_dates(name: &str, value: &Value, path: &str, found: &mut Map<String, Val
     let expected = match (area, parent) {
         (_, Some("backups" | "deployments")) => false,
         (_, Some("destination")) | ("destination" | "organization" | "user", _) => true,
-        _ => matches!(name, "settings.getWebServerSettings" | "server.getServerTime"),
+        _ => {
+            matches!(name, "mcp.connections") || area == "ownershipTransfer"
+                || matches!(name, "settings.getWebServerSettings" | "server.getServerTime")
+        }
     };
     let at = |key: &str| match path {
         "" => key.to_string(),
@@ -376,6 +406,7 @@ async fn answer(app: App, names: &str, request: Request, writes: bool) -> AppRes
     let peer = peer.map_or(SocketAddr::from(([0, 0, 0, 0], 0)), |c| c.0);
     if text(request.headers(), header::CONTENT_TYPE).starts_with("multipart/form-data") {
         let actor = caller.actor?;
+        held_back(&actor)?;
         let value = api_files::receive(app, actor, names, request).await?;
         return Ok(Json(json!({"result": {"data": {"json": value}}})).into_response());
     }

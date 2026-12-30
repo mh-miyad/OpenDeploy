@@ -72,9 +72,30 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             })
         }
         "docker.getEvents" => {
-            json!({"events": public(app, actor, name, i, &["serverId", "minutes"]).await?})
+            let server = i.server();
+            api::allow(actor, name, &server, i)?;
+            let (_, target) = crate::servers::reach(app, actor, &server).await?;
+            let minutes = i.number("minutes", 15)?.clamp(1, 1440) as u32;
+            let events = crate::docker::events_of(&target, minutes, true);
+            json!({
+                "events": crate::servers::looking(events).await?,
+                "fetchedAt": Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            })
         }
         "docker.getServerHealth" => health(app, actor, i).await?,
+        "dockerDiskUsage.getBuildCache" => {
+            let rows = public(app, actor, name, i, &["serverId"]).await?;
+            list(&rows, |r| {
+                let is = |key: &str| r[key] == true || r[key] == "true";
+                let uses = r["UsageCount"].as_u64().unwrap_or_else(|| text(&r["UsageCount"]).parse().unwrap_or(0));
+                json!({
+                    "id": r["ID"], "type": r["CacheType"], "description": r["Description"],
+                    "size": r["Size"], "sizeBytes": bytes(text(&r["Size"])).round() as u64,
+                    "createdSince": r["CreatedSince"], "lastUsedSince": r["LastUsedSince"],
+                    "usageCount": uses, "shared": is("Shared"), "inUse": is("InUse"),
+                })
+            })
+        }
         "dockerDiskUsage.getDiskUsage" => {
             let rows = public(app, actor, name, i, &["serverId"]).await?;
             list(&rows, |r| {
@@ -113,7 +134,6 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         }
         "settings.readStats" | "settings.readStatsLogs" => request_log(app, actor, name, i).await?,
         "settings.getWebServerSettings" => web_server(app, actor, i).await?,
-        "settings.certificateConflicts" => json!([]),
         "domain.restriction" => Value::Null,
         _ => return Ok(None),
     }))

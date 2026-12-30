@@ -1557,7 +1557,7 @@ async fn machine(
         ("docker", "getEvents") => {
             let minutes = i.number("minutes", 15)?.clamp(1, 1440) as u32;
             let (_, target) = servers::open(&app, &actor, &server).await?;
-            Ok(docker::events_of(&target, minutes).await?.into())
+            Ok(docker::events_of(&target, minutes, false).await?.into())
         }
         ("docker", "getConfig") => {
             if !is_docker_name(&id) {

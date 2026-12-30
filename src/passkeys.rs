@@ -490,7 +490,7 @@ pub async fn login(
                 two_factor::challenge(&app, &headers, user, next),
             )
         } else {
-            let response = auth::start_session(&app, &headers, &user, &next).await?;
+            let response = auth::start_session_by(&app, &headers, &user, &next, Some("passkey")).await?;
             (next, response)
         };
         // A redirect would be followed by the script and not by the page.

@@ -57,6 +57,17 @@ impl LoginLimiter {
         Ok(())
     }
 
+    pub(crate) fn connect_allowed(&self, ip: IpAddr) -> AppResult<()> {
+        if self.blocked(&(ip, "connect".to_owned())) {
+            return bad("Too many attempts. Wait 15 minutes.");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn connect_failed(&self, ip: IpAddr) {
+        self.fail((ip, "connect".to_owned()));
+    }
+
     pub(crate) fn ssh_look(&self, ip: IpAddr, user: &str) -> AppResult<()> {
         let key = (ip, format!("look:{user}"));
         if self.blocked(&key) {
@@ -112,6 +123,8 @@ pub struct User {
     pub local: bool,
     /// The address of the page that was asked for.
     pub path: String,
+    /// What the organization still asks of this sign-in.
+    pub block: Option<&'static str>,
 }
 
 fn session_token(headers: &HeaderMap) -> Option<String> {
@@ -175,6 +188,19 @@ impl FromRequestParts<App> for User {
 impl User {
     /// Loads the active organization, or the one in `only` for an API key, which is bound to it.
     pub async fn load(app: &App, session: Session, only: Option<&str>) -> AppResult<Self> {
+        let user = Self::load_blocked(app, session, only).await?;
+        match user.block {
+            Some(reason) => Err(AppError::Forbidden(reason)),
+            None => Ok(user),
+        }
+    }
+
+    /// Also answers for someone the organization holds back; the caller has to look at `block`.
+    pub async fn load_blocked(
+        app: &App,
+        session: Session,
+        only: Option<&str>,
+    ) -> AppResult<Self> {
         let memberships = sqlx::query(
             r#"select o.id, o.name, m.role from member m
                join organization o on o.id = m.organization_id
@@ -199,6 +225,7 @@ impl User {
         let mut orgs: Vec<(String, String)> =
             memberships.iter().map(|m| (m.get(0), m.get(1))).collect();
         orgs.sort_by(|a, b| a.1.cmp(&b.1));
+        let block = crate::sign_in::block(app, &session.id, &org_id, &session.token).await?;
         let first = first.get::<String, _>(0) == org_id || first.get::<String, _>(1) == session.id;
         Ok(User {
             first,
@@ -210,6 +237,7 @@ impl User {
             email: session.email,
             token: session.token,
             path: String::new(),
+            block,
         })
     }
 }
@@ -630,18 +658,29 @@ pub async fn start_session(
     user_id: &str,
     next: &str,
 ) -> AppResult<Response> {
+    start_session_by(app, headers, user_id, next, None).await
+}
+
+pub async fn start_session_by(
+    app: &App,
+    headers: &HeaderMap,
+    user_id: &str,
+    next: &str,
+    method: Option<&str>,
+) -> AppResult<Response> {
     let token = random(48);
     sqlx::query(
-        "insert into session (id, token, user_id, user_agent, expires_at, created_at, updated_at, active_organization_id)
+        "insert into session (id, token, user_id, user_agent, expires_at, created_at, updated_at, active_organization_id, auth_method)
          values ($1, $2, $3, $4, now() at time zone 'utc' + interval '3 days',
                  now() at time zone 'utc', now() at time zone 'utc',
                  (select organization_id from member where user_id = $3
-                  order by is_default desc, created_at desc limit 1))",
+                  order by is_default desc, created_at desc limit 1), $5)",
     )
     .bind(random(32))
     .bind(&token)
     .bind(user_id)
     .bind(headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()))
+    .bind(method)
     .execute(&app.pool)
     .await?;
     let cookie = set_cookie(headers, COOKIE, &token, 259_200);

@@ -324,10 +324,11 @@ const SPANS: [(u32, &str); 4] = [
 const SHOWN_EVENTS: usize = 500;
 
 /// The newest events, last one first.
-pub async fn events_of(target: &Target, minutes: u32) -> AppResult<Vec<Value>> {
+pub async fn events_of(target: &Target, minutes: u32, health_checks: bool) -> AppResult<Vec<Value>> {
     // Health checks run a command in the container every few seconds and would hide the rest.
+    let hide = if health_checks { "" } else { "grep -v '\"Action\":\"exec_' | " };
     let script = format!(
-        "docker events --since {minutes}m --until 0s --format '{{{{json .}}}}' | grep -v '\"Action\":\"exec_' | tail -n {SHOWN_EVENTS} || true"
+        "docker events --since {minutes}m --until 0s --format '{{{{json .}}}}' | {hide}tail -n {SHOWN_EVENTS} || true"
     );
     let text = target.root(&script).await?.ok()?;
     let read = |line| serde_json::from_str(line).ok();
@@ -342,7 +343,7 @@ pub async fn events(
 ) -> AppResult<Html> {
     let (view, target) = servers::open(&app, &actor, &id).await?;
     let minutes = q.minutes.unwrap_or(15).clamp(1, 1440);
-    let events = events_of(&target, minutes).await?;
+    let events = events_of(&target, minutes, false).await?;
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     Ok(ui::server_page(
         &actor,

@@ -28,8 +28,37 @@ pub async fn run(
 ) -> AppResult<Outcome> {
     let (area, action) = name.split_once('.').ok_or(AppError::NotFound)?;
     let text = |field: &str| input.get(field).and_then(Value::as_str).unwrap_or("");
+    if area == "serverSecurity" {
+        return Ok(Outcome::Done(
+            crate::server_security::write(app, actor, action, &input).await?,
+        ));
+    }
     let done = match (area, action) {
         ("sensitiveAction", "ensureVerified") => true.into(),
+        ("mcp", "revokeConnection") => {
+            crate::mcp::revoke(app, &actor.id, text("id")).await?;
+            true.into()
+        }
+        // As in Dokploy, deleting one's own account belongs to its cloud.
+        ("user", "requestAccountDeletionCode" | "deleteAccount") => {
+            return bad("This feature is only available in Dokploy Cloud");
+        }
+        ("ownershipTransfer", "create") => {
+            crate::ownership::create(app, actor, text("email"), text("password").to_string()).await?
+        }
+        ("ownershipTransfer", "accept") => crate::ownership::accept(app, actor).await?,
+        ("ownershipTransfer", "cancel") => {
+            crate::ownership::cancel(app, actor).await?;
+            true.into()
+        }
+        ("ownershipTransfer", "decline") => {
+            crate::ownership::decline(app, actor).await?;
+            true.into()
+        }
+        ("organization", "updateSignInRequirement") => {
+            crate::sign_in::update(app, actor, text("requirement")).await?;
+            true.into()
+        }
         ("sensitiveAction", "verifyPassword") => {
             let (password, code) = (text("password").to_string(), text("totpCode").to_string());
             auth::confirm_password(app, actor, password).await?;

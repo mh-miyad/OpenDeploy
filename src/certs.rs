@@ -41,7 +41,7 @@ fn read(chain: &str) -> Option<Info> {
 
 // The provider is deprecated for lacking post-quantum key exchange, which comparing two keys does not use.
 #[allow(deprecated)]
-fn matches(chain: &str, key: &str) -> bool {
+pub(crate) fn matches(chain: &str, key: &str) -> bool {
     let Ok(chain) = CertificateDer::pem_slice_iter(chain.as_bytes()).collect::<Result<Vec<_>, _>>()
     else {
         return false;

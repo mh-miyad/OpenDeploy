@@ -311,6 +311,12 @@ impl Actor {
 
 /// Whether someone who opened a terminal is still signed in and may still use it.
 pub async fn still_allowed(app: &App, actor: &Actor, in_container: bool) -> AppResult<bool> {
+    if crate::sign_in::block(app, &actor.id, &actor.org_id, &actor.token)
+        .await?
+        .is_some()
+    {
+        return Ok(false);
+    }
     Ok(sqlx::query_scalar(
         r#"select exists (select 1 from session s join "user" u on u.id = s.user_id
              join member m on m.user_id = u.id and m.organization_id = $2

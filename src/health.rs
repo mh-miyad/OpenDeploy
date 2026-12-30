@@ -28,6 +28,9 @@ echo "cpus=$(nproc)"
 df -PB1 / | awk 'NR == 2 {{ print "disk=" $2; print "disk_used=" $3 }}'
 echo "watches=$(cat /proc/sys/fs/inotify/max_user_watches)"
 echo "instances=$(cat /proc/sys/fs/inotify/max_user_instances)"
+echo "queued=$(cat /proc/sys/fs/inotify/max_queued_events)"
+echo "persisted=$(grep -rl inotify /etc/sysctl.conf /etc/sysctl.d/ 2>/dev/null | wc -l)"
+echo "pools=$(docker info --format '{{{{json .DefaultAddressPools}}}}' 2>/dev/null)"
 echo "instances_used=$(find /proc/[0-9]*/fd -lname 'anon_inode:inotify*' 2>/dev/null | wc -l)"
 docker network ls --filter driver=bridge --filter driver=overlay -q | while read -r n; do
   echo "network=$(docker network inspect --verbose --format '{{{{json .}}}}' "$n" 2>/dev/null)"
@@ -99,6 +102,7 @@ struct Health {
     reserved_memory: u64,
     reserved_cpus: f64,
     errors: Vec<String>,
+    pools: Value,
 }
 
 impl Health {
@@ -107,6 +111,7 @@ impl Health {
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             let object = || serde_json::from_str::<Value>(value).ok();
             match key {
+                "pools" => h.pools = object().unwrap_or_default(),
                 "network" => h.networks.extend(
                     object()
                         .map(|i| Network::read(&i))
@@ -153,8 +158,8 @@ pub async fn json(app: &App, actor: &Actor, id: &str, hours: u32) -> AppResult<V
         "containers": {"containerCount": h.get("containers"), "serviceCount": h.get("services")},
         "resources": {"memTotalBytes": h.get("memory"), "memUsedBytes": h.get("memory_used"), "cpuCount": h.get("cpus")},
         "disk": {"totalBytes": h.get("disk"), "usedBytes": h.get("disk_used")},
-        "inotify": {"maxWatches": h.get("watches"), "maxInstances": h.get("instances"), "currentInstances": h.get("instances_used")},
-        "dockerNetworks": {"count": h.networks.len(), "usage": h.networks.iter().map(|n| json!({
+        "inotify": {"maxWatches": h.get("watches"), "maxInstances": h.get("instances"), "currentInstances": h.get("instances_used"), "maxQueuedEvents": h.get("queued"), "persisted": h.get("persisted") > 0},
+        "dockerNetworks": {"count": h.networks.len(), "addressPools": h.pools, "usageError": null, "usage": h.networks.iter().map(|n| json!({
             "name": n.name, "driver": n.driver, "subnet": n.subnet, "containersInUse": n.used, "capacity": n.room, "percentUsed": n.percent(),
         })).collect::<Vec<_>>()},
         "reservation": {"memoryReservedBytes": h.reserved_memory, "cpuReserved": h.reserved_cpus},

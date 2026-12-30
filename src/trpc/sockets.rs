@@ -30,7 +30,11 @@ async fn visitor(app: &App, headers: &HeaderMap) -> AppResult<Caller> {
     if !same_origin(headers) {
         return Err(AppError::Forbidden("Cross-site request rejected."));
     }
-    caller(app, headers).await
+    let caller = caller(app, headers).await?;
+    if let Ok(actor) = &caller.actor {
+        super::held_back(actor)?;
+    }
+    Ok(caller)
 }
 
 async fn refuse(mut socket: WebSocket, text: &str) {
@@ -381,6 +385,10 @@ async fn relay(app: &App, actor: &Actor, mut socket: WebSocket, session: Session
                     access::still_allowed(app, actor, true).await.unwrap_or(false)
                 } else {
                     crate::auth::is_signed_in(app, &actor.token).await.unwrap_or(false)
+                        && matches!(
+                            crate::sign_in::block(app, &actor.id, &actor.org_id, &actor.token).await,
+                            Ok(None)
+                        )
                 };
                 if !allowed {
                     refuse(socket, "You are signed out or no longer have access.").await;
@@ -444,6 +452,10 @@ async fn serve(app: App, actor: Actor, mut socket: WebSocket) {
                         Value::Array(list) => list,
                         one => vec![one],
                     };
+                    let held = crate::sign_in::block(&app, &actor.id, &actor.org_id, &actor.token).await;
+                    if !matches!(held, Ok(None)) {
+                        break;
+                    }
                     for request in requests {
                         let id = request["id"].clone();
                         if let Some(old) = running.remove(&id.to_string()) {

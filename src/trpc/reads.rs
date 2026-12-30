@@ -22,7 +22,11 @@ const GIT: [(&str, &str, &Table); 5] = [
 pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<Option<Value>> {
     let (area, action) = name.split_once('.').ok_or(AppError::NotFound)?;
     let id = |field: &str| i.text(field);
+    if area == "serverSecurity" {
+        return crate::server_security::read(app, actor, action, &i.text("serverId")).await;
+    }
     Ok(Some(match (area, action) {
+        ("organization", "signInCompliance") => crate::sign_in::compliance(app, actor).await?,
         ("project", "all") => projects(app, actor).await?,
         ("project", "one") => project(app, actor, &id("projectId")).await?,
         ("project", "allForPermissions") => {
@@ -82,9 +86,9 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         },
         ("gitProvider", "getAll") => git_providers(app, actor).await?,
         ("gitProvider", "allForPermissions") => json!([]),
-        // The interface shows its own card, because the clients here sign in with an API key.
-        ("mcp", "settings") => Value::Null,
-        ("mcp", "connections") => json!([]),
+        ("mcp", "settings") => crate::mcp::settings(app).await?,
+        ("mcp", "connections") => crate::mcp::connections(app, &actor.id).await?,
+        ("mcp", "client") => crate::mcp::client(app, &i.text("clientId")).await?,
         ("mcp", "status") => json!({
             "enabled": crate::mcp::is_on(app).await?,
             "canToggle": crate::self_backup::owner_only(actor).is_ok(),
@@ -92,8 +96,10 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         ("files", _) => crate::files::explorer::reads(app, actor, action, i).await?,
         ("dokploy", "status") => crate::dokploy::status(app, actor).await?,
         ("settings", "getReleaseTag") => "latest".into(),
-        ("customRole", "all") | ("ownershipTransfer", "recipients") => json!([]),
-        ("ownershipTransfer", "incoming" | "status") => Value::Null,
+        ("customRole", "all") => json!([]),
+        ("ownershipTransfer", "recipients") => crate::ownership::recipients(app, actor).await?,
+        ("ownershipTransfer", "incoming") => crate::ownership::incoming(app, actor).await?,
+        ("ownershipTransfer", "status") => crate::ownership::status(app, actor).await?,
         ("licenseKey", "haveValidLicenseKey") => false.into(),
         ("stripe", "canCreateMoreServers") => true.into(),
         ("stripe", "hasChatSupport") => false.into(),
@@ -967,8 +973,8 @@ async fn user(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult<Op
             }
             rows
         }
-        "signInRequirementOrgs" => json!({"twoFactor": [], "passkey": []}),
-        "signInRequirementStatus" => Value::Null,
+        "signInRequirementOrgs" => crate::sign_in::organizations(app, actor).await?,
+        "signInRequirementStatus" => crate::sign_in::status(app, actor).await?,
         _ => return Ok(None),
     }))
 }
