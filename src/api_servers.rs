@@ -457,7 +457,7 @@ done | sort -u"#
             rows(format!("docker network inspect --format '{{{{json .}}}}' {}", named(&id)?)).await?[0].take()
         }
         "network.networksToSync" => {
-            networks::unknown(&app, &target, &actor.org_id, &server).await?.into()
+            networks::differences(&app, &target, &actor.org_id, &server).await?
         }
         "network.import" => {
             for name in i.lines("names").split_whitespace() {

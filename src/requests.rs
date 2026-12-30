@@ -133,12 +133,7 @@ const TIMES: [(i64, &str); 4] = [
 impl Filter {
     /// The matching requests, oldest first.
     async fn read(&self, target: &Target) -> AppResult<Vec<Request>> {
-        let out = target
-            .root(&format!(
-                "[ ! -f {LOG} ] || tail -n {NEWEST} {LOG} | tail -c 30000000"
-            ))
-            .await?
-            .ok()?;
+        let out = newest(target).await?;
         let mut requests: Vec<Request> = out.lines().filter_map(parse).collect();
         let now = Utc::now();
         requests.retain(|r| self.keeps(r, now));
@@ -275,6 +270,29 @@ pub async fn json(app: &App, actor: &Actor, server: &str, filter: Filter) -> App
             "client": r.client, "service": r.service, "userAgent": r.agent,
         })).collect::<Vec<_>>(),
     }))
+}
+
+/// The entries as Traefik wrote them, oldest first.
+pub async fn entries(target: &Target) -> AppResult<Vec<(DateTime<Utc>, Value)>> {
+    if !is_logged(target).await? {
+        return Ok(Vec::new());
+    }
+    let out = newest(target).await?;
+    let mut entries: Vec<_> = out
+        .lines()
+        .filter_map(|line| Some((parse(line)?.at, serde_json::from_str(line).ok()?)))
+        .collect();
+    entries.sort_by_key(|(at, _): &(DateTime<Utc>, Value)| *at);
+    Ok(entries)
+}
+
+async fn newest(target: &Target) -> AppResult<String> {
+    target
+        .root(&format!(
+            "[ ! -f {LOG} ] || tail -n {NEWEST} {LOG} | tail -c 30000000"
+        ))
+        .await?
+        .ok()
 }
 
 pub async fn is_logged(target: &Target) -> AppResult<bool> {

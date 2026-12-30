@@ -19,7 +19,7 @@ use crate::traefik::{self, MARK};
 use crate::util::quote;
 use crate::{App, servers, ui};
 
-const ROOT: &str = "/etc/dokploy/traefik";
+pub const ROOT: &str = "/etc/dokploy/traefik";
 pub const MAIN: &str = "traefik.yml";
 const DASHBOARD: &str = "dynamic/dokploy-dashboard.yml";
 

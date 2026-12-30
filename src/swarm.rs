@@ -242,7 +242,7 @@ impl Service {
         Ok(script)
     }
 
-    fn file_path(&self, mount: &Value) -> AppResult<String> {
+    pub fn file_path(&self, mount: &Value) -> AppResult<String> {
         let file = mount["filePath"]
             .as_str()
             .unwrap_or("")

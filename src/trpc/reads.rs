@@ -3,6 +3,7 @@
 use serde_json::{Map, Value, json};
 use sqlx::AssertSqlSafe;
 
+use super::{details, machine, overview};
 use super::shape::{self, SERVICES, Table, find, many, one, only, pick};
 use crate::access::Actor;
 use crate::api::{self, Input};
@@ -51,7 +52,7 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         ("destination", "backupOptions" | "volumeBackupOptions") => {
             let rows = of_organization(app, actor, &shape::DESTINATION).await?;
             rows.iter()
-                .map(|d| pick(d, &["destinationId", "name"]))
+                .map(|d| pick(d, &["destinationId", "name", "encryptionEnabled"]))
                 .collect()
         }
         ("server", _) => match servers(app, actor, action, i).await? {
@@ -84,11 +85,17 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         ("stripe", "canCreateMoreServers") => true.into(),
         ("stripe", "hasChatSupport") => false.into(),
         ("sensitiveAction", "methods") => verification_methods(app, actor).await?,
-        _ => return Ok(None),
+        ("overview", view) => return overview::run(app, actor, view).await,
+        _ => {
+            return match details::run(app, actor, name, i).await? {
+                Some(value) => Ok(Some(value)),
+                None => machine::run(app, actor, name, i).await,
+            };
+        }
     }))
 }
 
-async fn of_organization(app: &App, actor: &Actor, t: &Table) -> AppResult<Vec<Value>> {
+pub async fn of_organization(app: &App, actor: &Actor, t: &Table) -> AppResult<Vec<Value>> {
     let column = if t.name == "invitation" || t.name == "member" {
         "organization_id"
     } else {
@@ -279,7 +286,9 @@ async fn onboarding(app: &App, actor: &Actor) -> AppResult<Value> {
     .await?;
     Ok(json!({
         "shouldShowOnboarding": false, "onboardingStep": 0, "projectCount": projects,
-        "requiresPlan": false, "planSkipped": true, "canSkipPlan": true,
+        "requiresPlan": false, "planSkipped": true, "canSkipPlan": true, "plan": null,
+        "hasActiveAccess": true, "hasPaymentIssue": false, "hasPaymentMethod": true,
+        "isAnnual": false, "isEnterpriseCloud": false,
         "canManageBilling": false, "isOwner": actor.role == "owner",
     }))
 }
@@ -508,14 +517,24 @@ async fn check_parent(app: &App, actor: &Actor, column: &str, id: &str) -> AppRe
     .bind(id)
     .fetch_one(&app.pool)
     .await?;
+    check_owner(app, actor, &row).await.map(drop)
+}
+
+/// Loads the service of a row, which fails for someone who may not see it. Plans can belong to a
+/// server or an organization instead.
+pub async fn check_owner(
+    app: &App,
+    actor: &Actor,
+    row: &Value,
+) -> AppResult<Option<swarm::Service>> {
     let owner = SERVICES
         .iter()
         .find_map(|(_, t, _)| Some((t.name, row[t.id].as_str()?)));
     match owner {
-        Some((table, id)) => swarm::load(app, actor, table, id).await.map(drop),
-        None if actor.is_admin() => match row["serverId"].as_str() {
-            Some(server) => crate::servers::open(app, actor, server).await.map(drop),
-            None if row["organizationId"] == actor.org_id.as_str() || actor.local => Ok(()),
+        Some((table, id)) => swarm::load(app, actor, table, id).await.map(Some),
+        None if actor.is_admin() && row.is_object() => match row["serverId"].as_str() {
+            Some(server) => crate::servers::reach(app, actor, server).await.map(|_| None),
+            None if row["organizationId"] == actor.org_id.as_str() || actor.local => Ok(None),
             None => Err(AppError::NotFound),
         },
         None => Err(AppError::NotFound),
@@ -630,7 +649,7 @@ async fn previews(app: &App, actor: &Actor, application: &str) -> AppResult<Valu
 }
 
 /// The services that plans can belong to, with the few columns their lists show.
-async fn add_owners(app: &App, rows: &mut [Value]) -> AppResult<()> {
+pub async fn add_owners(app: &App, rows: &mut [Value]) -> AppResult<()> {
     for (_, t, _) in &SERVICES {
         one(app, rows, t.name, t.id, t).await?;
         shape::trim(rows, t.name, &[t.id, "appName", "name", "serverId"]);
@@ -850,6 +869,14 @@ async fn user(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult<Op
                 .map(|key| shape::KEY.shape(key))
                 .collect::<AppResult<Vec<_>>>()?
                 .into();
+            for (key, value) in [
+                ("stripeCustomerId", Value::Null),
+                ("stripeSubscriptionId", Value::Null),
+                ("serversQuantity", 0.into()),
+                ("isEnterpriseCloud", false.into()),
+            ] {
+                row["user"][key] = value;
+            }
             row["isInstanceOwner"] = is_instance_owner(app, actor).await?.into();
             row["signInBlock"] = Value::Null;
             row

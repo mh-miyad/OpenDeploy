@@ -110,21 +110,52 @@ struct Found {
     driver: String,
 }
 
-/// Networks that exist in Docker and could be imported.
-pub async fn unknown(
-    app: &App,
-    target: &Target,
-    org: &str,
-    server: &str,
-) -> AppResult<Vec<String>> {
+/// How the list of the organization differs from what Docker has: networks that could be imported,
+/// that are gone, and that were made again with other settings.
+pub async fn differences(app: &App, target: &Target, org: &str, server: &str) -> AppResult<Value> {
     let known = of_server(app, org, server).await?;
-    let found = docker_networks(target).await?.into_iter();
-    Ok(found
-        .filter(|f| matches!(f.driver.as_str(), "bridge" | "overlay"))
-        .filter(|f| !RESERVED.contains(&f.name.as_str()) && f.name != "ingress")
-        .filter(|f| !known.iter().any(|n| n.name == f.name))
-        .map(|f| f.name)
-        .collect())
+    let out = target
+        .root("docker network ls -q --no-trunc | xargs -r docker network inspect --format '{{json .}}'")
+        .await?
+        .ok()?;
+    let found: Vec<Value> = out
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let named = |name: &str| found.iter().find(|f| f["Name"] == name);
+    let importable = found.iter().filter(|f| {
+        let name = f["Name"].as_str().unwrap_or("");
+        matches!(f["Driver"].as_str(), Some("bridge" | "overlay"))
+            && f["Ingress"] != true
+            && !RESERVED.contains(&name)
+            && !known.iter().any(|n| n.name == name)
+    });
+    let importable: Vec<Value> = importable
+        .map(|f| {
+            let ranges = f["IPAM"]["Config"].as_array().into_iter().flatten();
+            json!({
+                "name": f["Name"], "driver": f["Driver"],
+                "internal": f["Internal"] == true, "attachable": f["Attachable"] == true,
+                "subnets": ranges.filter_map(|c| c["Subnet"].as_str()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let missing = known.iter().filter(|n| named(&n.name).is_none());
+    let missing: Vec<Value> = missing
+        .map(|n| json!({"networkId": n.id, "name": n.name}))
+        .collect();
+    let changed = known.iter().filter_map(|n| {
+        let now = named(&n.name)?;
+        let saved = n.row["dockerId"].as_str()?;
+        (now["Id"] != saved).then(|| {
+            json!({
+                "networkId": n.id, "name": n.name, "driver": now["Driver"],
+                "internal": now["Internal"] == true, "attachable": now["Attachable"] == true,
+            })
+        })
+    });
+    let changed: Vec<Value> = changed.collect();
+    Ok(json!({"importable": importable, "missing": missing, "changed": changed}))
 }
 
 async fn docker_networks(target: &Target) -> AppResult<Vec<Found>> {

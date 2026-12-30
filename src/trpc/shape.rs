@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 use sqlx::AssertSqlSafe;
 
+use super::details::MASK;
 use crate::App;
 use crate::error::AppResult;
 use crate::swarm;
@@ -19,6 +20,8 @@ pub struct Table {
     snake: bool,
     renamed: &'static [(&'static str, &'static str)],
     hidden: &'static [&'static str],
+    /// Secrets of which only `MASK` is shown, so that a form knows that there is one.
+    masked: &'static [&'static str],
     encrypted: &'static [&'static str],
 }
 
@@ -30,6 +33,7 @@ const fn table(name: &'static str, id: &'static str, order: &'static str) -> Tab
         snake: false,
         renamed: &[],
         hidden: &[],
+        masked: &[],
         encrypted: &[],
     }
 }
@@ -102,6 +106,16 @@ pub static SCHEDULE: Table = table("schedule", "scheduleId", OLDEST);
 pub static DESTINATION: Table = Table {
     hidden: &["accessKey", "secretAccessKey", "encryptionKey"],
     ..table("destination", "destinationId", NEWEST)
+};
+/// The same for the page where storage is set up.
+pub static STORAGE: Table = Table {
+    hidden: &["encryptionKey"],
+    masked: &["secretAccessKey"],
+    ..table("destination", "destinationId", NEWEST)
+};
+pub static AI: Table = Table {
+    masked: &["apiKey"],
+    ..table("ai", "aiId", OLDEST)
 };
 pub static SERVER: Table = Table {
     hidden: &["agentConfig"],
@@ -207,7 +221,7 @@ pub fn camel(name: &str) -> String {
 }
 
 /// PostgreSQL leaves out the time zone, and browsers would then assume their own.
-fn with_zone(key: &str, value: Value) -> Value {
+pub fn with_zone(key: &str, value: Value) -> Value {
     match value {
         Value::String(s)
             if key.ends_with("At")
@@ -238,7 +252,12 @@ impl Table {
             if self.hidden.contains(&key.as_str()) {
                 continue;
             }
-            let value = if self.encrypted.contains(&key.as_str()) && value.is_string() {
+            let value = if self.masked.contains(&key.as_str()) {
+                match value.as_str() {
+                    None | Some("") => value,
+                    Some(_) => MASK.into(),
+                }
+            } else if self.encrypted.contains(&key.as_str()) && value.is_string() {
                 swarm::decrypt(value.as_str())?.into()
             } else {
                 with_zone(&key, value)

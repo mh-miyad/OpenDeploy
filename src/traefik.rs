@@ -18,7 +18,7 @@ use crate::util::{is_host, quote};
 use crate::web_files::{self, Setup};
 use crate::{App, firewall, jobs, servers, tunnel, ui};
 
-pub const VERSION: &str = "3.7.16";
+pub const VERSION: &str = "3.8.3";
 pub const DYNAMIC: &str = "/etc/dokploy/traefik/dynamic";
 /// Written by install.sh and read by systemd.
 const SETTINGS: &str = "/etc/opendeploy.env";
@@ -491,6 +491,11 @@ fn outdated(image: &str) -> Option<bool> {
 pub async fn json(target: &Target) -> AppResult<Value> {
     let s = status(target).await?;
     let missing = s.state == "missing";
+    let started = target
+        .root("docker container inspect -f '{{.State.StartedAt}}' dokploy-traefik 2>/dev/null || true")
+        .await?
+        .ok()?;
+    let started = Some(started.trim()).filter(|t| !t.is_empty());
     let status = match outdated(&s.image) {
         _ if missing => "not-found",
         Some(true) => "outdated",
@@ -499,7 +504,7 @@ pub async fn json(target: &Target) -> AppResult<Value> {
     };
     Ok(json!({
         "state": (!missing).then_some(s.state), "image": (!missing).then_some(s.image),
-        "recommendedVersion": VERSION, "versionStatus": status,
+        "recommendedVersion": VERSION, "versionStatus": status, "startedAt": started,
     }))
 }
 
@@ -716,15 +721,55 @@ async fn save_panel_host(app: &App, host: Option<&str>) -> AppResult<()> {
     Ok(())
 }
 
-/// Leaves the domain as the only way in. Only a browser that came through it may ask for that.
 pub async fn close_panel(
     State(app): State<App>,
     actor: Actor,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> AppResult<Redirect> {
+    Ok(Redirect::to(
+        &switch_panel_port(app, actor, false, peer, &headers).await?,
+    ))
+}
+
+const OPEN_PORT: &str = "sed -i 's/^HOST=.*/HOST=0.0.0.0/' /etc/opendeploy.env";
+
+/// The state of the port that OpenDeploy listens on besides its domain.
+pub async fn panel_port_json(
+    app: &App,
+    actor: &Actor,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+) -> AppResult<Value> {
+    servers::open(app, actor, "local").await?;
+    let port = firewall::panel_port();
+    let host = panel_host(&app.pool).await?;
+    let came_by = headers.get("host").and_then(|h| h.to_str().ok());
+    let by_domain = host.is_some() && came_by.map(host_name) == host.as_deref();
+    Ok(json!({
+        "enabled": !firewall::panel_is_closed(), "port": port, "panelHost": host,
+        "accessedViaPanelHost": by_domain && crate::quick_connect::https(peer, headers),
+        "recoveryCommand": format!("{OPEN_PORT} && systemctl restart opendeploy"),
+    }))
+}
+
+fn host_name(host: &str) -> &str {
+    host.split(':').next().unwrap_or(host)
+}
+
+/// Opens the port, or leaves the domain as the only way in. Only a browser that came through the
+/// domain may ask for the latter.
+pub async fn switch_panel_port(
+    app: App,
+    actor: Actor,
+    open: bool,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+) -> AppResult<String> {
     let (_, target) = servers::open(&app, &actor, "local").await?;
-    if !crate::quick_connect::https(peer, &headers) || panel_host(&app.pool).await?.is_none() {
+    let by_domain =
+        crate::quick_connect::https(peer, headers) && panel_host(&app.pool).await?.is_some();
+    if !open && !by_domain {
         return bad(
             "Open OpenDeploy at its own domain with HTTPS first, so that it is certain to work.",
         );
@@ -735,27 +780,29 @@ pub async fn close_panel(
         );
     }
     let port = firewall::panel_port();
+    let (verb, address, rules) = if open {
+        ("Open", "0.0.0.0", format!("ufw allow {port}/tcp"))
+    } else {
+        let rules = format!(
+            "ufw allow from 172.16.0.0/12 to any port {port} proto tcp\n  ufw delete allow {port}/tcp || true"
+        );
+        ("Close", "127.0.0.1", rules)
+    };
+    let script = format!(
+        r"set -e
+grep -q '^HOST=' {SETTINGS} || echo HOST= >> {SETTINGS}
+sed -i 's/^HOST=.*/HOST={address}/' {SETTINGS}
+if command -v ufw >/dev/null; then
+  {rules}
+fi"
+    );
     let state = app.clone();
-    let url = jobs::spawn(
+    jobs::spawn(
         &app,
         &actor,
-        format!("Close port {port}"),
+        format!("{verb} port {port}"),
         move |job| async move {
-            target
-                .root_job(
-                    &format!(
-                        r"set -e
-grep -q '^HOST=' {SETTINGS} || echo HOST= >> {SETTINGS}
-sed -i 's/^HOST=.*/HOST=127.0.0.1/' {SETTINGS}
-if command -v ufw >/dev/null; then
-  ufw allow from 172.16.0.0/12 to any port {port} proto tcp
-  ufw delete allow {port}/tcp || true
-fi"
-                    ),
-                    None,
-                    &job,
-                )
-                .await?;
+            target.root_job(&script, None, &job).await?;
             job.line("\nOpenDeploy starts again now. This page is back in a moment.");
             // Leaves the page that shows this log the time to fetch the last line.
             tokio::time::sleep(std::time::Duration::from_secs(4)).await;
@@ -767,8 +814,7 @@ fi"
             Ok(())
         },
     )
-    .await?;
-    Ok(Redirect::to(&url))
+    .await
 }
 
 #[derive(Deserialize)]

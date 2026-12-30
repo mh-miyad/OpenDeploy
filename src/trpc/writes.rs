@@ -3,6 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
+use super::{details, machine};
 use super::shape::SERVICES;
 use crate::access::Actor;
 use crate::api::Input;
@@ -59,6 +60,7 @@ pub async fn run(
             true.into()
         }
         ("destination", "testConnection") if text("destinationId").is_empty() => {
+            details::drop_masks(&mut input);
             storage::test_typed(app, actor, &Input::new(input)).await?;
             true.into()
         }
@@ -66,6 +68,7 @@ pub async fn run(
         ("dokploy", "takeOver") => dokploy::take_over(app, actor).await?,
         ("dokploy", "start") => dokploy::start(app, actor).await?,
         ("dokploy", "remove") => dokploy::remove(app, actor).await?,
+        ("network", "import") => machine::import_networks(app, actor, &Input::new(input)).await?,
         ("project", "completeOnboarding" | "saveOnboardingStep") => json!({"success": true}),
         _ => {
             clean(area, &mut input);
@@ -98,6 +101,7 @@ fn clean(area: &str, input: &mut Map<String, Value>) {
     for field in NOISE {
         input.remove(*field);
     }
+    details::drop_masks(input);
     // One form serves all kinds of services and sends the ids of the others as empty.
     if SERVICES.iter().any(|(_, t, _)| t.name == area) {
         for (_, t, _) in &SERVICES {

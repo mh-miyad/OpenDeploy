@@ -3,13 +3,18 @@
 //! when the interface needs its own shape, and by the public API otherwise.
 
 pub mod auth;
+mod details;
+mod machine;
+mod overview;
 mod reads;
 mod shape;
 pub mod sockets;
 mod writes;
 
 use axum::Json;
-use axum::extract::{Path, Request, State};
+use std::net::SocketAddr;
+
+use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::future::join_all;
@@ -19,7 +24,7 @@ use crate::access::{self, Actor};
 use crate::api::{self, Input};
 use crate::auth::{Session, User, same_origin};
 use crate::error::{AppError, AppResult, bad};
-use crate::{App, api_files, jobs};
+use crate::{App, api_files, jobs, traefik};
 
 const BODY_LIMIT: usize = 32 << 20;
 
@@ -204,6 +209,29 @@ async fn public(
     }))
 }
 
+/// The port of OpenDeploy itself. Closing it depends on how the browser came here.
+async fn panel_port(
+    app: &App,
+    caller: &Caller,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    input: &Map<String, Value>,
+    writes: bool,
+) -> AppResult<Value> {
+    let Ok(actor) = &caller.actor else {
+        return Err(AppError::LoginRequired);
+    };
+    if !actor.is_admin() {
+        return Err(AppError::Forbidden("Only owners and admins can see this."));
+    }
+    if !writes {
+        return traefik::panel_port_json(app, actor, peer, headers).await;
+    }
+    let open = input.get("enable") == Some(&true.into());
+    traefik::switch_panel_port(app.clone(), actor.clone(), open, peer, headers).await?;
+    Ok(true.into())
+}
+
 /// Reads one superjson value. Keys that the client had set to undefined are left out.
 fn unpack(mut wrapped: Value) -> Map<String, Value> {
     let missing: Vec<String> = wrapped["meta"]["values"]
@@ -239,6 +267,49 @@ fn unpack(mut wrapped: Value) -> Map<String, Value> {
         // A few procedures take a bare value.
         other => Map::from_iter([("value".to_string(), other)]),
     }
+}
+
+/// Lists the times that the interface expects as `Date` instead of text, which differs from table to
+/// table in Dokploy's schema.
+fn find_dates(name: &str, value: &Value, path: &str, found: &mut Map<String, Value>) {
+    let area = name.split('.').next().unwrap_or("");
+    let parent = path
+        .rsplit('.')
+        .find(|p| !p.is_empty() && p.parse::<usize>().is_err());
+    let expected = match (area, parent) {
+        (_, Some("backups" | "deployments")) => false,
+        (_, Some("destination")) | ("destination" | "organization" | "user", _) => true,
+        _ => matches!(name, "settings.getWebServerSettings" | "server.getServerTime"),
+    };
+    let at = |key: &str| match path {
+        "" => key.to_string(),
+        path => format!("{path}.{key}"),
+    };
+    match value {
+        Value::Array(list) => {
+            for (i, item) in list.iter().enumerate() {
+                find_dates(name, item, &at(&i.to_string()), found);
+            }
+        }
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                let time = matches!(
+                    key.as_str(),
+                    "createdAt" | "updatedAt" | "expiresAt" | "time" | "lastRequest"
+                );
+                if expected && time && value.as_str().is_some_and(is_time) {
+                    found.insert(at(key), json!(["Date"]));
+                } else {
+                    find_dates(name, value, &at(key), found);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_time(text: &str) -> bool {
+    chrono::DateTime::parse_from_rfc3339(text).is_ok()
 }
 
 fn code(status: StatusCode) -> (&'static str, i32) {
@@ -299,6 +370,9 @@ async fn answer(app: App, names: &str, request: Request, writes: bool) -> AppRes
         serde_urlencoded::from_str(request.uri().query().unwrap_or("")).unwrap_or_default();
     let batch = query.get("batch").is_some_and(|b| b == "1");
     let caller = caller(&app, request.headers()).await?;
+    let headers = request.headers().clone();
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
+    let peer = peer.map_or(SocketAddr::from(([0, 0, 0, 0], 0)), |c| c.0);
     if text(request.headers(), header::CONTENT_TYPE).starts_with("multipart/form-data") {
         let actor = caller.actor?;
         let value = api_files::receive(app, actor, names, request).await?;
@@ -320,13 +394,25 @@ async fn answer(app: App, names: &str, request: Request, writes: bool) -> AppRes
             .map_err(|_| AppError::BadRequest("The input is not JSON.".into()))?
     };
     let one = |name: String, input: Value| {
-        let (app, caller) = (&app, &caller);
+        let (app, caller, headers) = (&app, &caller, &headers);
         async move {
-            match call(app, caller, &name, unpack(input), writes).await {
-                Ok(value) => (
-                    StatusCode::OK,
-                    json!({"result": {"data": {"json": value}}}),
-                ),
+            let result = match name.as_str() {
+                "settings.getPanelPortStatus" | "settings.togglePanelPort" => {
+                    panel_port(app, caller, peer, headers, &unpack(input), writes).await
+                }
+                _ => call(app, caller, &name, unpack(input), writes).await,
+            };
+            match result {
+                Ok(value) => {
+                    let mut data = json!({});
+                    let mut dates = Map::new();
+                    find_dates(&name, &value, "", &mut dates);
+                    if !dates.is_empty() {
+                        data["meta"] = json!({"values": dates});
+                    }
+                    data["json"] = value;
+                    (StatusCode::OK, json!({"result": {"data": data}}))
+                }
                 Err(e) => {
                     let (status, error) = failure(e, &name);
                     (status, json!({"error": error}))
@@ -373,6 +459,22 @@ mod tests {
         );
         assert!(unpack(json!({"json": null})).is_empty());
         assert_eq!(unpack(json!({"json": "x"}))["value"], "x");
+    }
+
+    #[test]
+    fn some_times_become_dates() {
+        let time = "2026-01-02T03:04:05Z";
+        let dates = |name: &str, value: Value| {
+            let mut found = Map::new();
+            find_dates(name, &value, "", &mut found);
+            found.keys().cloned().collect::<Vec<_>>()
+        };
+        let value = json!([{"createdAt": time, "members": [{"createdAt": time}], "x": time}]);
+        assert_eq!(dates("organization.all", value.clone()), ["0.createdAt", "0.members.0.createdAt"]);
+        assert!(dates("project.all", value).is_empty());
+        let plan = json!({"backups": [{"destination": {"createdAt": time}, "deployments": [{"createdAt": time}]}]});
+        assert_eq!(dates("user.getBackups", plan), ["backups.0.destination.createdAt"]);
+        assert!(dates("organization.all", json!({"createdAt": "soon"})).is_empty());
     }
 
     #[test]
