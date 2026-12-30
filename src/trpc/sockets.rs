@@ -188,6 +188,9 @@ fn belongs(inspected: &str, app_name: &str) -> bool {
         None => (inspected.trim().to_string(), ""),
     };
     let labels: Value = serde_json::from_str(&labels).unwrap_or_default();
+    if app_name.is_empty() {
+        return false;
+    }
     name == app_name
         || [
             "com.docker.swarm.service.name",

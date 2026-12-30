@@ -564,7 +564,8 @@ secrets: {key: {file: ./k}}
 
     #[test]
     fn services_join_the_shared_network_without_a_domain() {
-        let d = run(&Change {
+        let file = FILE.replace("    network_mode: \"service:web\"\n", "");
+        let wish = Change {
             networks: vec![Extra {
                 service: "db".into(),
                 names: vec![],
@@ -572,7 +573,8 @@ secrets: {key: {file: ./k}}
                 attach: true,
             }],
             ..Change::default()
-        });
+        };
+        let d: Value = serde_json::from_str(&change(&file, &wish).unwrap()).unwrap();
         assert_eq!(
             d["services"]["db"]["networks"],
             json!({"default": null, SHARED: null})

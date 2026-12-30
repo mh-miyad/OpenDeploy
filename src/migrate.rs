@@ -146,6 +146,18 @@ pub async fn run(pool: &PgPool) -> Result<()> {
            create table if not exists opendeploy.public_link (
              application_id text primary key references public.application("applicationId") on delete cascade
            );
+           create table if not exists opendeploy.folder_backup (
+             id text primary key,
+             organization_id text not null references public.organization(id) on delete cascade,
+             server_id text not null,
+             path text not null,
+             destination_id text not null references public.destination("destinationId") on delete cascade,
+             cron text not null,
+             keep integer not null,
+             enabled boolean not null,
+             last_job text,
+             created_at text not null
+           );
            create table if not exists opendeploy.made_for (
              database_id text primary key,
              kind text not null,

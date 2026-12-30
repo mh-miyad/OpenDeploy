@@ -90,9 +90,25 @@ impl Storage {
         format!(":s3:{}/{key}", self.text("bucket"))
     }
 
+    /// The path of `key` for a remote that `remotes` has defined.
+    pub fn remote(&self, name: &str, key: &str) -> String {
+        format!("{name}:{}/{key}", self.text("bucket"))
+    }
+
     /// Defines a shell function `rclone` that talks to this bucket. The keys are handed over as
     /// environment variables, so they never appear in a process list.
     pub fn script(&self) -> AppResult<String> {
+        let variables = self.variables()?;
+        define(
+            variables
+                .iter()
+                .map(|(name, value)| (format!("RCLONE_S3_{name}"), *value)),
+            &self.flags()?,
+            None,
+        )
+    }
+
+    fn variables(&self) -> AppResult<Vec<(&'static str, &str)>> {
         if !is_bucket(self.text("bucket")) {
             return bad("The bucket name of this storage is not valid.");
         }
@@ -110,12 +126,10 @@ impl Storage {
         if !self.text("provider").is_empty() {
             variables.push(("PROVIDER", self.text("provider")));
         }
-        let mut exports = String::new();
-        let mut names = String::new();
-        for (name, value) in variables {
-            exports += &format!("export RCLONE_S3_{name}={}\n", quote(value));
-            names += &format!(" -e RCLONE_S3_{name}");
-        }
+        Ok(variables)
+    }
+
+    fn flags(&self) -> AppResult<String> {
         let mut flags = String::new();
         for flag in self.0["additionalFlags"].as_array().into_iter().flatten() {
             let flag = flag.as_str().unwrap_or("");
@@ -124,13 +138,50 @@ impl Storage {
             }
             flags += &format!(" {}", quote(flag));
         }
-        Ok(format!(
+        Ok(flags)
+    }
+}
+
+/// Like `Storage::script`, for buckets with names of their own. `folder` appears as `/data`.
+pub fn remotes(all: &[(&str, &Storage)], folder: Option<&str>) -> AppResult<String> {
+    let mut variables = Vec::new();
+    let mut flags = String::new();
+    for (name, storage) in all {
+        let prefix = format!("RCLONE_CONFIG_{}", name.to_uppercase());
+        variables.push((format!("{prefix}_TYPE"), "s3"));
+        for (key, value) in storage.variables()? {
+            variables.push((format!("{prefix}_{key}"), value));
+        }
+        flags += &storage.flags()?;
+    }
+    define(variables.into_iter(), &flags, folder)
+}
+
+fn define<'a>(
+    variables: impl Iterator<Item = (String, &'a str)>,
+    flags: &str,
+    folder: Option<&str>,
+) -> AppResult<String> {
+    let mut exports = String::new();
+    let mut names = String::new();
+    for (name, value) in variables {
+        exports += &format!("export {name}={}\n", quote(value));
+        names += &format!(" -e {name}");
+    }
+    let mount = match folder {
+        // Docker would read the rest of such a path as options.
+        Some(folder) if folder.contains(':') => {
+            return bad("Folders with a colon in their path cannot be exchanged with a bucket.");
+        }
+        Some(folder) => format!(" -v {}", quote(&format!("{folder}:/data"))),
+        None => String::new(),
+    };
+    Ok(format!(
             "command -v docker >/dev/null || {{ echo 'Docker is not installed on this server.' >&2; exit 1; }}
 docker image inspect {IMAGE} >/dev/null 2>&1 || docker pull -q {IMAGE} >/dev/null
-{exports}rclone() {{ docker run --rm -i --network host{names} {IMAGE} --log-level ERROR{flags} \"$@\"; }}
+{exports}rclone() {{ docker run --rm -i --network host{mount}{names} {IMAGE} --log-level ERROR{flags} \"$@\"; }}
 "
-        ))
-    }
+    ))
 }
 
 fn fields(s: Option<&Storage>) -> Html {

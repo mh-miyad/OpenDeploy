@@ -99,7 +99,6 @@ use axum::extract::DefaultBodyLimit;
 use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
 use axum::http::header;
 use axum::middleware;
-use axum::response::Redirect;
 use axum::routing::{MethodRouter, get, post};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -329,6 +328,10 @@ fn router(app: App) -> Router {
         .route(
             "/api/docker.uploadFileToContainer",
             post(api_files::to_container).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/api/files/upload",
+            post(files::explorer::receive_file).layer(DefaultBodyLimit::disable()),
         )
         .route(
             "/api/mcp",

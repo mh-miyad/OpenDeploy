@@ -14,6 +14,7 @@ use sqlx::{AssertSqlSafe, Row};
 use crate::access::Actor;
 use crate::auth::User;
 use crate::error::{AppResult, bad};
+use crate::files::explorer;
 use crate::jobs::{self, Job};
 use crate::notify::{self, Event};
 use crate::util::{now_iso, random};
@@ -257,6 +258,7 @@ async fn tick(app: &App, from: DateTime<Utc>, to: DateTime<Utc>) -> anyhow::Resu
              left join server r on r."serverId" = s."serverId"
              where s.enabled and coalesce(svc."organizationId", r."organizationId", s."organizationId") is not null
            union all {}
+           union all {}
            union all
            select 'requests', 'local', "logCleanupCron", 'UTC', '', '' from "webServerSettings" where "logCleanupCron" is not null and $1
            union all
@@ -264,7 +266,8 @@ async fn tick(app: &App, from: DateTime<Utc>, to: DateTime<Utc>) -> anyhow::Resu
            union all
            select 'cleanup', 'local', '50 23 * * *', 'UTC', (select id from organization order by created_at, id limit 1), ''
              from (select 1 from "webServerSettings" where "enableDockerCleanup" limit 1) x where $1 and exists (select 1 from organization)"#,
-        self_backup::PLANS
+        self_backup::PLANS,
+        explorer::PLANS
     )))
     .bind(crate::exec::has_machine())
     .fetch_all(&app.pool)
@@ -286,6 +289,12 @@ async fn tick(app: &App, from: DateTime<Utc>, to: DateTime<Utc>) -> anyhow::Resu
         if kind == "cleanup" {
             if let Err(e) = docker::nightly(app, &actor, &id).await {
                 tracing::warn!("Docker clean-up on {id} could not start: {e:?}");
+            }
+            continue;
+        }
+        if kind == "folder" {
+            if let Err(e) = explorer::run_backup(app, &actor, &id).await {
+                tracing::warn!("The folder backup {id} could not start: {e:?}");
             }
             continue;
         }

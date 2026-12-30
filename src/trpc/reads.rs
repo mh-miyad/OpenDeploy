@@ -75,6 +75,7 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             "enabled": crate::mcp::is_on(app).await?,
             "canToggle": crate::self_backup::owner_only(actor).is_ok(),
         }),
+        ("files", _) => crate::files::explorer::reads(app, actor, action, i).await?,
         ("dokploy", "status") => crate::dokploy::status(app, actor).await?,
         ("customRole", "all") | ("ownershipTransfer", "recipients") => json!([]),
         ("ownershipTransfer", "incoming" | "status") => Value::Null,

@@ -5,7 +5,9 @@ use serde_json::{Map, Value, json};
 
 use super::shape::SERVICES;
 use crate::access::Actor;
+use crate::api::Input;
 use crate::error::{AppError, AppResult, bad};
+use crate::files::explorer;
 use crate::{App, auth, dokploy, mcp, self_backup, two_factor};
 
 pub enum Outcome {
@@ -56,6 +58,7 @@ pub async fn run(
             mcp::turn(app, input.get("enabled") == Some(&true.into())).await?;
             true.into()
         }
+        ("files", _) => explorer::writes(app, actor, action, &Input::new(input)).await?,
         ("dokploy", "takeOver") => dokploy::take_over(app, actor).await?,
         ("dokploy", "start") => dokploy::start(app, actor).await?,
         ("dokploy", "remove") => dokploy::remove(app, actor).await?,
