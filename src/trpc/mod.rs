@@ -2,8 +2,9 @@
 //! Names are those of Dokploy, whose interface this is. A procedure is answered by `reads` or `writes`
 //! when the interface needs its own shape, and by the public API otherwise.
 
+mod actions;
 pub mod auth;
-mod details;
+pub(crate) mod details;
 mod machine;
 mod overview;
 mod reads;

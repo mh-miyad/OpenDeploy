@@ -100,6 +100,7 @@ enum Kind {
     Mails,
     Headers,
     Number(i64, i64, i64),
+    Flag,
 }
 
 struct Channel {
@@ -144,7 +145,7 @@ const CHANNELS: [Channel; 12] = [
     Channel {
         name: "discord",
         label: "Discord",
-        fields: &[("webhookUrl", "Webhook address", Url)],
+        fields: &[("webhookUrl", "Webhook address", Url), ("decoration", "Emojis in messages", Flag)],
     },
     Channel {
         name: "slack",
@@ -180,6 +181,7 @@ const CHANNELS: [Channel; 12] = [
             ("serverUrl", "Server address", Url),
             ("appToken", "App token", Secret),
             ("priority", "Priority", Number(0, 10, 5)),
+            ("decoration", "Emojis in messages", Flag),
         ],
     },
     Channel {
@@ -295,6 +297,10 @@ struct Call {
 fn call(name: &str, s: &Value, m: &Message) -> Option<Call> {
     let text = |key: &str| s[key].as_str().unwrap_or("").trim();
     let color = if m.good { "#0b8a5f" } else { "#c62828" };
+    let title = match s["decoration"] == true {
+        true => format!("{} {}", if m.good { "✅" } else { "❌" }, m.title),
+        false => m.title.clone(),
+    };
     let mut headers = Vec::new();
     let mut form = false;
     let mut url = text("webhookUrl").to_string();
@@ -307,7 +313,7 @@ fn call(name: &str, s: &Value, m: &Message) -> Option<Call> {
     let body = match name {
         "discord" => {
             let mut embed = json!({
-                "title": cut(&m.title, 250),
+                "title": cut(&title, 250),
                 "color": u32::from_str_radix(&color[1..], 16).unwrap_or(0),
                 "fields": facts(|l, v| json!({"name": l, "value": v, "inline": true})),
                 "timestamp": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
@@ -425,7 +431,7 @@ fn call(name: &str, s: &Value, m: &Message) -> Option<Call> {
         "gotify" => {
             url = format!("{}/message", text("serverUrl").trim_end_matches('/'));
             headers.push(("X-Gotify-Key".into(), text("appToken").into()));
-            json!({"title": m.title, "message": m.plain(4000), "priority": s["priority"],
+            json!({"title": title, "message": m.plain(4000), "priority": s["priority"],
                 "extras": {"client::display": {"contentType": "text/plain"}}})
         }
         "ntfy" => {
@@ -618,6 +624,38 @@ async fn channels(app: &App, org: &str, event: Option<&'static str>) -> AppResul
     .await?)
 }
 
+/// The channels as the interface's forms read them: the settings under the name of the kind.
+pub async fn for_interface(app: &App, org: &str) -> AppResult<Vec<Value>> {
+    let rows = channels(app, org, None).await?;
+    Ok(rows.into_iter().map(nest).collect())
+}
+
+fn nest(mut row: Value) -> Value {
+    let mut settings = row["settings"].take();
+    let Some(c) = row["notificationType"].as_str().and_then(channel_of) else {
+        return row;
+    };
+    for (key, _, kind) in c.fields {
+        if matches!(kind, Kind::Secret | Kind::OptionalSecret)
+            && settings[*key].as_str().is_some_and(|v| !v.is_empty())
+        {
+            settings[*key] = crate::trpc::details::MASK.into();
+        }
+    }
+    if let Some(to) = settings.as_object_mut().and_then(|s| s.remove("toAddress")) {
+        settings["toAddresses"] = to;
+    }
+    if let Some(row) = row.as_object_mut() {
+        row.remove("settings");
+        row.insert(c.name.into(), settings);
+    }
+    row
+}
+
+fn channel_of(name: &str) -> Option<&'static Channel> {
+    CHANNELS.iter().find(|c| c.name == name)
+}
+
 /// The channels that can write to any address.
 pub async fn mailers(app: &App, org: &str) -> AppResult<Vec<(String, String)>> {
     Ok(sqlx::query_as(
@@ -776,6 +814,7 @@ fn fields(c: &Channel, saved: Option<&Value>) -> Html {
                         input name=(key) type="password" required[*kind == Secret && saved.is_none()] autocomplete="new-password";
                     },
                     Number(min, max, default) => input name=(key) type="number" required min=(min) max=(max) value=(settings[key].as_i64().unwrap_or(*default));,
+                    Flag => input type="checkbox" name=(key) checked[settings[key] == true];,
                     Mails => textarea.short name=(key) required spellcheck="false" {
                         @for a in settings[key].as_array().into_iter().flatten() { (a.as_str().unwrap_or("")) "\n" }
                     },
@@ -858,6 +897,10 @@ fn read(c: &Channel, input: &Input, saved: Option<&Value>) -> AppResult<Value> {
     for (key, label, kind) in c.fields {
         let raw = input.get(*key).map_or("", String::as_str);
         let value = raw.trim();
+        if *kind == Flag {
+            row[*key] = input.contains_key(*key).into();
+            continue;
+        }
         if value.is_empty() && matches!(kind, Text | Url | Mails)
             || raw.is_empty() && *kind == Secret && saved.is_none()
         {
@@ -880,6 +923,8 @@ fn read(c: &Channel, input: &Input, saved: Option<&Value>) -> AppResult<Value> {
                 Ok(u) if matches!(u.scheme(), "http" | "https") => value.into(),
                 _ => return bad("Enter an address that starts with https:// or http://."),
             },
+            Number(_, _, default) if value.is_empty() => (*default).into(),
+            Flag => unreachable!(),
             Number(min, max, _) => match value.parse::<i64>() {
                 Ok(n) if (*min..=*max).contains(&n) => n.into(),
                 _ => return bad(format!("{label}: enter a number from {min} to {max}.")),
@@ -1008,6 +1053,16 @@ pub async fn api_input(
     input.insert("name".into(), name);
     for (field, _, kind) in c.fields {
         let from = if *kind == Mails { "toAddresses" } else { field };
+        if *kind == Flag {
+            let on = match i.has(from) {
+                true => i.flag(from),
+                false => saved["settings"][*field] == true,
+            };
+            if on {
+                input.insert((*field).into(), "yes".into());
+            }
+            continue;
+        }
         let value = match i.has(from) {
             true if *kind == Headers => text(&i.object(from)),
             true => i.lines(from),
@@ -1170,6 +1225,22 @@ mod tests {
             path: "/jobs/1".into(),
             link: Some("https://panel.example/jobs/1".into()),
         }
+    }
+
+    #[test]
+    fn decoration_marks_the_outcome_in_the_title() {
+        let settings = json!({"webhookUrl": "https://x", "decoration": true});
+        let body = call("discord", &settings, &message()).unwrap().body;
+        assert!(body.to_string().contains("❌ Deployment failed"));
+    }
+
+    #[test]
+    fn the_interface_gets_settings_by_kind_without_secrets() {
+        let row = json!({"notificationType": "gotify", "settings": {"serverUrl": "https://x", "appToken": "t"}});
+        assert_eq!(
+            nest(row)["gotify"],
+            json!({"serverUrl": "https://x", "appToken": "********"})
+        );
     }
 
     #[test]

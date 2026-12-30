@@ -370,7 +370,7 @@ pub const OPERATIONS: &[Operation] = &[
         "/notifications/new/{kind}",
         "name! appDeploy appBuildError databaseBackup dokployBackup volumeBackup dokployRestart dockerCleanup serverThreshold \
          webhookUrl channel username password smtpServer smtpPort fromAddress toAddresses botToken chatId messageThreadId \
-         serverUrl appToken priority topic accessToken userKey apiToken retry expire apiKey endpoint headers",
+         serverUrl appToken priority topic accessToken userKey apiToken retry expire apiKey endpoint headers decoration",
         "Add a channel. Write its kind into the name, such as notification.createSlack",
     ),
     post(
@@ -378,7 +378,7 @@ pub const OPERATIONS: &[Operation] = &[
         "/notifications/{id}",
         "notificationId! name appDeploy appBuildError databaseBackup dokployBackup volumeBackup dokployRestart dockerCleanup \
          serverThreshold webhookUrl channel username password smtpServer smtpPort fromAddress toAddresses botToken chatId \
-         messageThreadId serverUrl appToken priority topic accessToken userKey apiToken retry expire apiKey endpoint headers",
+         messageThreadId serverUrl appToken priority topic accessToken userKey apiToken retry expire apiKey endpoint headers decoration",
         "Change a channel, such as notification.updateSlack",
     ),
     post(

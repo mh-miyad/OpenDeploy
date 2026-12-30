@@ -33,6 +33,7 @@ pub struct Preview {
     application: String,
     number: String,
     comment: String,
+    branch: String,
 }
 
 impl Preview {
@@ -45,6 +46,7 @@ impl Preview {
             application: text("applicationId"),
             number: text("pullRequestNumber"),
             comment: text("pullRequestCommentId"),
+            branch: text("branch"),
             domain: r.get::<Option<Value>, _>(1).unwrap_or_default(),
         }
     }
@@ -148,7 +150,10 @@ fn variant(mut s: Service, p: &Preview) -> AppResult<Service> {
     s.row["buildSecrets"] = crypto::encrypt(&secrets).into();
     s.row["appName"] = p.app_name.as_str().into();
     // The branch itself may be in a fork; this one always belongs to the repository.
-    s.row["branch"] = format!("refs/pull/{}/head", p.number).into();
+    s.row["branch"] = match p.number.as_str() {
+        "" => p.branch.as_str().into(),
+        number => format!("refs/pull/{number}/head").into(),
+    };
     s.row["rollbackActive"] = false.into();
     // Code that nobody has reviewed yet must not reach the data or take the ports of the
     // application.
@@ -188,6 +193,41 @@ pub async fn start_deploy(
     apps::start_preview(app, actor, s, preview, title).await
 }
 
+/// A preview of a branch that somebody asked for, without a pull request.
+pub async fn of_branch(
+    app: &App,
+    actor: &Actor,
+    s: &Service,
+    branch: &str,
+) -> AppResult<(String, String)> {
+    if !plain_branch(branch) {
+        return bad("Enter the name of a branch of the repository.");
+    }
+    if s.text("sourceType") != "github" {
+        return bad("Previews need a repository at GitHub as the source.");
+    }
+    let request = serde_json::json!({
+        "id": format!("branch:{branch}"),
+        "title": branch,
+        "head": {"ref": branch},
+    });
+    let Some((id, _)) = create(app, s, &request).await? else {
+        return bad("The limit of previews for this application is reached.");
+    };
+    start_deploy(app, actor, &id, None).await?;
+    let url = Preview::find(app, &id).await?.url();
+    Ok((id, url))
+}
+
+fn plain_branch(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['-', '/'])
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c))
+}
+
 /// Publishes the preview's address and says on the pull request that it is being built.
 pub async fn begin(app: &App, actor: &Actor, s: &Service, p: &Preview, job: &Job) -> AppResult<()> {
     domains::publish_preview(app, actor, s, p).await?;
@@ -203,6 +243,9 @@ pub async fn finish(app: &App, s: &Service, p: &Preview, good: bool, job: &Job) 
 /// Keeps one comment on the pull request up to date. A comment is only a convenience, so a problem
 /// with it does not stop the deployment.
 async fn comment(app: &App, s: &Service, p: &Preview, state: &str, job: &Job) {
+    if p.number.is_empty() {
+        return;
+    }
     let text = format!(
         "### OpenDeploy Preview Deployment\n\n| Name | Status | Preview | Updated (UTC) |\n| --- | --- | --- | --- |\n| {} | {state} | [Preview URL]({}) | {} |\n",
         s.name().replace('|', "\\|"),
@@ -699,6 +742,14 @@ pub async fn delete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_branch_name_cannot_be_an_option_or_a_command() {
+        assert!(plain_branch("feature/new-login_2.0"));
+        for bad in ["", "-x", "a b", "a;rm", "a..b", "$(id)"] {
+            assert!(!plain_branch(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn names_fit_into_a_domain() {

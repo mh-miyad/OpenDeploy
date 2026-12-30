@@ -30,6 +30,19 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             project_tree(app, actor).await?
         }
         ("project", "onboardingStatus") => onboarding(app, actor).await?,
+        ("notification", "all") => {
+            api::allow(actor, name, "", i)?;
+            crate::notify::for_interface(app, &actor.org_id).await?.into()
+        }
+        ("notification", "one") => {
+            api::allow(actor, name, "", i)?;
+            let wanted = id("notificationId");
+            let all = crate::notify::for_interface(app, &actor.org_id).await?;
+            all.into_iter()
+                .find(|n| n["notificationId"] == wanted.as_str())
+                .ok_or(AppError::NotFound)?
+        }
+        ("gitea", "getGiteaUrl") => gitea_url(app, actor, &id("giteaId")).await?,
         ("environment", "one") => environment(app, actor, &id("environmentId")).await?,
         ("environment", "byProjectId") => {
             environments_of(app, actor, &id("projectId")).await?
@@ -325,6 +338,39 @@ async fn service(app: &App, actor: &Actor, t: &'static Table, id: &str) -> AppRe
     Ok(rows)
 }
 
+async fn gitea_url(app: &App, actor: &Actor, id: &str) -> AppResult<Value> {
+    let url: Option<String> = sqlx::query_scalar(
+        r#"select x."giteaUrl" from gitea x join git_provider g using ("gitProviderId")
+           where x."giteaId" = $1 and g."organizationId" = $2
+             and (g."userId" = $3 or g."sharedWithOrganization")"#,
+    )
+    .bind(id)
+    .bind(&actor.org_id)
+    .bind(&actor.id)
+    .fetch_optional(&app.pool)
+    .await?;
+    url.map(Value::from).ok_or(AppError::NotFound)
+}
+
+/// The images of the last versions are kept, so only those can be gone back to.
+async fn offer_rollback(app: &App, application: &str, rows: &mut [Value]) -> AppResult<()> {
+    let kept: Vec<String> = sqlx::query_scalar(
+        r#"select d."deploymentId" from deployment d join application a using ("applicationId")
+           where d."applicationId" = $1 and a."sourceType"::text <> 'docker'
+             and d.status = 'done' and d."logPath" like 'job:%'
+           order by d."createdAt" desc offset 1 limit 4"#,
+    )
+    .bind(application)
+    .fetch_all(&app.pool)
+    .await?;
+    for row in rows {
+        if let Some(id) = row["deploymentId"].as_str().filter(|id| kept.iter().any(|k| k == id)) {
+            row["rollback"] = serde_json::json!({"rollbackId": id});
+        }
+    }
+    Ok(())
+}
+
 async fn add_git(app: &App, rows: &mut [Value]) -> AppResult<()> {
     for (name, key, t) in GIT {
         one(app, rows, name, key, t).await?;
@@ -469,9 +515,12 @@ async fn deployments(
                 _ => return bad("This kind of deployment is not known."),
             };
             check_parent(app, actor, column, &id).await?;
-            let mut rows = find(app, &shape::DEPLOYMENT, column, &[id]).await?;
+            let mut rows = find(app, &shape::DEPLOYMENT, column, std::slice::from_ref(&id)).await?;
             for row in &mut rows {
                 row["rollback"] = Value::Null;
+            }
+            if column == "applicationId" {
+                offer_rollback(app, &id, &mut rows).await?;
             }
             rows.into()
         }

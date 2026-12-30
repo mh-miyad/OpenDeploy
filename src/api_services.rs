@@ -58,7 +58,7 @@ pub const OPERATIONS: &[Operation] = &[
         "notification.test",
         "/notifications/new/{kind}",
         "notificationId name webhookUrl channel username password smtpServer smtpPort fromAddress toAddresses botToken chatId \
-         messageThreadId serverUrl appToken priority topic accessToken userKey apiToken retry expire apiKey endpoint headers",
+         messageThreadId serverUrl appToken priority topic accessToken userKey apiToken retry expire apiKey endpoint headers decoration",
         "Send a test message, such as notification.testSlackConnection. With notificationId, saved values fill the gaps",
     ),
     get(

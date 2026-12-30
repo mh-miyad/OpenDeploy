@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{details, machine};
+use super::{actions, details, machine};
 use super::shape::SERVICES;
 use crate::access::Actor;
 use crate::api::Input;
@@ -64,6 +64,21 @@ pub async fn run(
             storage::test_typed(app, actor, &Input::new(input)).await?;
             true.into()
         }
+        ("sshKey", "generate") => actions::generate_key(actor, &Input::new(input)).await?,
+        ("rollback", "rollback") => actions::rollback(app, actor, &Input::new(input)).await?,
+        ("previewDeployment", "create") => {
+            actions::create_preview(app, actor, &Input::new(input)).await?
+        }
+        ("previewDeployment", "deploy") => {
+            actions::deploy_preview(app, actor, &Input::new(input)).await?
+        }
+        ("compose", "fetchSourceType") => {
+            actions::fetch_source_type(app, actor, &Input::new(input)).await?
+        }
+        ("patch", "ensureRepo") => {
+            actions::ensure_repository(app, actor, &Input::new(input)).await?
+        }
+        ("sshKey", "create" | "update") => actions::save_key(app, actor, name, input).await?,
         ("files", _) => explorer::writes(app, actor, action, &Input::new(input)).await?,
         ("dokploy", "takeOver") => dokploy::take_over(app, actor).await?,
         ("dokploy", "start") => dokploy::start(app, actor).await?,
@@ -102,6 +117,13 @@ fn clean(area: &str, input: &mut Map<String, Value>) {
         input.remove(*field);
     }
     details::drop_masks(input);
+    // The edit form names the row of the settings too, which the notification already knows.
+    if area == "notification" {
+        input.retain(|key, _| {
+            let kind = key.strip_suffix("Id");
+            kind.and_then(crate::notify::channel_name).is_none()
+        });
+    }
     // One form serves all kinds of services and sends the ids of the others as empty.
     if SERVICES.iter().any(|(_, t, _)| t.name == area) {
         for (_, t, _) in &SERVICES {

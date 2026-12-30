@@ -80,6 +80,24 @@ const brand = (): Plugin => ({
 });
 
 const PATCHES: Record<string, [string, string][]> = {
+	// The server fills in the saved secrets, which the form only has masked.
+	"src/components/dashboard/settings/notifications/handle-notifications.tsx": [
+		"Slack",
+		"Telegram",
+		"Discord",
+		"Email",
+		"Resend",
+		"Gotify",
+		"Ntfy",
+		"Mattermost",
+		"Lark",
+		"Teams",
+		"Custom",
+		"Pushover",
+	].map((kind) => [
+		`await test${kind}Connection({`,
+		`await test${kind}Connection({ notificationId: notificationId || undefined,`,
+	]),
 	"src/components/layouts/app-sidebar.tsx": [
 		["	FolderKanban,\n", "	FolderKanban,\n	FolderOpen,\n"],
 		[
