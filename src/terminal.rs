@@ -23,7 +23,7 @@ use crate::exec::{Event, Feed, Session, as_root};
 use crate::util::{is_docker_name, quote, random};
 use crate::{App, servers, ui};
 
-const RECHECK: Duration = Duration::from_secs(20);
+pub const RECHECK: Duration = Duration::from_secs(20);
 
 pub async fn asset(Path(file): Path<String>) -> Response {
     let (kind, body) = match file.as_str() {
@@ -181,11 +181,11 @@ pub struct ConnectQuery {
     rows: u16,
 }
 
-fn size(cols: u16, rows: u16) -> (u16, u16) {
+pub fn size(cols: u16, rows: u16) -> (u16, u16) {
     (cols.clamp(2, 1000), rows.clamp(2, 1000))
 }
 
-fn command(container: &str, mark: &str) -> String {
+pub fn command(container: &str, mark: &str) -> String {
     if container.is_empty() {
         return "s=$(getent passwd \"$(id -u)\" 2>/dev/null | cut -d: -f7); [ -x \"$s\" ] || s=/bin/sh; \
                 export SHELL=\"$s\"; cd 2>/dev/null || cd /; exec \"$s\" -l"
@@ -201,7 +201,7 @@ const MARK: &str = "OPENDEPLOY_TERMINAL";
 
 /// Docker leaves programs running when the terminal of `docker exec` goes away, so they get the
 /// same signal here that a closed terminal sends on a server.
-fn hang_up(container: &str, mark: &str) -> String {
+pub fn hang_up(container: &str, mark: &str) -> String {
     let script = format!(
         "for p in /proc/[0-9]*; do grep -q {MARK}={mark} \"$p/environ\" 2>/dev/null && kill -HUP \"${{p#/proc/}}\"; done; :"
     );

@@ -183,19 +183,24 @@ pub async fn switch(
     actor: Session,
     Form(input): Form<SwitchInput>,
 ) -> AppResult<Redirect> {
+    set_active(&app, &actor, &input.id).await?;
+    Ok(Redirect::to("/"))
+}
+
+pub async fn set_active(app: &App, session: &Session, id: &str) -> AppResult<()> {
     let switched = sqlx::query(
         "update session set active_organization_id = $1 where token = $2
            and exists (select 1 from member where organization_id = $1 and user_id = $3)",
     )
-    .bind(&input.id)
-    .bind(&actor.token)
-    .bind(&actor.id)
+    .bind(id)
+    .bind(&session.token)
+    .bind(&session.id)
     .execute(&app.pool)
     .await?;
     if switched.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
-    Ok(Redirect::to("/"))
+    Ok(())
 }
 
 pub async fn rename(

@@ -1,0 +1,1 @@
+import{r as a}from"./index-wqfT86qt.js";const n=()=>a.useCallback(t=>{if(!t)return;const r=()=>{let o=0;for(const s of t.querySelectorAll('[data-slot="card"]'))s.parentElement?.closest('[data-slot="card"]')||o++;t.toggleAttribute("data-solo-card",o===1)};r();const e=new MutationObserver(r);return e.observe(t,{childList:!0,subtree:!0}),()=>e.disconnect()},[]);export{n as u};

@@ -868,8 +868,8 @@ async fn start(app: &App, actor: &Actor, plan: Plan) -> AppResult<String> {
     jobs::spawn(app, actor, title, |job: Arc<Job>| async move {
         let _lock = lock;
         sqlx::query(
-            r#"insert into deployment ("deploymentId", title, "logPath", "applicationId", "serverId", "createdAt", "startedAt", "buildServerId", "previewDeploymentId", "isPreviewDeployment")
-               values ($1, $2, $3, $4, $5, $6, $6, $7, $8, $8 is not null)"#,
+            r#"insert into deployment ("deploymentId", title, "logPath", "applicationId", "serverId", "createdAt", "startedAt", "buildServerId", "previewDeploymentId")
+               values ($1, $2, $3, $4, $5, $6, $6, $7, $8)"#,
         )
         .bind(&plan.deployment)
         .bind(&plan.title)

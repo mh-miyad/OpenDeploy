@@ -231,22 +231,40 @@ pub async fn check_code(
     headers: HeaderMap,
     Form(input): Form<CodeInput>,
 ) -> AppResult<Response> {
-    let token = cookie(&headers, COOKIE).unwrap_or_default();
-    let Some((user, next)) = app.two_factor.try_once(&token) else {
-        return Ok(Redirect::to("/login").into_response());
-    };
-    let error = match check(&app, &user, &input.code).await? {
-        Check::Good if app.two_factor.finish(&token) => {
-            return auth::start_session(&app, &headers, &user, &next).await;
+    match answer_challenge(&app, &headers, &input.code).await? {
+        Answer::SignedIn(response) => Ok(response),
+        Answer::StartAgain => Ok(Redirect::to("/login").into_response()),
+        Answer::Refused(error) => {
+            Ok((StatusCode::UNAUTHORIZED, code_page(Some(error))).into_response())
         }
-        Check::Good => return Ok(Redirect::to("/login").into_response()),
+    }
+}
+
+pub enum Answer {
+    SignedIn(Response),
+    StartAgain,
+    Refused(&'static str),
+}
+
+/// Finishes a sign-in that `challenge` interrupted.
+pub async fn answer_challenge(app: &App, headers: &HeaderMap, code: &str) -> AppResult<Answer> {
+    let token = cookie(headers, COOKIE).unwrap_or_default();
+    let Some((user, next)) = app.two_factor.try_once(&token) else {
+        return Ok(Answer::StartAgain);
+    };
+    let error = match check(app, &user, code).await? {
+        Check::Good if app.two_factor.finish(&token) => {
+            let response = auth::start_session(app, headers, &user, &next).await?;
+            return Ok(Answer::SignedIn(response));
+        }
+        Check::Good => return Ok(Answer::StartAgain),
         Check::Wrong => "That code is wrong or was already used.",
         Check::Locked => "Too many wrong codes for this account. Try again in 15 minutes.",
         Check::NotSetUp => {
             "Two-factor sign-in was never finished for this account. Reset it on the server with: opendeploy reset-2fa EMAIL"
         }
     };
-    Ok((StatusCode::UNAUTHORIZED, code_page(Some(error))).into_response())
+    Ok(Answer::Refused(error))
 }
 
 fn new_backup_codes() -> Vec<String> {
@@ -291,13 +309,17 @@ pub struct PasswordInput {
     password: String,
 }
 
+pub fn address(actor: &Actor, secret: &str) -> String {
+    format!(
+        "otpauth://totp/OpenDeploy:{}?secret={}&issuer=OpenDeploy&digits=6&period=30",
+        encode(&actor.email),
+        BASE32_NOPAD.encode(secret.as_bytes())
+    )
+}
+
 fn setup_page(actor: &Actor, secret: &str, error: Option<&str>, codes: Html) -> AppResult<Html> {
     let key = BASE32_NOPAD.encode(secret.as_bytes());
-    let url = format!(
-        "otpauth://totp/OpenDeploy:{}?secret={key}&issuer=OpenDeploy&digits=6&period=30",
-        encode(&actor.email)
-    );
-    let image = QrCode::new(url)
+    let image = QrCode::new(address(actor, secret))
         .context("could not draw the QR code")?
         .render::<svg::Color>()
         .min_dimensions(220, 220)
@@ -334,8 +356,18 @@ pub async fn begin(
     actor: Actor,
     Form(input): Form<PasswordInput>,
 ) -> AppResult<Html> {
-    confirm_password(&app, &actor, input.password).await?;
-    if is_on(&app, &actor).await? {
+    let (secret, codes) = prepare(&app, &actor, input.password).await?;
+    setup_page(&actor, &secret, None, code_list(&codes))
+}
+
+/// Makes a secret and backup codes, which count once `finish` has seen a code.
+pub async fn prepare(
+    app: &App,
+    actor: &Actor,
+    password: String,
+) -> AppResult<(String, Vec<String>)> {
+    confirm_password(app, actor, password).await?;
+    if is_on(app, actor).await? {
         return bad("Two-factor sign-in is already on.");
     }
     let (secret, codes) = (random(32), new_backup_codes());
@@ -354,7 +386,7 @@ pub async fn begin(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    setup_page(&actor, &secret, None, code_list(&codes))
+    Ok((secret, codes))
 }
 
 pub async fn confirm(
@@ -362,6 +394,17 @@ pub async fn confirm(
     actor: Actor,
     Form(input): Form<CodeInput>,
 ) -> AppResult<Response> {
+    if let Some(secret) = finish(&app, &actor, &input.code).await? {
+        let kept = html! { p.muted { "Your backup codes stay the same as on the previous page." } };
+        return Ok(setup_page(&actor, &secret, Some(WRONG_CODE), kept)?.into_response());
+    }
+    Ok(Redirect::to("/account").into_response())
+}
+
+pub const WRONG_CODE: &str = "That code is wrong. Check that the clock of your phone is right.";
+
+/// Turns two-factor sign-in on, or returns the secret again when the code is wrong.
+pub async fn finish(app: &App, actor: &Actor, code: &str) -> AppResult<Option<String>> {
     let sealed: Option<String> =
         sqlx::query_scalar("select secret from two_factor where user_id = $1 and not verified")
             .bind(&actor.id)
@@ -371,12 +414,10 @@ pub async fn confirm(
         return bad("Start again from your account page.");
     };
     let secret = crypto::unseal(&sealed)?;
-    let code: String = input.code.chars().filter(|c| !c.is_whitespace()).collect();
+    let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     let step = matching_step(&secret, &code, chrono::Utc::now().timestamp());
     if !step.is_some_and(|s| app.two_factor.first_use(&actor.id, s)) {
-        let error = "That code is wrong. Check that the clock of your phone is right.";
-        let kept = html! { p.muted { "Your backup codes stay the same as on the previous page." } };
-        return Ok(setup_page(&actor, &secret, Some(error), kept)?.into_response());
+        return Ok(Some(secret));
     }
     let mut tx = app.pool.begin().await?;
     let done =
@@ -398,15 +439,11 @@ pub async fn confirm(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Redirect::to("/account").into_response())
+    Ok(None)
 }
 
-pub async fn new_codes(
-    State(app): State<App>,
-    actor: Actor,
-    Form(input): Form<PasswordInput>,
-) -> AppResult<Html> {
-    confirm_password(&app, &actor, input.password).await?;
+pub async fn replace_codes(app: &App, actor: &Actor, password: String) -> AppResult<Vec<String>> {
+    confirm_password(app, actor, password).await?;
     let codes = new_backup_codes();
     let changed =
         sqlx::query("update two_factor set backup_codes = $1 where user_id = $2 and verified")
@@ -417,6 +454,15 @@ pub async fn new_codes(
     if changed.rows_affected() == 0 {
         return bad("Two-factor sign-in is not on.");
     }
+    Ok(codes)
+}
+
+pub async fn new_codes(
+    State(app): State<App>,
+    actor: Actor,
+    Form(input): Form<PasswordInput>,
+) -> AppResult<Html> {
+    let codes = replace_codes(&app, &actor, input.password).await?;
     Ok(ui::page(
         &actor,
         "New backup codes",

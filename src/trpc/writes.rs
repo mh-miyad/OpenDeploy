@@ -1,0 +1,109 @@
+//! Changes the interface asks for in its own words. Most only need their fields sorted out before the
+//! public API takes over.
+
+use serde_json::{Map, Value, json};
+
+use super::shape::SERVICES;
+use crate::access::Actor;
+use crate::error::{AppError, AppResult, bad};
+use crate::{App, auth, two_factor};
+
+pub enum Outcome {
+    Done(Value),
+    /// Left to the public API, with these fields.
+    Pass(Map<String, Value>),
+}
+
+/// Fields that the forms of the interface send along although nothing depends on them.
+const NOISE: &[&str] = &["organizationId", "userId", "authId"];
+
+pub async fn run(
+    app: &App,
+    actor: &Actor,
+    name: &str,
+    mut input: Map<String, Value>,
+) -> AppResult<Outcome> {
+    let (area, action) = name.split_once('.').ok_or(AppError::NotFound)?;
+    let text = |field: &str| input.get(field).and_then(Value::as_str).unwrap_or("");
+    let done = match (area, action) {
+        ("sensitiveAction", "ensureVerified") => true.into(),
+        ("sensitiveAction", "verifyPassword") => {
+            let (password, code) = (text("password").to_string(), text("totpCode").to_string());
+            auth::confirm_password(app, actor, password).await?;
+            if two_factor::is_on(app, actor).await? {
+                two_factor::require_fresh(app, actor, &code).await?;
+            }
+            sqlx::query(
+                "update session set sensitive_verified_at = now() at time zone 'utc' where token = $1",
+            )
+            .bind(&actor.token)
+            .execute(&app.pool)
+            .await?;
+            true.into()
+        }
+        ("organization", "updateSensitiveActionVerification") => {
+            owner_only(actor)?;
+            let on = input.get("enabled") == Some(&true.into());
+            sqlx::query("update organization set require_sensitive_action_verification = $1 where id = $2")
+                .bind(on)
+                .bind(&actor.org_id)
+                .execute(&app.pool)
+                .await?;
+            json!({"success": true})
+        }
+        ("project", "completeOnboarding" | "saveOnboardingStep") => json!({"success": true}),
+        _ => {
+            clean(area, &mut input);
+            return Ok(Outcome::Pass(input));
+        }
+    };
+    Ok(Outcome::Done(done))
+}
+
+/// The same for the commands whose log the interface follows.
+pub async fn subscription(
+    _app: &App,
+    _actor: &Actor,
+    name: &str,
+    mut input: Map<String, Value>,
+) -> AppResult<Outcome> {
+    let (area, _) = name.split_once('.').ok_or(AppError::NotFound)?;
+    clean(area, &mut input);
+    Ok(Outcome::Pass(input))
+}
+
+fn owner_only(actor: &Actor) -> AppResult<()> {
+    if actor.role != "owner" {
+        return bad("Only the owner of the organization can change this.");
+    }
+    Ok(())
+}
+
+fn clean(area: &str, input: &mut Map<String, Value>) {
+    for field in NOISE {
+        input.remove(*field);
+    }
+    // One form serves all kinds of services and sends the ids of the others as empty.
+    if SERVICES.iter().any(|(_, t, _)| t.name == area) {
+        for (_, t, _) in &SERVICES {
+            if t.name != area {
+                input.remove(t.id);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_service_keeps_only_its_own_id() {
+        let mut input = json!({"mongoId": "m", "redisId": "m", "command": "x"})
+            .as_object()
+            .unwrap()
+            .clone();
+        clean("mongo", &mut input);
+        assert_eq!(Value::Object(input), json!({"mongoId": "m", "command": "x"}));
+    }
+}

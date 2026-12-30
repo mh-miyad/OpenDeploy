@@ -500,6 +500,10 @@ pub fn reference() -> Html {
 pub struct Input(Map<String, Value>);
 
 impl Input {
+    pub fn new(fields: Map<String, Value>) -> Self {
+        Self(fields)
+    }
+
     pub fn has(&self, name: &str) -> bool {
         self.0.contains_key(name)
     }
@@ -725,33 +729,57 @@ async fn handle(
         Ok(actor) => actor,
         Err(answer) => return answer,
     };
-    let Some((operation, table)) = find(&name) else {
-        return failure(StatusCode::NOT_FOUND, "This version has no such operation.");
-    };
-    if operation.reads != reads {
-        return failure(
-            StatusCode::METHOD_NOT_ALLOWED,
-            if reads { "Use POST." } else { "Use GET." },
-        );
-    }
-    let input = Input(input);
-    let result = async {
-        let id = check_fields(operation, table, &input)?;
-        if !operation.route.is_empty() {
-            // The first field names a service or a server, except where the server has its own field.
-            let own = match input.server() {
-                server if operation.fields.contains("serverId") => server,
-                _ => id.clone(),
-            };
-            actor.check(reads, operation.route, &own)?;
+    match find(&name) {
+        None => return failure(StatusCode::NOT_FOUND, "This version has no such operation."),
+        Some((operation, _)) if operation.reads != reads => {
+            return failure(
+                StatusCode::METHOD_NOT_ALLOWED,
+                if reads { "Use POST." } else { "Use GET." },
+            );
         }
-        run(app, actor, operation.name, table, id, input).await
+        Some(_) => {}
     }
-    .await;
-    match result {
+    match call(app, actor, &name, Input(input), None).await {
         Ok(value) => Json(value).into_response(),
         Err(e) => refusal(e),
     }
+}
+
+/// Runs an operation by its public name. With `reads`, only one of that kind.
+pub async fn call(
+    app: App,
+    actor: Actor,
+    name: &str,
+    input: Input,
+    reads: Option<bool>,
+) -> AppResult<Value> {
+    let Some((operation, table)) = find(name) else {
+        return bad(format!("OpenDeploy does not support {name} yet."));
+    };
+    if reads.is_some_and(|r| r != operation.reads) {
+        return bad(format!("{name} changes something, so it cannot be read."));
+    }
+    let id = check_fields(operation, table, &input)?;
+    check_access(&actor, operation, &id, &input)?;
+    run(app, actor, operation.name, table, id, input).await
+}
+
+fn check_access(actor: &Actor, operation: &Operation, id: &str, input: &Input) -> AppResult<()> {
+    if operation.route.is_empty() {
+        return Ok(());
+    }
+    // The first field names a service or a server, except where the server has its own field.
+    let own = match input.server() {
+        server if operation.fields.contains("serverId") => server,
+        _ => id.to_string(),
+    };
+    actor.check(operation.reads, operation.route, &own)
+}
+
+/// Refuses someone who may not use an operation, for answers in another shape.
+pub fn allow(actor: &Actor, name: &str, id: &str, input: &Input) -> AppResult<()> {
+    let (operation, _) = find(name).ok_or(AppError::NotFound)?;
+    check_access(actor, operation, id, input)
 }
 
 pub async fn read(
@@ -997,7 +1025,7 @@ async fn run(
         )),
         ("server", _) => {
             let list: Value = sqlx::query_scalar(
-                r#"select coalesce(jsonb_agg(jsonb_build_object('serverId', "serverId", 'name', name, 'description', description,
+                r#"select coalesce(jsonb_agg(jsonb_build_object('serverId', "serverId", 'name', name,
                      'ipAddress', "ipAddress", 'port', port, 'username', username, 'serverType', "serverType",
                      'createdAt', "createdAt") order by "createdAt"), '[]')
                    from server where "organizationId" = $1 and ($2 = '' or "serverId" = $2)"#,

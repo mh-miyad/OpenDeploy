@@ -1,0 +1,32 @@
+{
+	"compilerOptions": {
+		"target": "es2022",
+		"lib": ["dom", "dom.iterable", "ES2022"],
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"jsx": "react-jsx",
+		"strict": true,
+		"noImplicitAny": false,
+		"noUncheckedIndexedAccess": true,
+		"skipLibCheck": true,
+		"isolatedModules": true,
+		"moduleDetection": "force",
+		"esModuleInterop": true,
+		"resolveJsonModule": true,
+		"allowImportingTsExtensions": true,
+		"noEmit": true,
+		"types": ["vite/client", "node"],
+		"paths": {
+			"~/*": ["./overrides/src/*", "./upstream/src/*"],
+			"@/server/*": ["./upstream/app-server/*"],
+			"@/components/*": ["./overrides/src/components/*", "./upstream/src/components/*"],
+			"@/lib/*": ["./overrides/src/lib/*", "./upstream/src/lib/*"],
+			"@/utils/*": ["./overrides/src/utils/*", "./upstream/src/utils/*"],
+			"@dokploy/server/*": ["./upstream/server/*"],
+			"posthog-js": ["./stubs/posthog-js.ts"],
+			"@stripe/stripe-js": ["./stubs/stripe.ts"],
+			"country-flag-icons/react/3x2": ["./stubs/country-flag-icons.ts"]
+		}
+	},
+	"include": ["src", "overrides", "vite.config.ts"]
+}

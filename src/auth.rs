@@ -90,6 +90,7 @@ impl LoginLimiter {
 }
 
 /// Someone who is signed in, possibly without belonging to any organization.
+#[derive(Clone)]
 pub struct Session {
     pub id: String,
     pub email: String,
@@ -131,7 +132,17 @@ impl FromRequestParts<App> for Session {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> AppResult<Self> {
-        let token = session_token(&parts.headers).ok_or(AppError::LoginRequired)?;
+        Self::find(app, &parts.headers)
+            .await?
+            .ok_or(AppError::LoginRequired)
+    }
+}
+
+impl Session {
+    pub async fn find(app: &App, headers: &HeaderMap) -> AppResult<Option<Self>> {
+        let Some(token) = session_token(headers) else {
+            return Ok(None);
+        };
         let row = sqlx::query(
             r#"select u.id, u.email from session s join "user" u on u.id = s.user_id
                where s.token = $1 and s.expires_at > (now() at time zone 'utc')
@@ -139,13 +150,12 @@ impl FromRequestParts<App> for Session {
         )
         .bind(&token)
         .fetch_optional(&app.pool)
-        .await?
-        .ok_or(AppError::LoginRequired)?;
-        Ok(Session {
+        .await?;
+        Ok(row.map(|row| Session {
             id: row.get(0),
             email: row.get(1),
             token,
-        })
+        }))
     }
 }
 
@@ -204,6 +214,15 @@ impl User {
     }
 }
 
+pub async fn is_signed_in(app: &App, token: &str) -> AppResult<bool> {
+    Ok(sqlx::query_scalar(
+        "select exists (select 1 from session where token = $1 and expires_at > now() at time zone 'utc')",
+    )
+    .bind(token)
+    .fetch_one(&app.pool)
+    .await?)
+}
+
 pub fn same_origin(headers: &HeaderMap) -> bool {
     let text = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok());
     let origin = text(header::ORIGIN)
@@ -223,6 +242,7 @@ pub async fn guard(request: Request, next: Next) -> Response {
         return (StatusCode::FORBIDDEN, "Cross-site request rejected").into_response();
     }
     let mut response = match *request.method() {
+        Method::GET if crate::spa::is_page(&request) => crate::spa::page(request.uri()),
         Method::GET | Method::HEAD => crate::servers::looking(next.run(request)).await,
         _ => next.run(request).await,
     };
@@ -244,7 +264,7 @@ pub async fn guard(request: Request, next: Next) -> Response {
     response
 }
 
-async fn has_owner(app: &App) -> AppResult<bool> {
+pub async fn has_owner(app: &App) -> AppResult<bool> {
     Ok(
         sqlx::query_scalar("select exists(select 1 from member where role = 'owner')")
             .fetch_one(&app.pool)
@@ -300,9 +320,9 @@ pub async fn insert_user(
 ) -> AppResult<String> {
     let id = random(32);
     sqlx::query(
-        r#"insert into "user" (id, "firstName", "isRegistered", "expirationDate", "createdAt",
+        r#"insert into "user" (id, "firstName", "createdAt",
              email, email_verified, updated_at, created_at)
-           values ($1, $2, true, $3, $3, $4, true, now() at time zone 'utc', now() at time zone 'utc')"#,
+           values ($1, $2, $3, $4, true, now() at time zone 'utc', now() at time zone 'utc')"#,
     )
     .bind(&id)
     .bind(name)
@@ -372,6 +392,33 @@ pub async fn setup(
     headers: HeaderMap,
     Form(input): Form<SetupInput>,
 ) -> AppResult<Response> {
+    if input.password != input.confirm_password {
+        return bad("The passwords do not match.");
+    }
+    let user_id = create_owner(
+        &app,
+        NewOwner {
+            name: input.name,
+            last_name: String::new(),
+            email: input.email,
+            password: input.password,
+            setup_token: input.setup_token,
+        },
+    )
+    .await?;
+    start_session(&app, &headers, &user_id, "/").await
+}
+
+pub struct NewOwner {
+    pub name: String,
+    pub last_name: String,
+    pub email: String,
+    pub password: String,
+    pub setup_token: String,
+}
+
+/// Creates the first account and returns its id.
+pub async fn create_owner(app: &App, input: NewOwner) -> AppResult<String> {
     if Sha256::digest(&input.setup_token) != Sha256::digest(&*SETUP_TOKEN) {
         return bad(
             "The setup token is wrong. Use the link that the installer printed, or OPENDEPLOY_SETUP_TOKEN from /etc/opendeploy.env.",
@@ -380,9 +427,6 @@ pub async fn setup(
     let email = input.email.trim().to_lowercase();
     if !email.contains('@') || input.name.trim().is_empty() {
         return bad("Enter your name and a valid email address.");
-    }
-    if input.password != input.confirm_password {
-        return bad("The passwords do not match.");
     }
     let hash = hash_password(input.password).await?;
     let org_id = random(21);
@@ -398,6 +442,7 @@ pub async fn setup(
         return bad("The owner account already exists.");
     }
     let user_id = insert_user(&mut tx, input.name.trim(), &email, hash).await?;
+    set_last_name(&mut tx, &user_id, &input.last_name).await?;
     crate::orgs::insert(&mut tx, &org_id, "My Organization", &user_id, true).await?;
     // The column defaults to on. Deleting images every night should be the owner's own choice.
     sqlx::query(r#"update "webServerSettings" set "enableDockerCleanup" = false"#)
@@ -426,7 +471,16 @@ pub async fn setup(
     if crate::exec::has_machine() && std::env::var("OPENDEPLOY_LEAVE_MACHINE").is_err() {
         tokio::spawn(crate::setup::first_steps(app.clone(), owner));
     }
-    start_session(&app, &headers, &user_id, "/").await
+    Ok(user_id)
+}
+
+pub async fn set_last_name(tx: &mut PgConnection, user: &str, name: &str) -> AppResult<()> {
+    sqlx::query(r#"update "user" set "lastName" = $1 where id = $2"#)
+        .bind(name.trim())
+        .bind(user)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -489,7 +543,7 @@ fn login_page(error: Option<&str>, invitation: &str) -> maud::Html {
 
 /// Behind Traefik every visitor arrives from a Docker address, so the limiter would treat them as
 /// one. The last forwarded address is the one Traefik itself added.
-fn client_ip(peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+pub fn client_ip(peer: IpAddr, headers: &HeaderMap) -> IpAddr {
     let proxied = match peer {
         IpAddr::V4(ip) => ip.is_private() || ip.is_loopback(),
         IpAddr::V6(ip) => ip.is_unique_local() || ip.is_loopback(),
@@ -503,23 +557,51 @@ fn client_ip(peer: IpAddr, headers: &HeaderMap) -> IpAddr {
         .unwrap_or(peer)
 }
 
+pub enum Login {
+    Good { user: String, two_factor: bool },
+    Wrong,
+    Blocked,
+}
+
+impl Login {
+    pub const WRONG: &str = "The email or password is wrong.";
+    pub const BLOCKED: &str = "Too many failed attempts. Try again in 15 minutes.";
+}
+
 pub async fn login(
     State(app): State<App>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Form(input): Form<LoginInput>,
 ) -> AppResult<Response> {
-    let email = input.email.trim().to_lowercase();
-    let key = (client_ip(peer.ip(), &headers), email.clone());
+    let refuse = |status, text| {
+        let page = login_page(Some(text), &input.invitation);
+        Ok((status, page).into_response())
+    };
+    let ip = client_ip(peer.ip(), &headers);
+    match check_login(&app, ip, &input.email, input.password).await? {
+        Login::Blocked => refuse(StatusCode::TOO_MANY_REQUESTS, Login::BLOCKED),
+        Login::Wrong => refuse(StatusCode::UNAUTHORIZED, Login::WRONG),
+        Login::Good { user, two_factor } => {
+            let next = landing(&input.invitation);
+            if two_factor {
+                return Ok(two_factor::challenge(&app, &headers, user, next));
+            }
+            start_session(&app, &headers, &user, &next).await
+        }
+    }
+}
+
+pub async fn check_login(
+    app: &App,
+    ip: IpAddr,
+    email: &str,
+    password: String,
+) -> AppResult<Login> {
+    let email = email.trim().to_lowercase();
+    let key = (ip, email.clone());
     if app.logins.blocked(&key) {
-        return Ok((
-            StatusCode::TOO_MANY_REQUESTS,
-            login_page(
-                Some("Too many failed attempts. Try again in 15 minutes."),
-                &input.invitation,
-            ),
-        )
-            .into_response());
+        return Ok(Login::Blocked);
     }
     let row = sqlx::query(
         r#"select u.id, a.password, coalesce(u.two_factor_enabled, false)
@@ -533,26 +615,19 @@ pub async fn login(
     let hash = row
         .as_ref()
         .map_or_else(|| DUMMY_HASH.clone(), |r| r.get(1));
-    let password = input.password;
     let valid =
         tokio::task::spawn_blocking(move || bcrypt::verify(password, &hash).unwrap_or(false))
             .await
             .context("password check failed")?;
     let Some(row) = row.filter(|_| valid) else {
         app.logins.fail(key);
-        return Ok((
-            StatusCode::UNAUTHORIZED,
-            login_page(Some("The email or password is wrong."), &input.invitation),
-        )
-            .into_response());
+        return Ok(Login::Wrong);
     };
     app.logins.clear(&key);
-    let user_id: String = row.get(0);
-    let next = landing(&input.invitation);
-    if row.get::<bool, _>(2) {
-        return Ok(two_factor::challenge(&app, &headers, user_id, next));
-    }
-    start_session(&app, &headers, &user_id, &next).await
+    Ok(Login::Good {
+        user: row.get(0),
+        two_factor: row.get(2),
+    })
 }
 
 pub fn set_cookie(headers: &HeaderMap, name: &str, value: &str, seconds: u32) -> String {
@@ -595,7 +670,7 @@ pub async fn logout(State(app): State<App>, user: Session) -> AppResult<Response
         .execute(&app.pool)
         .await?;
     let cookie = format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
-    Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/login")).into_response())
+    Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response())
 }
 
 #[cfg(test)]

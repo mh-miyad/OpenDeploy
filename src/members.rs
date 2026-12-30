@@ -275,12 +275,17 @@ pub async fn uninvite(
     actor: Actor,
     Form(input): Form<IdInput>,
 ) -> AppResult<Redirect> {
+    take_back(&app, &actor, &input.id).await?;
+    Ok(Redirect::to("/members"))
+}
+
+pub async fn take_back(app: &App, actor: &Actor, id: &str) -> AppResult<()> {
     sqlx::query("delete from invitation where id = $1 and organization_id = $2")
-        .bind(&input.id)
+        .bind(id)
         .bind(&actor.org_id)
         .execute(&app.pool)
         .await?;
-    Ok(Redirect::to("/members"))
+    Ok(())
 }
 
 struct Member {
@@ -620,20 +625,42 @@ pub async fn register(
     headers: HeaderMap,
     Form(input): Form<RegisterInput>,
 ) -> AppResult<Response> {
-    let i = open_invitation(&app, &input.token).await?;
-    if i.has_account {
-        return bad("There is already an account for this email address. Sign in to join.");
-    }
     if input.password != input.confirm_password {
         return bad("The passwords do not match.");
     }
-    let name = clean_name(&input.name)?;
-    let hash = auth::hash_password(input.password).await?;
+    let user = sign_up(&app, &input.token, &input.name, "", input.password).await?;
+    auth::start_session(&app, &headers, &user, "/").await
+}
+
+/// Creates the account that an invitation is for and returns its id.
+pub async fn sign_up(
+    app: &App,
+    token: &str,
+    name: &str,
+    last_name: &str,
+    password: String,
+) -> AppResult<String> {
+    let i = open_invitation(app, token).await?;
+    if i.has_account {
+        return bad("There is already an account for this email address. Sign in to join.");
+    }
+    let name = clean_name(name)?;
+    let hash = auth::hash_password(password).await?;
     let mut tx = app.pool.begin().await?;
     let user = auth::insert_user(&mut tx, name, &i.email, hash).await?;
-    join(&mut tx, &input.token, &i.email, &user).await?;
+    auth::set_last_name(&mut tx, &user, last_name).await?;
+    join(&mut tx, token, &i.email, &user).await?;
     tx.commit().await?;
-    auth::start_session(&app, &headers, &user, "/").await
+    Ok(user)
+}
+
+/// What the registration page shows about an invitation.
+pub async fn invitation_json(app: &App, token: &str) -> AppResult<Value> {
+    let i = open_invitation(app, token).await?;
+    Ok(json!({
+        "id": token, "email": i.email, "userAlreadyExists": i.has_account, "isExpired": false,
+        "organizationId": i.organization_id, "organizationName": i.organization,
+    }))
 }
 
 pub async fn accept(
@@ -641,14 +668,19 @@ pub async fn accept(
     session: Session,
     Form(input): Form<TokenInput>,
 ) -> AppResult<Response> {
+    join_signed_in(&app, &session, &input.token).await?;
+    Ok(Redirect::to("/").into_response())
+}
+
+pub async fn join_signed_in(app: &App, session: &Session, token: &str) -> AppResult<()> {
     let mut tx = app.pool.begin().await?;
     let email = session.email.to_lowercase();
-    let organization = join(&mut tx, &input.token, &email, &session.id).await?;
+    let organization = join(&mut tx, token, &email, &session.id).await?;
     sqlx::query("update session set active_organization_id = $1 where token = $2")
         .bind(&organization)
         .bind(&session.token)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Redirect::to("/").into_response())
+    Ok(())
 }

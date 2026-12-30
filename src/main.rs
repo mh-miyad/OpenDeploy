@@ -77,6 +77,7 @@ mod templates;
 mod terminal;
 mod traefik;
 mod transfer;
+mod trpc;
 mod tunnel;
 mod two_factor;
 mod ui;
@@ -1007,6 +1008,27 @@ fn router(app: App) -> Router {
             "/api/settings/dns/{id}/records",
             get(api_settings::dns_records),
         )
+        .route(
+            "/api/trpc/{names}",
+            get(trpc::handle)
+                .post(trpc::handle)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/api/auth/{*name}",
+            get(trpc::auth::read).post(trpc::auth::write),
+        )
+        .route("/drawer-logs", get(trpc::sockets::subscriptions))
+        .route("/listen-deployment", get(trpc::sockets::deployment))
+        .route(
+            "/docker-container-logs",
+            get(trpc::sockets::container_logs),
+        )
+        .route(
+            "/docker-container-terminal",
+            get(trpc::sockets::container_terminal),
+        )
+        .route("/terminal", get(trpc::sockets::server_terminal))
         .route(
             "/api/invitations/{token}",
             get(api_settings::invitation_info),

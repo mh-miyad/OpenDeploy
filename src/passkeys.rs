@@ -246,7 +246,8 @@ fn is_ours(client: &[u8], purpose: &str, challenge: &str, headers: &HeaderMap) -
 /// The scripts of the page show the message, so errors are not a page of their own here.
 fn answer(result: AppResult<Response>) -> Response {
     result.unwrap_or_else(|e| {
-        let error = Json(json!({"error": jobs::reason(&e)}));
+        let text = jobs::reason(&e);
+        let error = Json(json!({"error": text, "message": text}));
         (StatusCode::BAD_REQUEST, error).into_response()
     })
 }
@@ -269,8 +270,20 @@ pub async fn begin(
     Form(input): Form<NewInput>,
 ) -> Response {
     let work = async {
-        let name = clean_name(&input.name)?;
         confirm_password(&app, &actor, input.password).await?;
+        ask_new(&app, &actor, &headers, &input.name).await
+    };
+    answer(work.await)
+}
+
+/// Asks the browser for a new passkey, once it is clear who is asking.
+pub async fn ask_new(
+    app: &App,
+    actor: &Actor,
+    headers: &HeaderMap,
+    name: &str,
+) -> AppResult<Response> {
+        let name = clean_name(name)?;
         let known: Vec<String> =
             sqlx::query_scalar("select credential_id from passkey where user_id = $1")
                 .bind(&actor.id)
@@ -285,7 +298,7 @@ pub async fn begin(
         let kinds = [-7, -8, -257].map(|alg| json!({"type": "public-key", "alg": alg}));
         let options = json!({
             "challenge": challenge,
-            "rp": {"id": site(&headers)?, "name": "OpenDeploy"},
+            "rp": {"id": site(headers)?, "name": "OpenDeploy"},
             "user": {"id": BASE64URL_NOPAD.encode(actor.id.as_bytes()), "name": actor.email, "displayName": actor.email},
             "pubKeyCredParams": kinds,
             "timeout": SECONDS * 1000,
@@ -293,9 +306,7 @@ pub async fn begin(
             "authenticatorSelection": {"residentKey": "required", "requireResidentKey": true, "userVerification": "preferred"},
             "attestation": "none",
         });
-        Ok(ask(&headers, &token, options))
-    };
-    answer(work.await)
+        Ok(ask(headers, &token, options))
 }
 
 fn decode(text: &str) -> AppResult<Vec<u8>> {
@@ -536,12 +547,17 @@ pub async fn delete(
     actor: Actor,
     Form(input): Form<IdInput>,
 ) -> AppResult<Redirect> {
+    forget(&app, &actor, &input.id).await?;
+    Ok(Redirect::to("/account"))
+}
+
+pub async fn forget(app: &App, actor: &Actor, id: &str) -> AppResult<()> {
     sqlx::query("delete from passkey where id = $1 and user_id = $2")
-        .bind(&input.id)
+        .bind(id)
         .bind(&actor.id)
         .execute(&app.pool)
         .await?;
-    Ok(Redirect::to("/account"))
+    Ok(())
 }
 
 #[cfg(test)]

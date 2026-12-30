@@ -1,16 +1,81 @@
+//! The web interface, which is compiled into the program.
+
 use axum::body::Bytes;
-use axum::extract::Path;
+use axum::extract::{Path, Request};
 use axum::http::{HeaderValue, StatusCode, Uri, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use include_dir::{Dir, include_dir};
 
-static DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
+static DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/web-next/dist");
+
+/// Addresses of the interface. Those that end with a slash also stand for everything below them.
+const PAGES: &[&str] = &[
+    "/",
+    "/accept-invitation",
+    "/dashboard/",
+    "/infrastructure",
+    "/infrastructure/",
+    "/invitation",
+    "/login",
+    "/mcp-consent",
+    "/onboarding",
+    "/ownership-transfer",
+    "/project/",
+    "/projects",
+    "/register",
+    "/reset-password",
+    "/send-reset-password",
+    "/services",
+    "/settings",
+    "/settings/",
+    "/setup",
+    "/sign-in-requirement",
+    "/swagger",
+];
+
+/// Styles come from the libraries for menus, charts and terminals, which write them into the page.
+/// Forms may leave for the settings of a Git host, where the app of this server is created.
+const POLICY: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; \
+    font-src 'self' data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https:";
+
+fn covers(page: &str, path: &str) -> bool {
+    page == path || (page.len() > 1 && page.ends_with('/') && path.starts_with(page))
+}
+
+/// Whether a browser opens an address of the interface. The same address may also answer programs.
+pub fn is_page(request: &Request) -> bool {
+    let path = request.uri().path();
+    request
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/html"))
+        && PAGES.iter().any(|page| covers(page, path))
+}
+
+pub fn page(uri: &Uri) -> Response {
+    let to = match uri.path() {
+        "/login" => "/",
+        "/setup" => "/register",
+        _ => {
+            let mut response = file("index.html", "no-cache");
+            response.headers_mut().insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(POLICY),
+            );
+            return response;
+        }
+    };
+    let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
+    Redirect::to(&format!("{to}{query}")).into_response()
+}
 
 fn file(path: &str, cache: &str) -> Response {
     let Some(file) = DIST.get_file(path) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let mime = match path.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "svg" => "image/svg+xml",
@@ -20,60 +85,75 @@ fn file(path: &str, cache: &str) -> Response {
         "ico" => "image/x-icon",
         "woff2" => "font/woff2",
         "woff" => "font/woff",
+        "wasm" => "application/wasm",
         _ => "application/octet-stream",
     };
-    Response::builder()
-        .header(header::CONTENT_TYPE, mime)
-        .header(header::CACHE_CONTROL, cache)
-        .body(axum::body::Body::from(Bytes::copy_from_slice(
-            file.contents(),
-        )))
-        .unwrap()
+    (
+        [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, cache)],
+        Bytes::from_static(file.contents()),
+    )
+        .into_response()
 }
 
 pub async fn root_file(uri: Uri, Path(path): Path<String>) -> Response {
-    if let Some(rest) = uri.path().strip_prefix("/v2/") {
-        let target = format!("/{rest}");
-        let target = if uri.query().is_some_and(|q| !q.is_empty()) {
-            format!("{target}?{}", uri.query().unwrap_or(""))
-        } else {
-            target
-        };
-        return axum::response::Redirect::to(&target).into_response();
+    if DIST.get_file(&path).is_some() {
+        return file(&path, "public, max-age=3600");
     }
-    if path.contains("..") || DIST.get_file(&path).is_none() {
-        return index(uri).await;
-    }
-    file(&path, "public, max-age=3600")
+    index(uri).await
 }
 
 pub async fn asset(Path(path): Path<String>) -> Response {
-    let target = format!("assets/{path}");
-    let (name, cache) = if DIST.get_file(&target).is_some() {
-        (target, "public, max-age=31536000, immutable")
-    } else {
-        (path, "public, max-age=3600")
-    };
-    file(&name, cache)
+    file(
+        &format!("assets/{path}"),
+        "public, max-age=31536000, immutable",
+    )
 }
 
 pub async fn index(uri: Uri) -> Response {
-    if let Some(rest) = uri.path().strip_prefix("/v2/") {
-        let target = format!("/{rest}");
-        let target = if uri.query().is_some_and(|q| !q.is_empty()) {
-            format!("{target}?{}", uri.query().unwrap_or(""))
-        } else {
-            target
-        };
-        return axum::response::Redirect::to(&target).into_response();
-    }
     if uri.path().starts_with("/api/") {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let mut response = file("index.html", "no-cache");
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
-    );
+    let mut response = page(&uri);
+    // The interface shows its own page for an address that does not exist.
+    if !PAGES.iter().any(|page| covers(page, uri.path())) {
+        *response.status_mut() = StatusCode::NOT_FOUND;
+    }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opened(path: &str, accept: &str) -> bool {
+        let request = Request::builder().uri(path).header(header::ACCEPT, accept);
+        is_page(&request.body(axum::body::Body::empty()).unwrap())
+    }
+
+    #[test]
+    fn browsers_get_the_interface() {
+        for path in [
+            "/",
+            "/projects",
+            "/project/abc?environmentId=x",
+            "/settings/profile",
+            "/setup?token=x",
+        ] {
+            assert!(opened(path, "text/html,*/*"), "{path}");
+            assert!(!opened(path, "*/*"), "{path}");
+        }
+        for path in ["/api/trpc/user.get", "/firewall", "/projectsx", "/project"] {
+            assert!(!opened(path, "text/html"), "{path}");
+        }
+    }
+
+    #[test]
+    fn old_addresses_lead_to_the_new_pages() {
+        let to = |uri: &str| {
+            let response = page(&uri.parse().unwrap());
+            response.headers()[header::LOCATION].to_str().unwrap().to_string()
+        };
+        assert_eq!(to("/setup?token=abc"), "/register?token=abc");
+        assert_eq!(to("/login"), "/");
+    }
 }

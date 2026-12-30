@@ -179,8 +179,8 @@ pub async fn create(
     .await?;
     traefik::reload(&target).await?;
     sqlx::query(
-        r#"insert into certificate ("certificateId", name, "certificateData", "privateKey", "certificatePath", "autoRenew", "serverId", "organizationId")
-           values ($1, $2, $3, $4, $5, false, $6, $7)"#,
+        r#"insert into certificate ("certificateId", name, "certificateData", "privateKey", "certificatePath", "serverId", "organizationId")
+           values ($1, $2, $3, $4, $5, $6, $7)"#,
     )
     .bind(random(21))
     .bind(name)

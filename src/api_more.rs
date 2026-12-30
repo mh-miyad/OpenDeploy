@@ -815,7 +815,7 @@ const KINDS: [Kind; 8] = [
         area: "server",
         table: "server",
         key: "serverId",
-        secret: &["metricsConfig"],
+        secret: &["agentConfig"],
     },
 ];
 

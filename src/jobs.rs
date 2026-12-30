@@ -371,6 +371,19 @@ pub async fn log(
     })))
 }
 
+/// What was added to the log of a job after `from`, where to go on, and the state of the job.
+pub async fn since(
+    app: &App,
+    actor: &Actor,
+    id: &str,
+    from: usize,
+) -> AppResult<(String, usize, String)> {
+    let snapshot = load(app, actor, id).await?;
+    let output = displayed(&snapshot);
+    let text = output.get(from..).unwrap_or("").to_string();
+    Ok((text, output.len(), snapshot.status))
+}
+
 /// The log of a job, which grows on the page while the job runs.
 pub fn live_log(id: &str, job: &Snapshot) -> Html {
     let output = displayed(job);
