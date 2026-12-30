@@ -663,7 +663,7 @@ async fn start(app: App, actor: Actor, kind: &str, id: &str, i: MoveInput) -> Ap
         return bad("Both servers use the same Docker, so there is nothing to move.");
     }
     if there.split_whitespace().nth(1) != Some("active") {
-        return bad("The new server is not ready. Use Prepare server on its Overview tab first.");
+        return bad("The new server is not set up yet. Open Infrastructure, choose the server and run its setup first.");
     }
     let builds_here = table == "application" && s.text("buildServerId") == from;
     let locks = (

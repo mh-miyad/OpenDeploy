@@ -21,7 +21,7 @@ use crate::orgs::clean_name;
 use crate::previews::Preview;
 use crate::registries::{self, Registry};
 use crate::swarm::{self, APPS_DIR, Defaults, RegistryAuth, Service};
-use crate::util::{app_name, is_docker_name, is_image_ref, now_iso, quote, random};
+use crate::util::{app_name_of, is_docker_name, is_image_ref, now_iso, quote, random};
 use crate::{
     App, ai, copies, crypto, databases, git, icons, jobs, mounts, networks, patches, previews,
     resources, servers, ui, uploads, webhook,
@@ -90,6 +90,8 @@ pub struct CreateInput {
     server: String,
     environment: String,
     source: String,
+    #[serde(default)]
+    app_name: String,
 }
 
 pub async fn create(
@@ -97,14 +99,22 @@ pub async fn create(
     actor: Actor,
     Form(i): Form<CreateInput>,
 ) -> AppResult<Redirect> {
-    let id = insert(&app, &actor, &i.name, &i.server, &i.environment, &i.source).await?;
+    let id = insert(
+        &app,
+        &actor,
+        (&i.name, &i.app_name),
+        &i.server,
+        &i.environment,
+        &i.source,
+    )
+    .await?;
     Ok(Redirect::to(&format!("/applications/{id}")))
 }
 
 pub async fn insert(
     app: &App,
     actor: &Actor,
-    name: &str,
+    (name, own_name): (&str, &str),
     server: &str,
     environment: &str,
     source: &str,
@@ -135,7 +145,7 @@ pub async fn insert(
     )
     .bind(&id)
     .bind(name)
-    .bind(app_name(name))
+    .bind(app_name_of(name, own_name))
     .bind(now_iso())
     .bind(environment)
     .bind((server != "local").then_some(server))

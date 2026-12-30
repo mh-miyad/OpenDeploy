@@ -609,6 +609,25 @@ pub async fn save_database(
 }
 
 /// The names behind saved network IDs.
+/// Checks which networks the containers of a Compose service should join.
+pub async fn of_compose(app: &App, s: &Service, given: Value) -> AppResult<Value> {
+    let known = names(app, s).await?;
+    let mut out = Vec::new();
+    for entry in given.as_array().into_iter().flatten() {
+        let service = entry["serviceName"].as_str().unwrap_or("");
+        let ids = strings(&entry["networkIds"]);
+        if !is_docker_name(service) || ids.iter().any(|id| !known.iter().any(|(k, _)| k == id)) {
+            return bad("Choose services and networks from the list.");
+        }
+        out.push(json!({
+            "serviceName": service, "networkIds": ids,
+            "detachDokployNetwork": entry["detachDokployNetwork"] == true,
+            "attachDokployNetwork": entry["attachDokployNetwork"] == true,
+        }));
+    }
+    Ok(out.into())
+}
+
 pub async fn names(app: &App, s: &Service) -> AppResult<Vec<(String, String)>> {
     let rows = sqlx::query(
         r#"select "networkId", name from network where "organizationId" = $1 and coalesce("serverId", 'local') = $2"#,

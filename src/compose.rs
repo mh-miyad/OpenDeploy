@@ -22,7 +22,7 @@ use crate::networks::{self, Chosen, Network};
 use crate::notify::{self, Event};
 use crate::orgs::clean_name;
 use crate::swarm::{self, Service};
-use crate::util::{app_name, is_docker_name, now_iso, quote, random};
+use crate::util::{app_name_of, is_docker_name, now_iso, quote, random};
 use crate::{
     App, apps, copies, crypto, databases, git, icons, jobs, mounts, patches, servers, traefik, ui,
     webhook,
@@ -118,6 +118,8 @@ pub struct CreateInput {
     environment: String,
     source: String,
     kind: String,
+    #[serde(default)]
+    app_name: String,
 }
 
 pub async fn create(
@@ -140,7 +142,7 @@ pub async fn create(
     )
     .bind(&id)
     .bind(name)
-    .bind(app_name(name))
+    .bind(app_name_of(name, &i.app_name))
     .bind(now_iso())
     .bind(&i.environment)
     .bind(server)
@@ -847,11 +849,13 @@ async fn changes(app: &App, s: &Service, domains: &[Value]) -> AppResult<Option<
                 .filter(|(id, _)| ids.contains(&id.as_str()))
                 .map(|(_, name)| name.clone())
                 .collect();
+            let switched = ["detachDokployNetwork", "attachDokployNetwork"];
             // A copy on another server loses its networks.
-            (!names.is_empty()).then(|| Extra {
+            (!names.is_empty() || switched.iter().any(|s| n[*s] == true)).then(|| Extra {
                 service: n["serviceName"].as_str().unwrap_or("").into(),
                 names,
                 detach: n["detachDokployNetwork"] == true,
+                attach: n["attachDokployNetwork"] == true && isolated.is_none(),
             })
         })
         .collect();
@@ -1313,8 +1317,35 @@ pub async fn start_deploy(
     id: &str,
     title: Option<&str>,
 ) -> AppResult<String> {
+    begin(app, actor, id, title, false).await
+}
+
+/// Deploys with new, empty volumes. What was in the old ones is lost.
+pub async fn deploy_afresh(
+    app: &App,
+    actor: &Actor,
+    id: &str,
+    title: Option<&str>,
+) -> AppResult<String> {
+    begin(app, actor, id, title, true).await
+}
+
+async fn begin(
+    app: &App,
+    actor: &Actor,
+    id: &str,
+    title: Option<&str>,
+    fresh: bool,
+) -> AppResult<String> {
     let mut s = load(app, actor, id).await?;
     s.unlock(app).await?;
+    if fresh && is_stack(&s) {
+        return bad("Only services of the type Docker Compose can start with new volumes.");
+    }
+    let clear = format!(
+        "docker compose -p {} down --volumes 2>&1 || true",
+        quote(s.app_name()?)
+    );
     let title = title.unwrap_or("Manual deployment").to_string();
     let domains = domains(&app.pool, id).await?;
     let source = match s.text("sourceType") {
@@ -1359,6 +1390,9 @@ pub async fn start_deploy(
             };
             let up = up_script(&s, &domains, changed.as_deref())?;
             let _turn = jobs::turn(&notifier, s.server_id(), &job).await?;
+            if fresh {
+                target.root_job(&clear, None, &job).await?;
+            }
             target.root_secret_job(&up, &job).await
         }
         .await;

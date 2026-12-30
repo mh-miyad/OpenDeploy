@@ -121,13 +121,55 @@ pub fn decrypt_ssh(stored: &str) -> Result<String> {
     }
 }
 
+/// The secrets of another install, whose saved values are taken over.
+pub struct Foreign {
+    keys: Vec<Key>,
+    auth: String,
+}
+
+impl Foreign {
+    /// Empty texts stand for secrets that are not set.
+    pub fn new(auth: &str, encryption: &str) -> Self {
+        let auth = if auth.is_empty() { LEGACY_SECRET } else { auth };
+        let mut keys = vec![derive(auth), derive(LEGACY_SECRET)];
+        if !encryption.is_empty() {
+            keys.insert(0, derive(encryption));
+        }
+        Self {
+            keys,
+            auth: auth.into(),
+        }
+    }
+
+    /// Encrypts a value with the key used here. `None` if it is not an encrypted value.
+    pub fn convert(&self, value: &str) -> Option<Result<String>> {
+        value.starts_with(PREFIX).then(|| {
+            let text = open(&self.keys, value).or_else(|_| decrypt(value))?;
+            Ok(encrypt(&text))
+        })
+    }
+
+    pub fn reseal(&self, value: &str) -> Result<String> {
+        Ok(seal(&unseal_with(&self.auth, value)?))
+    }
+
+    #[cfg(test)]
+    pub fn example(&self, value: &str) -> String {
+        encrypt_with(&self.keys[0], value)
+    }
+}
+
 pub fn encrypt(value: &str) -> String {
     if value.is_empty() || value.starts_with(PREFIX) {
         return value.into();
     }
+    encrypt_with(&KEYS.primary, value)
+}
+
+fn encrypt_with(key: &Key, value: &str) -> String {
     let mut iv = [0u8; 12];
     rand::rng().fill_bytes(&mut iv);
-    let cipher = Aes256Gcm::new(&KEYS.primary.into());
+    let cipher = Aes256Gcm::new(key.into());
     let sealed = cipher
         .encrypt(&Nonce::from(iv), value.as_bytes())
         .expect("encrypting in memory cannot fail");
@@ -172,11 +214,15 @@ pub fn seal(value: &str) -> String {
 }
 
 pub fn unseal(value: &str) -> Result<String> {
+    unseal_with(&AUTH_SECRET, value)
+}
+
+fn unseal_with(secret: &str, value: &str) -> Result<String> {
     let bytes = hex::decode(value).context("invalid hex")?;
     let (nonce, sealed) = bytes
         .split_first_chunk::<24>()
         .context("sealed value is too short")?;
-    let cipher = XChaCha20Poly1305::new(&Sha256::digest(AUTH_SECRET.as_bytes()));
+    let cipher = XChaCha20Poly1305::new(&Sha256::digest(secret.as_bytes()));
     let text = cipher
         .decrypt(&XNonce::from(*nonce), sealed)
         .map_err(|_| anyhow::anyhow!("BETTER_AUTH_SECRET does not match the stored value"))?;

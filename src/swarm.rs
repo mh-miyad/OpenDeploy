@@ -13,7 +13,7 @@ use crate::error::{AppError, AppResult, bad};
 use crate::exec::{Input, QUICK, Target, as_root};
 use crate::jobs::Job;
 use crate::util::{is_docker_name, quote};
-use crate::{App, crypto, envs, vaults};
+use crate::{App, crypto, envs, setup, vaults};
 
 pub const APPS_DIR: &str = "/etc/dokploy/applications";
 pub const COMPOSE_DIR: &str = "/etc/dokploy/compose";
@@ -280,7 +280,7 @@ pub fn spec(service: &Service, d: Defaults) -> AppResult<Value> {
                 .map_err(|_| AppError::BadRequest("A CPU or memory limit is not a number.".into())),
         }
     };
-    let mounts = service
+    let mut mounts = service
         .mounts
         .iter()
         .map(|m| {
@@ -297,6 +297,19 @@ pub fn spec(service: &Service, d: Defaults) -> AppResult<Value> {
             Ok(json!({"Type": kind, "Source": source, "Target": m["mountPath"]}))
         })
         .collect::<AppResult<Vec<_>>>()?;
+    let constraints = if mounts.is_empty() {
+        json!([])
+    } else {
+        json!(["node.role==manager"])
+    };
+    // Swarm has no option for the size of the shared memory.
+    if let Value::Number(size) = amount("shmSize")?
+        && !mounts.iter().any(|m| m["Target"] == "/dev/shm")
+    {
+        mounts.push(json!({
+            "Type": "tmpfs", "Source": "", "Target": "/dev/shm", "TmpfsOptions": {"SizeBytes": size, "Mode": 0o1777},
+        }));
+    }
 
     let mut labels = row["labelsSwarm"].as_object().cloned().unwrap_or_default();
     labels.extend(service.labels());
@@ -348,11 +361,6 @@ pub fn spec(service: &Service, d: Defaults) -> AppResult<Value> {
         container.insert("StopGracePeriod".into(), grace.into());
     }
 
-    let constraints = if mounts.is_empty() {
-        json!([])
-    } else {
-        json!(["node.role==manager"])
-    };
     let mut endpoint = d.endpoint;
     if let Some(own) = row["endpointSpecSwarm"].as_object() {
         for (key, value) in own {
@@ -371,6 +379,7 @@ pub fn spec(service: &Service, d: Defaults) -> AppResult<Value> {
             "ContainerSpec": container,
             "Networks": or("networkSwarm", json!(networks)),
             "RestartPolicy": row["restartPolicySwarm"],
+            "LogDriver": row["logDriverSwarm"],
             "Placement": or("placementSwarm", json!({"Constraints": constraints})),
             "Resources": {
                 "Limits": {"MemoryBytes": amount("memoryLimit")?, "NanoCPUs": amount("cpuLimit")?},
@@ -533,7 +542,13 @@ pub async fn deploy(
             .0
             != 200
     {
-        return bad("This server is not ready. Use Prepare server on its Overview tab first.");
+        if !matches!(target, Target::Local) || !setup::may_change_this_machine() {
+            return bad(
+                "This server is not set up yet. Open Infrastructure, choose the server and run its setup first.",
+            );
+        }
+        job.line("This machine is not set up yet, so that comes first.");
+        setup::missing(target, "", true, job).await?;
     }
     avoid_shared_address(target, &mut spec, job).await?;
     let path = format!("/services/{name}");

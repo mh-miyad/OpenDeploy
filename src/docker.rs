@@ -30,7 +30,7 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
     let (view, target) = servers::open(&app, &actor, &id).await?;
     let text = target
         .root(
-            "command -v docker >/dev/null || { echo 'Docker is not installed. Use Prepare server on the Overview tab.' >&2; exit 1; }
+            "command -v docker >/dev/null || { echo 'Docker is not installed. Run the setup of this server first.' >&2; exit 1; }
 set -e
 docker ps -a --format '{{json .}}'; echo '--split--'
 docker images --format '{{json .}}'; echo '--split--'

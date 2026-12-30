@@ -23,7 +23,7 @@ const LOG: &str = "/etc/dokploy/traefik/dynamic/access.log";
 const NEWEST: usize = 10_000;
 const PER_PAGE: usize = 100;
 /// The service of OpenDeploy's own pages.
-const PANEL: &str = "dokploy-service-app@file";
+const PANEL: [&str; 2] = ["opendeploy-service-app@file", "dokploy-service-app@file"];
 
 #[derive(Debug)]
 struct Request {
@@ -42,7 +42,7 @@ fn parse(line: &str) -> Option<Request> {
     let v: Value = serde_json::from_str(line).ok()?;
     let text = |key: &str| v[key].as_str().unwrap_or_default().to_string();
     let service = text("ServiceName");
-    if service == PANEL {
+    if PANEL.contains(&service.as_str()) {
         return None;
     }
     Some(Request {
@@ -391,7 +391,7 @@ mod tests {
     fn reads_and_filters_requests() {
         let r = parse(&line("2026-01-01T10:59:59.123456789Z", "x@file", 404)).unwrap();
         assert_eq!((r.status, r.millis, r.path.as_str()), (404, 2.5, "/a?b=c"));
-        assert!(parse(&line("2026-01-01T10:00:00Z", PANEL, 200)).is_none());
+        assert!(parse(&line("2026-01-01T10:00:00Z", PANEL[0], 200)).is_none());
         assert!(parse("not json").is_none());
         let now = "2026-01-01T12:30:00Z".parse().unwrap();
         let keeps = |host: &str, status: &str, hours| {

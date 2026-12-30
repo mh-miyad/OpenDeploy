@@ -177,6 +177,10 @@ async fn protect(target: &Target, job: &Job) -> AppResult<()> {
     done
 }
 
+pub fn may_change_this_machine() -> bool {
+    crate::exec::has_machine() && std::env::var("OPENDEPLOY_LEAVE_MACHINE").is_err()
+}
+
 /// Everything for a server on which nothing ran before.
 pub async fn fresh(target: &Target, email: &str, web: bool, job: &Job) -> AppResult<()> {
     target.root_job(SMALL, None, job).await?;
@@ -216,7 +220,9 @@ pub async fn first_steps(app: App, actor: Actor) {
             |job| async move {
                 missing(&target, &email, true, &job).await?;
                 traefik::learn_address(&inner, &target, &job).await?;
-                if is_server(&target).await? {
+                if crate::dokploy::is_on(&target).await? {
+                    job.line("Dokploy runs on this machine too. OpenDeploy uses the same web server and changes nothing else, so both keep working.");
+                } else if is_server(&target).await? {
                     protect(&target, &job).await?;
                 } else {
                     job.line("This looks like your own computer or a machine behind a router, so its firewall stays as it is. The Security tab can turn protection on.");

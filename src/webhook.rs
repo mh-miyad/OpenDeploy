@@ -20,7 +20,7 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
 use crate::access::Actor;
-use crate::apps::{check, code};
+use crate::apps::code;
 use crate::error::{AppResult, bad};
 use crate::notify::{self, Event};
 use crate::swarm::{self, Service};
@@ -451,7 +451,12 @@ async fn github_event(app: App, headers: HeaderMap, body: Bytes) -> AppResult<Re
             let one = async {
                 let service = swarm::load(&app, &actor, table, &id).await?;
                 let wanted = match tag {
-                    Some(_) => !deleted,
+                    Some(tag) => {
+                        let patterns: Vec<String> =
+                            serde_json::from_value(service.row["triggerTags"].clone())
+                                .unwrap_or_default();
+                        !deleted && (patterns.is_empty() || watched(&patterns, &[tag]))
+                    }
                     None => matches!(judge(&service, &headers, &event), Verdict::Deploy(_)),
                 };
                 if wanted {

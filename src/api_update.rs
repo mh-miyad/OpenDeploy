@@ -8,6 +8,7 @@ use crate::access::Actor;
 use crate::api::{Input, form};
 use crate::error::{AppResult, bad};
 use crate::swarm::{self, Service};
+use crate::util::is_docker_name;
 use crate::{App, apps, compose, git, icons, networks, previews, resources, swarm_settings};
 
 fn given(i: &Input, fields: &[&str]) -> bool {
@@ -37,7 +38,19 @@ pub async fn swarm_service(
     s: &Service,
     i: &Input,
 ) -> AppResult<()> {
-    let columns = resources::given(table, s, i)?;
+    let mut columns = resources::given(table, s, i)?;
+    if i.has("shmSize") {
+        columns["shmSize"] = match i.text("shmSize").as_str() {
+            "" => Value::Null,
+            size => match size.parse::<i64>() {
+                Ok(bytes) if bytes > 0 => size.into(),
+                _ => return bad("shmSize must be a number of bytes."),
+            },
+        };
+    }
+    if i.has("logDriverSwarm") {
+        columns["logDriverSwarm"] = log_driver(i.object("logDriverSwarm"))?;
+    }
     if given(i, &["networkIds", "detachDokployNetwork"]) {
         let ids = match i.has("networkIds") {
             true => i.list("networkIds")?,
@@ -56,6 +69,20 @@ pub async fn swarm_service(
     swarm::update(app, table, &s.id, &columns).await
 }
 
+/// Docker's own form: a name, and options that are all text.
+fn log_driver(given: Value) -> AppResult<Value> {
+    let name = given["Name"].as_str().unwrap_or("").trim();
+    if name.is_empty() {
+        return Ok(Value::Null);
+    }
+    let options = match &given["Options"] {
+        Value::Null => json!({}),
+        Value::Object(o) if o.values().all(Value::is_string) => given["Options"].clone(),
+        _ => return bad("The options of the log driver must be texts."),
+    };
+    Ok(json!({"Name": name, "Options": options}))
+}
+
 const IMAGES: [&str; 3] = ["registryId", "buildServerId", "rollbackRegistryId"];
 
 pub async fn application(app: &App, actor: &Actor, s: &Service, i: &Input) -> AppResult<()> {
@@ -65,6 +92,18 @@ pub async fn application(app: &App, actor: &Actor, s: &Service, i: &Input) -> Ap
         let [registry, builder, archive] = IMAGES.map(|f| text(i, s, f));
         let input = form(json!({"registry": registry, "builder": builder, "archive": archive}))?;
         let _ = apps::save_images(State(app.clone()), actor.clone(), path(), input).await?;
+    }
+    if i.has("previewCustomCertResolver") {
+        let resolver = i.text("previewCustomCertResolver");
+        if !resolver.is_empty() && !is_docker_name(&resolver) {
+            return bad("The name of the certificate resolver is not valid.");
+        }
+        let resolver = Some(resolver).filter(|r| !r.is_empty());
+        let mut columns = json!({"previewCustomCertResolver": resolver});
+        if resolver.is_some() && i.text("previewCertificateType") == "custom" {
+            columns["certificateType"] = "custom".into();
+        }
+        swarm::update(app, "application", &s.id, &columns).await?;
     }
     if i.names().any(|n| n.starts_with("preview")) || i.has("isPreviewDeploymentsActive") {
         let secret = |field: &str| match i.has(field) {
@@ -104,7 +143,13 @@ pub async fn application(app: &App, actor: &Actor, s: &Service, i: &Input) -> Ap
     if i.has("icon") {
         columns["icon"] = json!(icons::from_api(&i.text("icon"))?);
     }
-    for field in ["cleanCache", "createEnvFile", "enableSubmodules"] {
+    for field in [
+        "cleanCache",
+        "createEnvFile",
+        "enableSubmodules",
+        "previewIsolatedVolumes",
+        "rollbackActive",
+    ] {
         if i.has(field) {
             columns[field] = i.flag(field).into();
         }
@@ -170,9 +215,13 @@ pub async fn compose(app: &App, actor: &Actor, s: &Service, i: &Input) -> AppRes
         }))?;
         let _ = compose::save_options(State(app.clone()), actor.clone(), path(), input).await?;
     }
+    if i.has("serviceNetworks") {
+        let list = networks::of_compose(app, s, i.object("serviceNetworks")).await?;
+        swarm::update(app, "compose", &s.id, &json!({"serviceNetworks": list})).await?;
+    }
     if let Some(kind) = git::api::KINDS_WITH_ACCOUNT.iter().find(|(_, a)| i.has(a)) {
         let kind = git::kind(kind.0).expect("the list holds known kinds");
-        let choice = git::api::choice(i, kind, text(i, s, "composePath"));
+        let choice = git::api::choice(i, kind, text(i, s, "composePath"))?;
         return git::choose(app, actor, "compose", &s.id, choice).await;
     }
     match i.has("sourceType") {

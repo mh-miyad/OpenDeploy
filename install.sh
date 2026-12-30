@@ -6,7 +6,7 @@
 #   OPENDEPLOY_BINARY         path of a finished program to install
 #   OPENDEPLOY_LEAVE_MACHINE  set it to 1 to keep the firewall, swap and updates of this machine as they are
 #   OPENDEPLOY_HOST           address the web interface listens on: 0.0.0.0 on a server, 127.0.0.1 on a computer with a desktop
-#   PORT                      port of the web interface, 3000 if not set
+#   PORT                      port of the web interface; if not set, 3000 or the next one that is free
 set -euo pipefail
 
 repository=${OPENDEPLOY_REPOSITORY:-mh-miyad/OpenDeploy}
@@ -33,9 +33,12 @@ if [ ! -d /run/systemd/system ]; then
 Then run  wsl --shutdown  in PowerShell, open this window again and repeat the install."
   fail "This needs Linux with systemd. On other systems use compose.yaml of $repository."
 fi
-if command -v docker >/dev/null && docker service inspect dokploy >/dev/null 2>&1; then
-  fail "Dokploy runs on this server. Use an empty server, so that the two do not manage the same services."
-fi
+neighbor=
+if command -v docker >/dev/null && docker service inspect dokploy >/dev/null 2>&1; then neighbor=yes; fi
+taken() {
+  if (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; then return 0; fi
+  command -v ss >/dev/null && [ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]
+}
 if [ -f "$settings" ]; then
   port=$(sed -n 's/^PORT=//p' "$settings")
 elif [ -f "/etc/$old.env" ]; then
@@ -43,8 +46,13 @@ elif [ -f "/etc/$old.env" ]; then
 else
   port=${PORT:-3000}
   [[ $port =~ ^[0-9]+$ ]] || fail "PORT must be a number."
-  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
-    fail "Something already uses port $port. Choose another one with PORT."
+  if [ -n "${PORT:-}" ]; then
+    if taken "$port"; then fail "Something already uses port $port. Choose another one with PORT."; fi
+  else
+    # Dokploy needs its port again later, even if it is turned off right now.
+    if [ -n "$neighbor" ]; then port=3001; fi
+    while taken "$port"; do port=$((port + 1)); done
+    [ "$port" = 3000 ] || printf 'Port 3000 is in use, so OpenDeploy takes port %s.\n' "$port"
   fi
 fi
 
@@ -149,7 +157,7 @@ if [ ! -f "$settings" ]; then
     sleep 5
   done
   database_port=5432
-  while (exec 3<>"/dev/tcp/127.0.0.1/$database_port") 2>/dev/null; do database_port=$((database_port + 1)); done
+  while taken "$database_port"; do database_port=$((database_port + 1)); done
   password=$(secret)
   (umask 077
    cat >"$settings.part" <<SETTINGS
@@ -221,6 +229,9 @@ systemctl restart opendeploy
 for _ in $(seq 60); do
   if curl -fsS -o /dev/null --noproxy '*' "http://127.0.0.1:$port/login" 2>/dev/null; then
     say "OpenDeploy $version is running"
+    if [ -n "$neighbor" ] && [ "$(docker service inspect dokploy --format '{{.Spec.Mode.Replicated.Replicas}}')" != 0 ]; then
+      printf 'Dokploy runs on this server too and stays as it is. OpenDeploy can take over its projects,\ndatabases and domains whenever you want: sign in and press "Move everything here".\n\n'
+    fi
     page=/login
     token=/setup?token=$(sed -n 's/^OPENDEPLOY_SETUP_TOKEN=//p' "$settings")
     # Once there is an owner, this page sends the browser to the login.

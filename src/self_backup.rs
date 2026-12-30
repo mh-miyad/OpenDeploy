@@ -26,7 +26,7 @@ use crate::runs::{self, cron_field, next_run, tracked};
 use crate::storage::{self, Storage, download, folder_of, is_key, retention};
 use crate::swarm;
 use crate::util::{app_name, is_docker_name, quote, random};
-use crate::{App, crypto, migrate, servers, ui};
+use crate::{App, crypto, dokploy, migrate, servers, ui};
 
 const BASE: &str = "/etc/dokploy";
 const PAGE: &str = "/opendeploy-backup";
@@ -64,7 +64,7 @@ fn unescape(text: &str) -> String {
 
 /// How to reach the database of OpenDeploy.
 pub struct Database {
-    options: PgConnectOptions,
+    pub options: PgConnectOptions,
     pub name: String,
     password: String,
     /// The client tools must not be older than the server.
@@ -125,17 +125,17 @@ pg() {{ docker run --rm -i --network host{mount} -e PGHOST -e PGPORT -e PGUSER -
             )
     }
 
-    async fn connect(&self, database: &str) -> AppResult<PgConnection> {
+    pub async fn connect(&self, database: &str) -> AppResult<PgConnection> {
         let options = self.options.clone().database(database);
         Ok(options.connect().await?)
     }
 }
 
-fn identifier(name: &str) -> String {
+pub fn identifier(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-async fn execute(db: &mut PgConnection, sql: String) -> AppResult<()> {
+pub async fn execute(db: &mut PgConnection, sql: String) -> AppResult<()> {
     match sqlx::raw_sql(AssertSqlSafe(sql)).execute(db).await {
         Ok(_) => Ok(()),
         Err(e) => bad(format!("PostgreSQL refused: {e}")),
@@ -544,6 +544,9 @@ pub async fn restore(
     }
     let storage = storage::load(&app, &actor, &i.storage).await?;
     let (_, target) = servers::open(&app, &actor, "local").await?;
+    if dokploy::is_on(&target).await? {
+        return bad("Dokploy runs on this machine too and keeps its files in the same folder, which a restore replaces. Move everything from Dokploy first, or restore on another machine.");
+    }
     let db = Database::new(&app).await?;
     // PostgreSQL cuts longer names off without an error.
     if db.name.len() > 45 || db.name == "postgres" {

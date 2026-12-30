@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Row};
 
 use crate::access::Actor;
-use crate::apps::{check, optional};
+use crate::apps::optional;
 use crate::error::{AppResult, bad};
 use crate::exec::Target;
 use crate::jobs::{self, Job};

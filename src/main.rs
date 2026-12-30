@@ -27,6 +27,7 @@ mod crypto;
 mod databases;
 mod dns;
 mod docker;
+mod dokploy;
 mod domains;
 mod envs;
 mod error;
@@ -41,6 +42,7 @@ mod jobs;
 mod keys;
 mod launch;
 mod logs;
+mod mcp;
 mod members;
 mod migrate;
 mod monitor;
@@ -216,13 +218,6 @@ fn asset(kind: &'static str, content: &'static [u8]) -> MethodRouter<App> {
     get(move || async move { (head, content) })
 }
 
-async fn start(user: auth::User) -> Redirect {
-    Redirect::to(match user.role.as_str() {
-        "owner" | "admin" | "member" => "/home",
-        _ => "/account",
-    })
-}
-
 fn router(app: App) -> Router {
     Router::new()
         .route("/", get(spa::index))
@@ -334,6 +329,10 @@ fn router(app: App) -> Router {
         .route(
             "/api/docker.uploadFileToContainer",
             post(api_files::to_container).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/api/mcp",
+            post(mcp::handle).layer(DefaultBodyLimit::max(api::BODY_LIMIT)),
         )
         .route(
             "/api/{operation}",

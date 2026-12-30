@@ -25,6 +25,8 @@ pub struct Extra {
     pub service: String,
     pub names: Vec<String>,
     pub detach: bool,
+    /// Joins the network of the web server although no domain points here.
+    pub attach: bool,
 }
 
 /// Returns the changed file as JSON, which is valid YAML and leaves no doubt about types.
@@ -111,6 +113,10 @@ pub fn change(text: &str, c: &Change) -> Result<String, String> {
         for name in &extra.names {
             join(service, name);
             used.push(name);
+        }
+        if extra.attach && !extra.detach {
+            join(service, SHARED);
+            used.push(SHARED);
         }
         if extra.detach {
             for name in ["default", SHARED] {
@@ -557,12 +563,31 @@ secrets: {key: {file: ./k}}
     }
 
     #[test]
+    fn services_join_the_shared_network_without_a_domain() {
+        let d = run(&Change {
+            networks: vec![Extra {
+                service: "db".into(),
+                names: vec![],
+                detach: false,
+                attach: true,
+            }],
+            ..Change::default()
+        });
+        assert_eq!(
+            d["services"]["db"]["networks"],
+            json!({"default": null, SHARED: null})
+        );
+        assert_eq!(d["networks"][SHARED]["external"], true);
+    }
+
+    #[test]
     fn services_leave_the_shared_network() {
         let d = run(&Change {
             networks: vec![Extra {
                 service: "web".into(),
                 names: vec!["private".into()],
                 detach: true,
+                attach: false,
             }],
             ..Change::default()
         });

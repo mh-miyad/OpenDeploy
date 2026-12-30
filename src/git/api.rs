@@ -61,7 +61,7 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "application.saveGithubProvider",
         "/applications/{id}/repository",
-        "applicationId! githubId! owner! repository! branch! buildPath enableSubmodules watchPaths triggerType",
+        "applicationId! githubId! owner! repository! branch! buildPath enableSubmodules watchPaths triggerType triggerTags",
         "Use a repository of a GitHub account",
     ),
     get(
@@ -301,7 +301,7 @@ fn input(i: &Input, kind: &Kind, old: Option<&Account>) -> AccountInput {
 }
 
 /// What a service gets from the fields named after its kind of account, such as `gitlabBranch`.
-pub fn choice(i: &Input, kind: &Kind, folder: String) -> ChooseInput {
+pub fn choice(i: &Input, kind: &Kind, folder: String) -> AppResult<ChooseInput> {
     let own = i.text(match kind.id {
         "bitbucket" => "bitbucketRepositorySlug",
         _ => kind.repository,
@@ -315,14 +315,18 @@ pub fn choice(i: &Input, kind: &Kind, folder: String) -> ChooseInput {
         path if kind.id == "gitlab" && !path.is_empty() => path,
         _ => format!("{}/{name}", i.text(kind.owner)),
     };
-    ChooseInput {
+    Ok(ChooseInput {
         account: i.text(kind.account),
         repository,
         branch: i.text(kind.branch),
         folder,
         trigger: i.text("triggerType"),
         submodules: i.checked("enableSubmodules").map(str::to_string),
-    }
+        tags: i
+            .has("triggerTags")
+            .then(|| i.list("triggerTags"))
+            .transpose()?,
+    })
 }
 
 async fn disconnect(app: &App, actor: &Actor, table: &'static str, id: &str) -> AppResult<Value> {
@@ -443,7 +447,7 @@ pub async fn service(
         true => Some(crate::webhook::clean_patterns(i.list("watchPaths")?)?),
         false => None,
     };
-    choose(app, actor, table, id, choice(i, kind, i.text(kind.folder))).await?;
+    choose(app, actor, table, id, choice(i, kind, i.text(kind.folder))?).await?;
     if let Some(paths) = paths {
         swarm::update(app, table, id, &json!({"watchPaths": paths})).await?;
     }

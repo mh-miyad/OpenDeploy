@@ -286,7 +286,7 @@ pub fn install_script(email: Option<&str>, setup: &Setup) -> String {
     format!(
         r#"set -e
 envs=$(mktemp); trap 'rm -f "$envs"' EXIT; cat > "$envs"
-docker network inspect dokploy-network >/dev/null 2>&1 || {{ echo 'This server is not ready. Use Prepare server on its Overview tab first.' >&2; exit 1; }}
+docker network inspect dokploy-network >/dev/null 2>&1 || {{ echo 'This server is not set up yet. Open Infrastructure, choose the server and run its setup first.' >&2; exit 1; }}
 if docker service inspect dokploy-traefik >/dev/null 2>&1; then echo 'Traefik runs as a Swarm service here, which this version does not manage.' >&2; exit 1; fi
 main=/etc/dokploy/traefik/traefik.yml
 mkdir -p {DYNAMIC}
@@ -585,27 +585,90 @@ pub struct PanelInput {
     host: String,
 }
 
-fn panel_config(host: &str, port: &str) -> Value {
+/// Not the file that Dokploy uses for its own domain, because both can run on one machine.
+const PANEL: &str = "/etc/dokploy/traefik/dynamic/opendeploy.yml";
+/// The file of Dokploy, which earlier versions used too.
+const FORMER: &str = "/etc/dokploy/traefik/dynamic/dokploy.yml";
+/// Traefik does not read this folder.
+const FORMER_ASIDE: &str = "/etc/dokploy/traefik/dokploy.yml.before-opendeploy";
+
+/// Where Traefik reaches this program. A Traefik that Dokploy made does not know the usual name.
+async fn panel_address(target: &Target) -> AppResult<String> {
+    let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
+    let out = target
+        .root("docker inspect dokploy-traefik --format '{{json .HostConfig.ExtraHosts}}' 2>/dev/null | grep -q host.docker.internal || docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'")
+        .await?;
+    let gateway = out.stdout.trim();
+    let host = match gateway.parse::<std::net::IpAddr>() {
+        Ok(_) => gateway,
+        Err(_) => "host.docker.internal",
+    };
+    Ok(format!("{host}:{port}"))
+}
+
+async fn write_panel(target: &Target, host: &str, address: &str) -> AppResult<()> {
+    let text = format!("{MARK}{:#}\n", panel_config(host, address));
+    write(target, PANEL, &text).await
+}
+
+/// Lets the domain of Dokploy open OpenDeploy, unless OpenDeploy has a domain already.
+pub async fn take_panel_over(app: &App, target: &Target, host: Option<&str>, job: &Job) -> AppResult<()> {
+    if let Some(host) = host.and_then(ascii_host)
+        && panel_host(&app.pool).await?.is_none()
+    {
+        let address = panel_address(target).await?;
+        check_panel(target, &address).await?;
+        write_panel(target, &host, &address).await?;
+        save_panel_host(app, Some(&host)).await?;
+        job.line(&format!("https://{host} opens OpenDeploy from now on."));
+    }
+    target
+        .root(&format!("[ ! -f {FORMER} ] || mv {FORMER} {FORMER_ASIDE}"))
+        .await?
+        .ok()?;
+    Ok(())
+}
+
+pub async fn give_panel_file_back(target: &Target) -> AppResult<()> {
+    let script = format!("[ ! -f {FORMER_ASIDE} ] || mv {FORMER_ASIDE} {FORMER}");
+    target.root(&script).await?.ok()?;
+    Ok(())
+}
+
+async fn check_panel(target: &Target, address: &str) -> AppResult<()> {
+    let check = target
+        .root(&format!("docker exec dokploy-traefik wget -q -T 5 -O- http://{address}/health"))
+        .await?;
+    if check.stdout.trim() == "ok" {
+        return Ok(());
+    }
+    let port = address.rsplit(':').next().unwrap_or("");
+    bad(format!(
+        "Traefik cannot reach OpenDeploy on port {port}, so the domain was not saved. OpenDeploy must listen on HOST=0.0.0.0, and the firewall must allow port {port} from 172.16.0.0/12."
+    ))
+}
+
+fn panel_config(host: &str, address: &str) -> Value {
     let rule = format!("Host(`{host}`)");
     json!({"http": {
         "routers": {
-            "dokploy-router-app": {
-                "rule": rule, "service": "dokploy-service-app", "entryPoints": ["web"], "middlewares": ["dokploy-panel-https"],
+            "opendeploy-router-app": {
+                "rule": rule, "service": "opendeploy-service-app", "entryPoints": ["web"], "middlewares": ["opendeploy-panel-https"],
             },
-            "dokploy-router-app-secure": {
-                "rule": rule, "service": "dokploy-service-app", "entryPoints": ["websecure"],
-                "middlewares": ["dokploy-panel-mark"],
+            "opendeploy-router-app-secure": {
+                "rule": rule, "service": "opendeploy-service-app", "entryPoints": ["websecure"],
+                "middlewares": ["opendeploy-panel-mark"],
                 "tls": {"certResolver": "letsencrypt"},
             },
         },
         "middlewares": {
-            "dokploy-panel-https": {"redirectScheme": {"scheme": "https", "permanent": true}},
-            "dokploy-panel-mark": {"headers": {"customRequestHeaders": {
+            "opendeploy-panel-https": {"redirectScheme": {"scheme": "https", "permanent": true}},
+            "opendeploy-panel-mark": {"headers": {"customRequestHeaders": {
                 (crate::quick_connect::PROXY_MARK): crate::crypto::proxy_mark().unwrap_or_default(),
             }}},
         },
-        "services": {"dokploy-service-app": {"loadBalancer": {
-            "servers": [{"url": format!("http://host.docker.internal:{port}")}], "passHostHeader": true,
+        "services": {"opendeploy-service-app": {"loadBalancer": {
+            "servers": [{"url": format!("http://{address}")}], "passHostHeader": true,
         }}},
     }})
 }
@@ -616,10 +679,9 @@ pub async fn set_panel_domain(
     Form(i): Form<PanelInput>,
 ) -> AppResult<Redirect> {
     let (_, target) = servers::open(&app, &actor, "local").await?;
-    let file = format!("{DYNAMIC}/dokploy.yml");
     let host = i.host.trim();
     if host.is_empty() {
-        target.root(&format!("rm -f {file}")).await?.ok()?;
+        target.root(&format!("rm -f {PANEL}")).await?.ok()?;
     } else {
         let Some(host) = ascii_host(host) else {
             return bad("Enter a domain such as opendeploy.example.com.");
@@ -627,23 +689,15 @@ pub async fn set_panel_domain(
         if in_use(&app.pool, None, &host, "/", "").await? {
             return bad("An application on this server already uses this domain.");
         }
-        let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
-        let check = target
-            .root(&format!("docker exec dokploy-traefik wget -q -T 5 -O- http://host.docker.internal:{port}/health"))
-            .await?;
-        if check.stdout.trim() != "ok" {
-            return bad(format!(
-                "Traefik cannot reach OpenDeploy on port {port}, so the domain was not saved. OpenDeploy must listen on HOST=0.0.0.0, and the firewall must allow port {port} from 172.16.0.0/12."
-            ));
-        }
-        write(
-            &target,
-            &file,
-            &format!("{MARK}{:#}\n", panel_config(&host, &port)),
-        )
-        .await?;
+        let address = panel_address(&target).await?;
+        check_panel(&target, &address).await?;
+        write_panel(&target, &host, &address).await?;
     }
-    let host = ascii_host(host);
+    save_panel_host(&app, ascii_host(host).as_deref()).await?;
+    Ok(Redirect::to("/servers/local/web"))
+}
+
+async fn save_panel_host(app: &App, host: Option<&str>) -> AppResult<()> {
     let saved = sqlx::query(r#"update "webServerSettings" set host = $1, https = $2, "certificateType" = $3::"certificateType""#)
         .bind(&host)
         .bind(host.is_some())
@@ -659,7 +713,7 @@ pub async fn set_panel_domain(
             .execute(&app.pool)
             .await?;
     }
-    Ok(Redirect::to("/servers/local/web"))
+    Ok(())
 }
 
 /// Leaves the domain as the only way in. Only a browser that came through it may ask for that.
@@ -815,15 +869,19 @@ pub async fn refresh_panel(app: &App) -> AppResult<()> {
     let Some(host) = host.flatten().filter(|h| !h.is_empty()) else {
         return Ok(());
     };
-    let file = format!("{DYNAMIC}/dokploy.yml");
-    let now = Target::Local
-        .root(&format!("cat {file} 2>/dev/null"))
-        .await?
-        .stdout;
-    let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
-    let new = format!("{MARK}{:#}\n", panel_config(&host, &port));
-    if now.starts_with(MARK) && now != new {
-        write(&Target::Local, &file, &new).await?;
+    let read = |file: &'static str| async move {
+        let out = Target::Local.root(&format!("cat {file} 2>/dev/null")).await?;
+        AppResult::Ok(out.stdout)
+    };
+    let (now, former) = (read(PANEL).await?, read(FORMER).await?);
+    let moves = former.starts_with(MARK);
+    let address = panel_address(&Target::Local).await?;
+    let new = format!("{MARK}{:#}\n", panel_config(&host, &address));
+    if (now.starts_with(MARK) || moves) && now != new {
+        write(&Target::Local, PANEL, &new).await?;
+    }
+    if moves {
+        Target::Local.root(&format!("rm -f {FORMER}")).await?.ok()?;
     }
     Ok(())
 }

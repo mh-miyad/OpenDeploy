@@ -7,6 +7,7 @@ use super::shape::{self, SERVICES, Table, find, many, one, only, pick};
 use crate::access::Actor;
 use crate::api::{self, Input};
 use crate::error::{AppError, AppResult, bad};
+use crate::monitor::history;
 use crate::{App, swarm};
 
 const GIT: [(&str, &str, &Table); 5] = [
@@ -67,6 +68,14 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         },
         ("gitProvider", "getAll") => git_providers(app, actor).await?,
         ("gitProvider", "allForPermissions") => json!([]),
+        // The interface shows its own card, because the clients here sign in with an API key.
+        ("mcp", "settings") => Value::Null,
+        ("mcp", "connections") => json!([]),
+        ("mcp", "status") => json!({
+            "enabled": crate::mcp::is_on(app).await?,
+            "canToggle": crate::self_backup::owner_only(actor).is_ok(),
+        }),
+        ("dokploy", "status") => crate::dokploy::status(app, actor).await?,
         ("customRole", "all") | ("ownershipTransfer", "recipients") => json!([]),
         ("ownershipTransfer", "incoming" | "status") => Value::Null,
         ("licenseKey", "haveValidLicenseKey") => false.into(),
@@ -681,6 +690,20 @@ async fn volume_backups(app: &App, actor: &Actor, id: &str, kind: &str) -> AppRe
     Ok(rows.into())
 }
 
+/// The service with this id, whatever its kind.
+async fn any_service(app: &App, actor: &Actor, id: &str) -> AppResult<swarm::Service> {
+    let kind: String = sqlx::query_scalar(AssertSqlSafe(format!(
+        r#"with svc as ({}) select kind from svc where id = $1 and "organizationId" = $2"#,
+        crate::runs::SERVICES
+    )))
+    .bind(id)
+    .bind(&actor.org_id)
+    .fetch_one(&app.pool)
+    .await?;
+    let table = crate::runs::table(&kind)?;
+    swarm::load(app, actor, table, id).await
+}
+
 async fn servers(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult<Option<Value>> {
     let options = |kind: &'static str| async move {
         let mut rows = of_organization(app, actor, &shape::SERVER).await?;
@@ -735,6 +758,37 @@ async fn servers(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult
             let rows = of_organization(app, actor, &shape::SERVER).await?;
             let keys = ["serverId", "name", "ipAddress", "serverType"];
             rows.iter().map(|s| pick(s, &keys)).collect()
+        }
+        "getAgentContainerMetrics" if !i.text("serviceId").is_empty() => {
+            let s = any_service(app, actor, &i.text("serviceId")).await?;
+            let (name, range) = (i.text("appName"), i.text("range"));
+            history::container(app, s.server_id(), &name, &range, Some(s.app_name()?)).await?
+        }
+        "getAgentMetrics"
+        | "getAgentLatestContainers"
+        | "getAgentContainerMetrics"
+        | "getAgentSendError"
+        | "getAgentSettings" => {
+            let server = match i.text("serverId") {
+                id if id.is_empty() => "local".to_string(),
+                id => id,
+            };
+            api::allow(actor, "server.getServerMetrics", &server, i)?;
+            crate::servers::reach(app, actor, &server).await?;
+            let range = i.text("range");
+            match action {
+                "getAgentMetrics" => {
+                    let id = Some(server.as_str()).filter(|s| *s != "local");
+                    let ip = crate::servers::address(app, id).await?;
+                    history::host(app, &server, &range, ip).await?
+                }
+                "getAgentLatestContainers" => history::latest_containers(app, &server).await?,
+                "getAgentContainerMetrics" => {
+                    history::container(app, &server, &i.text("appName"), &range, None).await?
+                }
+                "getAgentSettings" => crate::monitor::limits(app, &server).await?,
+                _ => Value::Null,
+            }
         }
         _ => return Ok(None),
     }))

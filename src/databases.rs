@@ -18,7 +18,7 @@ use crate::jobs::Job;
 use crate::logs::Choice;
 use crate::orgs::clean_name;
 use crate::swarm::{self, Defaults, Service};
-use crate::util::{app_name, is_identifier, is_image_ref, now_iso, quote, random};
+use crate::util::{app_name_of, is_identifier, is_image_ref, now_iso, quote, random};
 use crate::{App, ai, copies, crypto, jobs, mounts, networks, resources, runs, servers, ui};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -260,6 +260,8 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
 pub struct CreateInput {
     kind: String,
     name: String,
+    #[serde(default)]
+    app_name: String,
     server: String,
     environment: String,
     image: String,
@@ -285,6 +287,7 @@ impl CreateInput {
         Self {
             kind: kind.into(),
             name: name.into(),
+            app_name: String::new(),
             server: server.into(),
             environment: environment.into(),
             image: image.into(),
@@ -358,7 +361,7 @@ pub async fn insert(app: &App, actor: &Actor, input: CreateInput) -> AppResult<(
         return bad("Choose one of this organization's servers.");
     }
     let server = (input.server != "local").then_some(&input.server);
-    let (id, service) = (random(21), app_name(name));
+    let (id, service) = (random(21), app_name_of(name, &input.app_name));
     let table = kind.slug();
 
     let password = secret(&input.password)?;

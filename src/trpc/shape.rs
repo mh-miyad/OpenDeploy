@@ -148,10 +148,6 @@ pub static AZURE: Table = Table {
     hidden: &["personalAccessToken"],
     ..table("azure_devops", "azureDevopsId", r#""azureDevopsId""#)
 };
-pub static CERTIFICATE: Table = Table {
-    hidden: &["privateKey"],
-    ..table("certificate", "certificateId", r#""certificateId""#)
-};
 pub static MEMBER: Table = Table {
     snake: true,
     renamed: &[
@@ -259,7 +255,7 @@ pub async fn find(app: &App, t: &Table, column: &str, ids: &[String]) -> AppResu
         return Ok(Vec::new());
     }
     let rows: Vec<Value> = sqlx::query_scalar(AssertSqlSafe(format!(
-        r#"select to_jsonb(t) from "{}" t where t."{column}" = any($1) order by {}"#,
+        r#"select to_jsonb(t) from "{}" t where t."{column}"::text = any($1) order by {}"#,
         t.name, t.order
     )))
     .bind(ids)

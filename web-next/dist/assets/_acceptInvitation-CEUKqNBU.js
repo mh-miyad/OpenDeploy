@@ -1,1 +1,0 @@
-import{aW as a,j as t,O as i,B as o,U as c,y as s}from"./index-wqfT86qt.js";function r(){const{acceptInvitation:n}=a.useParams();return t.jsx(i,{title:"Accept invitation",children:t.jsxs(o,{className:"w-full",onClick:async()=>{await s.organization.acceptInvitation({invitationId:n})},children:[t.jsx(c,{}),"Accept invitation"]})})}export{r as component};

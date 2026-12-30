@@ -10,7 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::response::Redirect;
 use maud::{Html, html};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::Row;
 
 use crate::access::Actor;
@@ -18,16 +18,30 @@ use crate::error::{AppResult, bad};
 use crate::notify::{self, Event, Message};
 use crate::{App, compose, jobs, runs, servers, swarm, ui};
 
+pub mod history;
+
 const EVERY: Duration = Duration::from_secs(60);
 /// How many measurements in a row must agree before someone is told.
 const PATIENCE: i32 = 3;
 
 const SAMPLE: &str = r#"
+boxes=
+if command -v docker >/dev/null; then
+  boxes=$(docker ps -q | xargs -r docker inspect --format '{{.State.Pid}}|{{.HostConfig.NetworkMode}}|{{slice .Id 0 12}}|{{slice .Name 1}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{with index .Config.Labels "com.docker.swarm.service.name"}}{{.}}{{end}}|{{with index .Config.Labels "com.docker.compose.project"}}{{.}}{{end}}' 2>/dev/null)
+fi
 dev=$(awk '$2=="00000000"&&$8=="00000000"{print $1;exit}' /proc/net/route 2>/dev/null)
 counters() {
   awk -v k="$1" '/^cpu /{t=0;for(n=2;n<=9;n++)t+=$n;printf "cpu%s %d %d\n",k,t,$5+$6}' /proc/stat
   awk -v k="$1" '{printf "time%s %s\n",k,$1}' /proc/uptime
   [ -z "$dev" ] || awk -v k="$1" -v d="$dev" '{sub(":"," ")} $1==d{printf "net%s %.0f %.0f\n",k,$2,$10}' /proc/net/dev
+  awk -v k="$1" '$3!~/^(loop|ram|zram|dm-|md|sr|fd)/ && system("[ -e /sys/block/" $3 " ]")==0 {r+=$6;w+=$10} END{printf "disks%s %.0f %.0f\n",k,r*512,w*512}' /proc/diskstats
+  printf '%s\n' "$boxes" | while IFS='|' read -r pid mode id rest; do
+    [ -n "$id" ] || continue
+    group=$(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2>/dev/null)
+    cat "/proc/$pid/net/dev" "/sys/fs/cgroup$group/io.stat" 2>/dev/null |
+      awk -v k="$1" -v id="$id" -v mode="$mode" '/rbytes=/{for(n=2;n<=NF;n++){split($n,p,"=");if(p[1]=="rbytes")a+=p[2];if(p[1]=="wbytes")b+=p[2]};next}
+        /:/{sub(":"," ");if($1!="lo"&&mode!="host"){r+=$2;t+=$10}} END{printf "io|%s|%s|%.0f|%.0f|%.0f|%.0f\n",k,id,r,t,a,b}'
+  done
 }
 counters 1
 sleep 1
@@ -36,8 +50,11 @@ if command -v docker >/dev/null; then
   docker stats --no-stream --format 'use|{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}' 2>/dev/null
 fi
 counters 2
-awk '/^MemTotal/{t=$2}/^MemAvailable/{a=$2}END{printf "memory %.0f %.0f\n",(t-a)*1024,t*1024}' /proc/meminfo
+awk '/^MemTotal/{t=$2}/^MemAvailable/{a=$2}/^SwapTotal/{s=$2}/^SwapFree/{f=$2}END{printf "memory %.0f %.0f\nswap %.0f %.0f\n",(t-a)*1024,t*1024,(s-f)*1024,s*1024}' /proc/meminfo
 df -kP / | awk 'NR==2{printf "disk %.0f %.0f\n",$3*1024,($3+$4)*1024}'
+awk '{print "load",$1,$2,$3}' /proc/loadavg
+printf '%s\n' "$boxes" | sed '/./s/^[^|]*|[^|]*|/box|/'
+echo "info|$(uname -n)|$(. /etc/os-release 2>/dev/null; echo "$PRETTY_NAME")|$(uname -r)|$(uname -m)|$(sed -n 's/^model name[^:]*: //p' /proc/cpuinfo | head -n 1)|$(nproc)"
 "#;
 
 #[derive(Debug, Default, PartialEq)]
@@ -49,6 +66,15 @@ struct Sample {
     sent: Option<f32>,
     /// Use per service: percent of one core, and bytes of memory.
     services: BTreeMap<String, (f32, f32)>,
+    detail: Detail,
+}
+
+/// The same measurement in full, as the interface shows it.
+#[derive(Debug, Default, PartialEq)]
+struct Detail {
+    info: Value,
+    host: Value,
+    containers: Vec<Value>,
 }
 
 fn bytes(text: &str) -> Option<f32> {
@@ -68,7 +94,10 @@ fn bytes(text: &str) -> Option<f32> {
 fn parse(text: &str) -> Option<Sample> {
     let mut numbers: HashMap<&str, Vec<f64>> = HashMap::new();
     let mut groups: HashMap<&str, &str> = HashMap::new();
+    let mut used: HashMap<&str, (f32, f32, f32)> = HashMap::new();
+    let mut traffic: HashMap<(&str, &str), Vec<f64>> = HashMap::new();
     let mut sample = Sample::default();
+    let mut containers = Vec::new();
     for line in text.lines() {
         let parts: Vec<&str> = line.split('|').collect();
         match parts[..] {
@@ -77,13 +106,34 @@ fn parse(text: &str) -> Option<Sample> {
                 groups.insert(name, group.into_iter().find(|g| !g.is_empty())?);
             }
             ["use", name, cpu, memory] => {
-                let used = memory.split('/').next().and_then(bytes);
+                let mut sizes = memory.split('/').map(bytes);
+                let (memory, limit) = (sizes.next().flatten(), sizes.next().flatten());
                 let cpu = cpu.trim_end_matches('%').parse::<f32>().ok();
-                if let (Some(cpu), Some(used), Some(group)) = (cpu, used, groups.get(name)) {
+                if let (Some(cpu), Some(memory), Some(group)) = (cpu, memory, groups.get(name)) {
                     let total = sample.services.entry(group.to_string()).or_default();
                     total.0 += cpu;
-                    total.1 += used;
+                    total.1 += memory;
+                    used.insert(name, (cpu, memory, limit.unwrap_or(0.0)));
                 }
+            }
+            ["io", moment, id, ref counts @ ..] => {
+                let counts = counts.iter().filter_map(|n| n.parse().ok()).collect();
+                traffic.insert((moment, id), counts);
+            }
+            ["box", id, name, image, state, health, service, project] => {
+                let mut container = json!({"id": id, "name": name, "image": image.split('@').next(), "state": state});
+                for (key, value) in [("health", health), ("service", service), ("project", project)] {
+                    if !value.is_empty() {
+                        container[key] = value.into();
+                    }
+                }
+                containers.push((id, name, container));
+            }
+            ["info", hostname, os, kernel, arch, model, cores] => {
+                sample.detail.info = json!({
+                    "hostname": hostname, "os": os, "kernel": kernel, "arch": arch, "cpuModel": model,
+                    "cpuCores": cores.parse::<i64>().unwrap_or(0),
+                });
             }
             _ => {
                 let mut words = line.split_whitespace();
@@ -106,7 +156,35 @@ fn parse(text: &str) -> Option<Sample> {
     let rate = |i| grew("net1", "net2", i).map(|n| (n / seconds).max(0.0) as f32);
     sample.received = rate(0);
     sample.sent = rate(1);
+    let whole = |key: &str, i| get(key, i).unwrap_or(0.0).round();
+    let disks = |i| (grew("disks1", "disks2", i).unwrap_or(0.0) / seconds).max(0.0).round();
+    let load = [0, 1, 2].map(|i| get("load", i).unwrap_or(0.0));
+    sample.detail.host = json!({
+        "cpu": hundredths(sample.cpu.into()), "load": load,
+        "memUsed": whole("memory", 0), "memTotal": whole("memory", 1),
+        "swapUsed": whole("swap", 0), "swapTotal": whole("swap", 1),
+        "diskUsed": whole("disk", 0), "diskTotal": whole("disk", 1), "diskRead": disks(0), "diskWrite": disks(1),
+        "netRx": sample.received.unwrap_or(0.0).round(), "netTx": sample.sent.unwrap_or(0.0).round(),
+        "uptime": whole("time2", 0),
+    });
+    for (id, name, mut container) in containers {
+        let (cpu, memory, limit) = used.get(name).copied().unwrap_or_default();
+        container["cpu"] = hundredths(cpu.into()).into();
+        container["memUsed"] = memory.round().into();
+        container["memLimit"] = limit.round().into();
+        let (before, after) = (traffic.get(&("1", id)), traffic.get(&("2", id)));
+        for (i, key) in ["netRx", "netTx", "diskRead", "diskWrite"].iter().enumerate() {
+            let count = |from: Option<&Vec<f64>>| from.and_then(|v| v.get(i)).copied();
+            let grown = count(after).zip(count(before)).map_or(0.0, |(a, b)| a - b);
+            container[*key] = (grown / seconds).max(0.0).round().into();
+        }
+        sample.detail.containers.push(container);
+    }
     Some(sample)
+}
+
+fn hundredths(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
 }
 
 struct Plan {
@@ -171,7 +249,7 @@ async fn save(app: &App, server: &str, s: &Sample) -> AppResult<()> {
     .bind(memory)
     .execute(&app.pool)
     .await?;
-    Ok(())
+    history::save(app, server, &s.detail).await
 }
 
 async fn measure(app: App, plan: Plan, counts: Counts) {
@@ -247,6 +325,15 @@ async fn measure(app: App, plan: Plan, counts: Counts) {
     }
 }
 
+/// Measures a server at once, so that its page does not stay empty for the first minute.
+async fn measure_now(app: &App, server: &str) -> AppResult<()> {
+    let plan = plans(app).await?.into_iter().find(|p| p.server == server);
+    if let Some(plan) = plan {
+        tokio::spawn(measure(app.clone(), plan, Counts::default()));
+    }
+    Ok(())
+}
+
 async fn plans(app: &App) -> AppResult<Vec<Plan>> {
     let rows = sqlx::query(
         r#"select m.server_id, coalesce(s."organizationId", (select id from organization order by created_at, id limit 1)), m.cpu, m.memory, m.disk
@@ -279,6 +366,9 @@ pub async fn watch(app: App) {
                 }
             }
             Err(e) => tracing::error!("monitoring: {e:?}"),
+        }
+        if let Err(e) = history::roll_up(&app).await {
+            tracing::error!("measurements could not be averaged: {e:?}");
         }
         if round % 60 == 0 {
             let old = sqlx::raw_sql(
@@ -675,13 +765,25 @@ pub async fn save_limits(
     .bind(i.disk)
     .execute(&app.pool)
     .await?;
+    measure_now(&app, &id).await?;
     Ok(Redirect::to(&format!("/servers/{id}/monitoring")))
+}
+
+pub async fn limits(app: &App, server: &str) -> AppResult<Value> {
+    let limits: Option<Value> = sqlx::query_scalar(
+        "select jsonb_build_object('cpu', cpu, 'memory', memory, 'disk', disk) from opendeploy.monitor where server_id = $1",
+    )
+    .bind(server)
+    .fetch_optional(&app.pool)
+    .await?;
+    Ok(limits.unwrap_or_else(|| json!({"cpu": 0, "memory": 0, "disk": 0})))
 }
 
 pub async fn clear(app: &App, server: &str) -> AppResult<()> {
     for sql in [
         "delete from opendeploy.load where server_id = $1",
         "delete from opendeploy.service_load where server_id = $1",
+        r#"delete from agent_metric where coalesce("serverId", 'local') = $1"#,
     ] {
         sqlx::query(sql).bind(server).execute(&app.pool).await?;
     }
@@ -815,6 +917,25 @@ mod tests {
         assert_eq!(s.services["blog"], (3.0, 15.5 * 1024.0 * 1024.0));
         assert_eq!(s.services.len(), 2);
         assert_eq!(parse("cpu1 1 1\n"), None);
+    }
+
+    #[test]
+    fn containers_get_their_rates() {
+        let text = "cpu1 1000 800\ntime1 10.0\ndisks1 0 512\nio|1|abc|100|0|0|50\nname|shop.1.x|||shop\nuse|shop.1.x|12.5%|1MiB / 4MiB\n\
+                    cpu2 1200 950\ntime2 12.0\ndisks2 2048 512\nio|2|abc|300|40|10|50\nmemory 250 1000\nswap 1 2\ndisk 90 100\nload 0.5 1 2\n\
+                    box|abc|shop.1.x|nginx:alpine@sha256:1|running|healthy|shop|\ninfo|vps|Ubuntu|6.1|x86_64|Some CPU|4\n";
+        let detail = parse(text).unwrap().detail;
+        assert_eq!(detail.info["cpuCores"], 4);
+        assert_eq!(detail.host["diskRead"], 1024.0);
+        assert_eq!(detail.host["load"], json!([0.5, 1.0, 2.0]));
+        assert_eq!(
+            detail.containers,
+            [json!({
+                "id": "abc", "name": "shop.1.x", "image": "nginx:alpine", "state": "running", "health": "healthy", "service": "shop",
+                "cpu": 12.5, "memUsed": 1048576.0, "memLimit": 4194304.0,
+                "netRx": 100.0, "netTx": 20.0, "diskRead": 5.0, "diskWrite": 0.0,
+            })]
+        );
     }
 
     #[test]

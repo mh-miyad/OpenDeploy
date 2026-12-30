@@ -91,7 +91,7 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "domain.update",
         "",
-        "domainId! host serviceName port https certificateType path internalPath stripPath",
+        "domainId! host serviceName port https certificateType customCertResolver customEntrypoint middlewares path internalPath stripPath",
         "Change a domain",
     ),
     post(
@@ -181,7 +181,7 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "DB.update",
         "/databases/{kind}/{id}/rename",
-        "DBId! name description dockerImage memoryLimit memoryReservation cpuLimit cpuReservation command args networkIds detachDokployNetwork healthCheckSwarm restartPolicySwarm stopGracePeriodSwarm updateConfigSwarm rollbackConfigSwarm modeSwarm placementSwarm endpointSpecSwarm networkSwarm labelsSwarm ulimitsSwarm",
+        "DBId! name description dockerImage memoryLimit memoryReservation cpuLimit cpuReservation command args networkIds detachDokployNetwork healthCheckSwarm restartPolicySwarm stopGracePeriodSwarm updateConfigSwarm rollbackConfigSwarm modeSwarm placementSwarm endpointSpecSwarm networkSwarm labelsSwarm ulimitsSwarm shmSize logDriverSwarm",
         "Change a database. Everything but the name takes effect with the next deployment",
     ),
     post(
@@ -1169,8 +1169,8 @@ fn https(i: &Input, old: &Value) -> AppResult<&'static str> {
         (false, _) => Ok("off"),
         (_, "letsencrypt") => Ok("letsencrypt"),
         (_, "" | "none") => Ok("own"),
-        (_, "custom") if old["certificateType"] == "custom" => Ok("custom"),
-        _ => bad("certificateType must be letsencrypt or none."),
+        (_, "custom") => Ok("custom"),
+        _ => bad("certificateType must be letsencrypt, none or custom."),
     }
 }
 
@@ -1307,6 +1307,15 @@ async fn of_service(
                     ],
                 )?;
                 input["https"] = https(&i, &old)?.into();
+                for (field, name) in [
+                    ("customCertResolver", "resolver"),
+                    ("customEntrypoint", "entrypoint"),
+                    ("middlewares", "middlewares"),
+                ] {
+                    if i.has(field) {
+                        input[name] = i.lines(field).into();
+                    }
+                }
                 match table {
                     "application" => domains::update(state, actor, path, form(input)?).await?,
                     _ => compose::update_domain(state, actor, path, form(input)?).await?,

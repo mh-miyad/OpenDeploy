@@ -26,14 +26,14 @@ use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, Row};
 
 use crate::access::Actor;
-use crate::apps::{check, git_key, optional};
+use crate::apps::{git_key, optional};
 use crate::build::{Access, Source, is_git_ref, is_git_url, is_repo_path};
 use crate::error::{AppError, AppResult, bad};
 use crate::orgs::clean_name;
 use crate::swarm::{self, Service};
 use crate::util::{now_iso, random};
 use crate::webhook::origin;
-use crate::{App, ui};
+use crate::{App, ui, webhook};
 
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -1580,6 +1580,9 @@ pub struct ChooseInput {
     #[serde(default)]
     pub trigger: String,
     pub submodules: Option<String>,
+    /// Only the API sets these: patterns for the tags that start a deployment.
+    #[serde(skip)]
+    pub tags: Option<Vec<String>>,
 }
 
 pub async fn choose(
@@ -1624,6 +1627,9 @@ pub async fn choose(
                 _ => "push",
             }
             .into();
+            if let Some(tags) = i.tags {
+                row["triggerTags"] = webhook::clean_patterns(tags)?.into();
+            }
         }
         _ => {}
     }

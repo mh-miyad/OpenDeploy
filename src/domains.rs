@@ -241,6 +241,10 @@ pub struct DomainInput {
     path: String,
     strip: Option<String>,
     internal: String,
+    /// Only the API sets these.
+    resolver: Option<String>,
+    entrypoint: Option<String>,
+    middlewares: Option<String>,
 }
 
 /// A name that leads to the server without any DNS record of one's own.
@@ -403,6 +407,10 @@ pub struct Parsed {
     path: String,
     strip: bool,
     internal: String,
+    /// What people with their own Traefik settings name. `None` keeps the stored ones.
+    resolver: Option<String>,
+    entrypoint: Option<String>,
+    middlewares: Option<Vec<String>>,
 }
 
 impl Parsed {
@@ -422,9 +430,27 @@ impl Parsed {
             "letsencrypt" => (true, Some("letsencrypt")),
             "own" => (true, Some("none")),
             "off" => (false, Some("none")),
-            "custom" if exists => (true, None),
+            "custom" if !i.resolver.as_deref().unwrap_or("").is_empty() => (true, Some("custom")),
+            "custom" if exists && i.resolver.is_none() => (true, None),
+            "custom" => return bad("Enter the name of the certificate resolver."),
             _ => return bad("Choose an HTTPS option."),
         };
+        let middlewares = i.middlewares.as_ref().map(|m| {
+            let names = m.lines().map(str::trim).filter(|m| !m.is_empty());
+            names.map(str::to_string).collect::<Vec<_>>()
+        });
+        let named = |name: &str| name.is_empty() || is_docker_name(name);
+        if !named(i.resolver.as_deref().unwrap_or(""))
+            || !named(i.entrypoint.as_deref().unwrap_or(""))
+            || middlewares
+                .iter()
+                .flatten()
+                .any(|m| !m.split('@').all(|part| !part.is_empty() && named(part)))
+        {
+            return bad(
+                "Names of resolvers, entry points and middlewares use only letters, digits, dashes, dots and underscores.",
+            );
+        }
         Ok(Self {
             host,
             port: i32::from(i.port),
@@ -433,6 +459,9 @@ impl Parsed {
             path,
             strip: i.strip.is_some(),
             internal,
+            resolver: i.resolver.clone(),
+            entrypoint: i.entrypoint.clone(),
+            middlewares,
         })
     }
 
@@ -463,7 +492,10 @@ impl Parsed {
         }
         let changed = sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"update domain set host = $1, port = $2, https = $3, "certificateType" = coalesce($4::"certificateType", "certificateType"),
-                 path = $5, "stripPath" = $6, "internalPath" = $7
+                 path = $5, "stripPath" = $6, "internalPath" = $7,
+                 "customCertResolver" = case when $10::text is null then "customCertResolver" else nullif($10, '') end,
+                 "customEntrypoint" = case when $11::text is null then "customEntrypoint" else nullif($11, '') end,
+                 middlewares = coalesce($12, middlewares)
                where "domainId" = $8 and "{kind}Id" = $9"#
         )))
         .bind(&self.host)
@@ -475,6 +507,9 @@ impl Parsed {
         .bind(&self.internal)
         .bind(domain)
         .bind(&s.id)
+        .bind(&self.resolver)
+        .bind(&self.entrypoint)
+        .bind(&self.middlewares)
         .execute(&mut **tx)
         .await?;
         Ok(changed.rows_affected())

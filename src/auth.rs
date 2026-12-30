@@ -468,7 +468,7 @@ pub async fn create_owner(app: &App, input: NewOwner) -> AppResult<String> {
         },
         limits: None,
     };
-    if crate::exec::has_machine() && std::env::var("OPENDEPLOY_LEAVE_MACHINE").is_err() {
+    if crate::setup::may_change_this_machine() {
         tokio::spawn(crate::setup::first_steps(app.clone(), owner));
     }
     Ok(user_id)
@@ -491,12 +491,6 @@ pub struct LoginInput {
     invitation: String,
 }
 
-#[derive(Deserialize)]
-pub struct LoginQuery {
-    #[serde(default)]
-    invitation: String,
-}
-
 /// Where to go after signing in.
 pub fn landing(invitation: &str) -> String {
     if is_docker_name(invitation) {
@@ -504,16 +498,6 @@ pub fn landing(invitation: &str) -> String {
     } else {
         "/".into()
     }
-}
-
-pub async fn login_form(
-    State(app): State<App>,
-    Query(q): Query<LoginQuery>,
-) -> AppResult<Response> {
-    if !has_owner(&app).await? {
-        return Ok(Redirect::to("/setup").into_response());
-    }
-    Ok(login_page(None, &q.invitation).into_response())
 }
 
 fn login_page(error: Option<&str>, invitation: &str) -> maud::Html {

@@ -256,15 +256,13 @@ fn code(status: StatusCode) -> (&'static str, i32) {
 /// The error object of tRPC, and the HTTP status that goes with it.
 fn failure(e: AppError, name: &str) -> (StatusCode, Value) {
     let status = e.status();
-    if status == StatusCode::NOT_FOUND {
-        tracing::debug!("{name}: not found");
-    }
     let (code, number) = code(status);
     let message = match e {
         AppError::NotFound => "This was not found.".into(),
         AppError::LoginRequired => "Sign in again.".into(),
         e => jobs::describe(e),
     };
+    tracing::debug!("{name} failed: {message}");
     let error = json!({
         "message": message,
         "code": number,

@@ -31,7 +31,7 @@ pub struct Limits {
     pub traefik_files: bool,
     pub api: bool,
     /// The role comes from the enterprise edition, whose rules are not known here.
-    unknown_role: bool,
+    pub unknown_role: bool,
 }
 
 /// The rights an admin can give to a member: form name, database column and text.

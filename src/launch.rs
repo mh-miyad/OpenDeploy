@@ -325,7 +325,7 @@ pub async fn create(
         }
         id => id.to_string(),
     };
-    let id = apps::insert(&app, &actor, name, &server, &environment, "git").await?;
+    let id = apps::insert(&app, &actor, (name, ""), &server, &environment, "git").await?;
     actor = crate::api::fresh(&app, actor).await?;
     let base = format!("/applications/{id}");
     // Once saved, keep retries on this application's page.
@@ -339,6 +339,7 @@ pub async fn create(
                     folder: place.folder,
                     trigger: "push".into(),
                     submodules: Some("yes".into()),
+                    tags: None,
                 };
                 git::choose(&app, &actor, "application", &id, choice).await?;
             }

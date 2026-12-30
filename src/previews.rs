@@ -156,8 +156,20 @@ fn variant(mut s: Service, p: &Preview) -> AppResult<Service> {
         endpoint.remove("Ports");
     }
     s.ports.clear();
-    s.mounts.retain(|m| m["type"] == "file");
+    let isolated = s.flag("previewIsolatedVolumes");
+    s.mounts
+        .retain(|m| m["type"] == "file" || (isolated && m["type"] == "volume"));
+    for m in &mut s.mounts {
+        if let Some(volume) = m["volumeName"].as_str().filter(|_| m["type"] == "volume") {
+            m["volumeName"] = own_volume(p, volume).into();
+        }
+    }
     Ok(s)
+}
+
+/// Previews get volumes of their own, so they never touch the data of the application.
+fn own_volume(p: &Preview, volume: &str) -> String {
+    format!("{}-{volume}", p.app_name)
 }
 
 pub async fn start_deploy(

@@ -124,7 +124,7 @@ const OPERATIONS: &[Operation] = &[
     post(
         "application.create",
         "/applications",
-        "name! environmentId! serverId description sourceType",
+        "name! environmentId! appName serverId description sourceType",
         "Create an application. sourceType is docker or git",
     ),
     get(
@@ -142,7 +142,7 @@ const OPERATIONS: &[Operation] = &[
     post(
         "application.update",
         "/applications/{id}/env",
-        "applicationId! name description icon dockerImage env autoDeploy watchPaths replicas memoryLimit memoryReservation cpuLimit cpuReservation command args networkIds detachDokployNetwork sourceType cleanCache createEnvFile enableSubmodules registryId buildServerId rollbackRegistryId isPreviewDeploymentsActive previewRequireCollaboratorPermissions previewWildcard previewPort previewPath previewHttps previewCertificateType previewLimit previewLabels previewEnv previewBuildArgs previewBuildSecrets healthCheckSwarm restartPolicySwarm stopGracePeriodSwarm updateConfigSwarm rollbackConfigSwarm modeSwarm placementSwarm endpointSpecSwarm networkSwarm labelsSwarm ulimitsSwarm",
+        "applicationId! name description icon dockerImage env autoDeploy watchPaths replicas memoryLimit memoryReservation cpuLimit cpuReservation command args networkIds detachDokployNetwork sourceType cleanCache createEnvFile enableSubmodules registryId buildServerId rollbackRegistryId isPreviewDeploymentsActive previewRequireCollaboratorPermissions previewWildcard previewPort previewPath previewHttps previewCertificateType previewLimit previewLabels previewEnv previewBuildArgs previewBuildSecrets healthCheckSwarm restartPolicySwarm stopGracePeriodSwarm updateConfigSwarm rollbackConfigSwarm modeSwarm placementSwarm endpointSpecSwarm networkSwarm labelsSwarm ulimitsSwarm shmSize logDriverSwarm previewCustomCertResolver previewIsolatedVolumes rollbackActive",
         "Change an application",
     ),
     post(
@@ -214,7 +214,7 @@ const OPERATIONS: &[Operation] = &[
     post(
         "compose.create",
         "/compose",
-        "name! environmentId! serverId description composeType composeFile sourceType",
+        "name! environmentId! appName serverId description composeType composeFile sourceType",
         "Create a Compose service. sourceType is raw or git",
     ),
     get(
@@ -232,7 +232,7 @@ const OPERATIONS: &[Operation] = &[
     post(
         "compose.update",
         "/compose/{id}/env",
-        "composeId! name description icon env autoDeploy watchPaths sourceType composeFile composePath customGitUrl customGitBranch customGitSSHKeyId enableSubmodules command suffix randomize isolatedDeployment isolatedDeploymentsVolume createEnvFile pullImages triggerType githubId owner repository branch gitlabId gitlabOwner gitlabRepository gitlabBranch gitlabProjectId gitlabPathNamespace giteaId giteaOwner giteaRepository giteaBranch bitbucketId bitbucketOwner bitbucketRepository bitbucketRepositorySlug bitbucketBranch",
+        "composeId! name description icon env autoDeploy watchPaths sourceType composeFile composePath customGitUrl customGitBranch customGitSSHKeyId enableSubmodules command suffix randomize isolatedDeployment isolatedDeploymentsVolume createEnvFile pullImages triggerType githubId owner repository branch gitlabId gitlabOwner gitlabRepository gitlabBranch gitlabProjectId gitlabPathNamespace giteaId giteaOwner giteaRepository giteaBranch bitbucketId bitbucketOwner bitbucketRepository bitbucketRepositorySlug bitbucketBranch triggerTags serviceNetworks",
         "Change a Compose service",
     ),
     post(
@@ -244,13 +244,13 @@ const OPERATIONS: &[Operation] = &[
     post(
         "compose.deploy",
         "/compose/{id}/deploy",
-        "composeId! title",
+        "composeId! title freshVolumes",
         "Deploy",
     ),
     post(
         "compose.redeploy",
         "/compose/{id}/deploy",
-        "composeId! title",
+        "composeId! title freshVolumes",
         "The same as deploy",
     ),
     post(
@@ -275,7 +275,7 @@ const OPERATIONS: &[Operation] = &[
     post(
         "DB.create",
         "/databases",
-        "name! environmentId! serverId description dockerImage databaseName databaseUser databasePassword databaseRootPassword replicaSets sqldPrimaryUrl enableNamespaces",
+        "name! environmentId! appName serverId description dockerImage databaseName databaseUser databasePassword databaseRootPassword replicaSets sqldPrimaryUrl enableNamespaces",
         "Create and deploy a database. Passwords are generated when missing",
     ),
     get(
@@ -348,8 +348,8 @@ const OPERATIONS: &[Operation] = &[
     post(
         "domain.create",
         "",
-        "host! applicationId composeId serviceName port https certificateType path internalPath stripPath",
-        "Add a domain. certificateType is letsencrypt or none",
+        "host! applicationId composeId serviceName port https certificateType customCertResolver customEntrypoint middlewares path internalPath stripPath",
+        "Add a domain. certificateType is letsencrypt, none or custom",
     ),
     post("domain.delete", "", "domainId!", "Delete a domain"),
     get(
@@ -414,8 +414,35 @@ fn operations() -> impl Iterator<Item = &'static Operation> {
 }
 
 /// OpenAPI cannot say more about most fields than their names, so any value is allowed.
+const KINDS: [&str; 6] = ["postgres", "mysql", "mariadb", "mongo", "redis", "libsql"];
+
+/// The public name and description of every operation.
+pub fn names() -> Vec<(String, &'static str)> {
+    operations()
+        .flat_map(|o| {
+            let kinds: &[&str] = match o.name.starts_with("DB.") {
+                true => &KINDS,
+                false => &["DB"],
+            };
+            kinds
+                .iter()
+                .map(|kind| (o.name.replacen("DB.", &format!("{kind}."), 1), o.text))
+        })
+        .collect()
+}
+
+/// Whether an operation only reads, what it does, and its fields with whether each is required.
+pub fn describe(name: &str) -> Option<(bool, &'static str, Vec<(String, bool)>)> {
+    let (operation, table) = find(name)?;
+    let fields = operation.fields.split_whitespace().map(|f| {
+        let plain = f.trim_end_matches('!');
+        (plain.replacen("DBId", &format!("{table}Id"), 1), f.ends_with('!'))
+    });
+    Some((operation.reads, operation.text, fields.collect()))
+}
+
 pub fn document() -> Value {
-    let kinds = ["postgres", "mysql", "mariadb", "mongo", "redis", "libsql"];
+    let kinds = KINDS;
     let mut paths = Map::new();
     for o in operations() {
         let kinds: &[&str] = match o.name.starts_with("DB.") {
@@ -934,6 +961,10 @@ async fn run(
             let title = Some(title.trim())
                 .filter(|t| !t.is_empty())
                 .map(|t| t.chars().take(200).collect::<String>());
+            if i.flag("freshVolumes") {
+                let url = compose::deploy_afresh(&app, &actor, &id, title.as_deref()).await?;
+                return Ok(job(Some(url)));
+            }
             Ok(job(webhook::deploy(
                 &app,
                 actor,
@@ -1211,21 +1242,21 @@ async fn create(app: App, actor: Actor, table: &'static str, i: Input) -> AppRes
     let id = match table {
         "application" => {
             let input = form(json!({
-                "name": name, "server": server, "environment": environment, "source": or("sourceType", "docker"),
+                "name": name, "app_name": i.text("appName"), "server": server, "environment": environment, "source": or("sourceType", "docker"),
             }))?;
             last_part(&apps::create(state, actor.clone(), input).await?)
         }
         "compose" => {
             let source = or("sourceType", "raw");
             let input = form(json!({
-                "name": name, "server": server, "environment": environment, "source": source,
+                "name": name, "app_name": i.text("appName"), "server": server, "environment": environment, "source": source,
                 "kind": or("composeType", "docker-compose"),
             }))?;
             last_part(&compose::create(state, actor.clone(), input).await?)
         }
         _ => {
             let input = form(json!({
-                "kind": table, "name": name, "server": server, "environment": environment, "image": i.text("dockerImage"),
+                "kind": table, "name": name, "app_name": i.text("appName"), "server": server, "environment": environment, "image": i.text("dockerImage"),
                 "db_name": or("databaseName", "app"), "user": or("databaseUser", "app"),
                 "password": i.text("databasePassword"), "root_password": i.text("databaseRootPassword"),
                 "replica_set": i.checked("replicaSets"), "primary": i.text("sqldPrimaryUrl"), "namespaces": i.checked("enableNamespaces"),
@@ -1411,11 +1442,13 @@ async fn add_domain(app: App, actor: Actor, i: Input) -> AppResult<Value> {
         (false, _) => "off",
         (true, "letsencrypt") => "letsencrypt",
         (true, "" | "none") => "own",
-        _ => return bad("certificateType must be letsencrypt or none."),
+        (true, "custom") => "custom",
+        _ => return bad("certificateType must be letsencrypt, none or custom."),
     };
     let input = form(json!({
         "service": i.text("serviceName"), "host": i.text("host"), "port": i.number("port", 3000)?, "https": https,
         "path": i.text("path"), "internal": i.text("internalPath"), "strip": i.checked("stripPath"),
+        "resolver": i.text("customCertResolver"), "entrypoint": i.text("customEntrypoint"), "middlewares": i.lines("middlewares"),
     }))?;
     let (application, compose) = (i.text("applicationId"), i.text("composeId"));
     let (table, id) = match (application.is_empty(), compose.is_empty()) {

@@ -17,6 +17,11 @@ pub fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+/// `own` is the name somebody chose for the containers. It gets a random ending like all others.
+pub fn app_name_of(name: &str, own: &str) -> String {
+    app_name(if own.trim().is_empty() { name } else { own })
+}
+
 pub fn app_name(name: &str) -> String {
     let slug: String = name
         .to_lowercase()

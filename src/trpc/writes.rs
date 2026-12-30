@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use super::shape::SERVICES;
 use crate::access::Actor;
 use crate::error::{AppError, AppResult, bad};
-use crate::{App, auth, two_factor};
+use crate::{App, auth, dokploy, mcp, self_backup, two_factor};
 
 pub enum Outcome {
     Done(Value),
@@ -51,6 +51,14 @@ pub async fn run(
                 .await?;
             json!({"success": true})
         }
+        ("mcp", "updateSettings") => {
+            self_backup::owner_only(actor)?;
+            mcp::turn(app, input.get("enabled") == Some(&true.into())).await?;
+            true.into()
+        }
+        ("dokploy", "takeOver") => dokploy::take_over(app, actor).await?,
+        ("dokploy", "start") => dokploy::start(app, actor).await?,
+        ("dokploy", "remove") => dokploy::remove(app, actor).await?,
         ("project", "completeOnboarding" | "saveOnboardingStep") => json!({"success": true}),
         _ => {
             clean(area, &mut input);

@@ -6,7 +6,7 @@ use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use include_dir::{Dir, include_dir};
 
-static DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/web-next/dist");
+static DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
 
 /// Addresses of the interface. Those that end with a slash also stand for everything below them.
 const PAGES: &[&str] = &[
