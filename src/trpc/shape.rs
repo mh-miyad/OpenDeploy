@@ -121,7 +121,7 @@ pub static DESTINATION: Table = Table {
 };
 /// The same for the page where storage is set up.
 pub static STORAGE: Table = Table {
-    hidden: &["encryptionKey"],
+    encrypted: &["encryptionKey"],
     masked: &["secretAccessKey"],
     ..table("destination", "destinationId", NEWEST)
 };
@@ -412,7 +412,10 @@ mod tests {
         for time in ["2026-01-02T03:04:05Z", "2026-01-02T03:04:05+00:00", ""] {
             assert_eq!(with_zone("createdAt", time.into()), time);
         }
-        assert_eq!(with_zone("name", "2026-01-02T03:04:05".into()), "2026-01-02T03:04:05");
+        assert_eq!(
+            with_zone("name", "2026-01-02T03:04:05".into()),
+            "2026-01-02T03:04:05"
+        );
     }
 
     #[test]

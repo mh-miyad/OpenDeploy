@@ -39,7 +39,7 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "registry.testRegistry",
         "/registries",
-        "username! password! registryUrl serverId",
+        "username! password! registryUrl serverId registryName registryType imagePrefix",
         "Try to sign in to a registry without saving it",
     ),
     post(
@@ -306,7 +306,7 @@ pub const OPERATIONS: &[Operation] = &[
         "mounts.allNamedByApplicationId",
         "/applications/{id}",
         "applicationId!",
-        "Volumes that a running application uses",
+        "Volumes of an application",
     ),
 ];
 
@@ -324,7 +324,7 @@ async fn deployments(app: &App, actor: &Actor, filter: &str, id: &str) -> AppRes
              left join svc on svc.id = coalesce(d."applicationId", d."composeId", p."applicationId",
                b."composeId", b."postgresId", b."mysqlId", b."mariadbId", b."mongoId", b."libsqlId",
                v."applicationId", v."composeId", v."postgresId", v."mysqlId", v."mariadbId", v."mongoId", v."redisId", v."libsqlId",
-               s."applicationId", s."composeId")
+               s."applicationId", s."composeId", s."postgresId", s."mysqlId", s."mariadbId", s."mongoId", s."redisId", s."libsqlId")
              where case when svc.id is null then $2::text[] is null and coalesce(s."organizationId", m."organizationId") = $1
                         else svc."organizationId" = $1 and ($2::text[] is null or svc.id = any($2)) end
                and ({filter}) and $3::text is not null
@@ -588,7 +588,10 @@ pub async fn run(
         "mounts.allNamedByApplicationId" => {
             let s = swarm::load(&app, &actor, "application", &id).await?;
             let mounts = s.mounts.iter().filter(|m| m["type"] == "volume");
-            mounts.cloned().collect()
+            // The keys are those of Docker, as for the volumes of a Compose service.
+            mounts
+                .map(|m| json!({"Type": "volume", "Name": m["volumeName"], "Destination": m["mountPath"]}))
+                .collect()
         }
         _ => return Err(AppError::NotFound),
     })

@@ -296,7 +296,11 @@ pub async fn choose(
         row["enableSubmodules"] = i.flag("enableSubmodules").into();
     }
     if table == "application" {
-        row["azureDevopsBuildPath"] = if folder.is_empty() { "/".into() } else { folder.into() };
+        row["azureDevopsBuildPath"] = if folder.is_empty() {
+            "/".into()
+        } else {
+            folder.into()
+        };
     } else if !folder.is_empty() {
         row["composePath"] = folder.into();
     }

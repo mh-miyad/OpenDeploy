@@ -4,9 +4,9 @@
 use serde_json::{Value, json};
 use sqlx::Row;
 
+use crate::App;
 use crate::access::Actor;
 use crate::error::{AppError, AppResult, bad};
-use crate::App;
 
 pub const TWO_FACTOR_REQUIRED: &str = "TWO_FACTOR_REQUIRED";
 pub const PASSKEY_REQUIRED: &str = "PASSKEY_REQUIRED";
@@ -62,7 +62,12 @@ async fn requirement(app: &App, org: &str) -> AppResult<String> {
 }
 
 /// Why `user` may not use `org` with this session; an empty token stands for an API key.
-pub async fn block(app: &App, user: &str, org: &str, token: &str) -> AppResult<Option<&'static str>> {
+pub async fn block(
+    app: &App,
+    user: &str,
+    org: &str,
+    token: &str,
+) -> AppResult<Option<&'static str>> {
     let wanted = requirement(app, org).await?;
     if wanted == "none" {
         return Ok(None);
@@ -117,7 +122,12 @@ pub async fn can_change_factors(app: &App, actor: &Actor) -> AppResult<bool> {
         .await?
         .is_empty();
     let f = facts(app, &actor.id, &actor.token).await?;
-    Ok(may_change(required, f.method.as_deref(), f.two_factor, f.passkey))
+    Ok(may_change(
+        required,
+        f.method.as_deref(),
+        f.two_factor,
+        f.passkey,
+    ))
 }
 
 async fn organizations_requiring(app: &App, user: &str, wanted: &str) -> AppResult<Vec<Value>> {
@@ -243,11 +253,23 @@ mod tests {
                 decide("two_factor", &facts(false, true, None, by_key)),
                 Some(TWO_FACTOR_REQUIRED)
             );
-            assert_eq!(decide("two_factor", &facts(true, false, None, by_key)), None);
+            assert_eq!(
+                decide("two_factor", &facts(true, false, None, by_key)),
+                None
+            );
         }
-        assert_eq!(decide("passkey", &facts(true, true, Some("password_2fa"), false)), Some(PASSKEY_REQUIRED));
-        assert_eq!(decide("passkey", &facts(false, true, Some("passkey"), false)), None);
-        assert_eq!(decide("passkey", &facts(true, false, None, true)), Some(PASSKEY_REQUIRED));
+        assert_eq!(
+            decide("passkey", &facts(true, true, Some("password_2fa"), false)),
+            Some(PASSKEY_REQUIRED)
+        );
+        assert_eq!(
+            decide("passkey", &facts(false, true, Some("passkey"), false)),
+            None
+        );
+        assert_eq!(
+            decide("passkey", &facts(true, false, None, true)),
+            Some(PASSKEY_REQUIRED)
+        );
         assert_eq!(decide("passkey", &facts(false, true, None, true)), None);
     }
 
@@ -264,7 +286,11 @@ mod tests {
     fn a_blocked_member_reaches_only_the_way_out() {
         assert!(open_while_blocked("user.signInRequirementStatus"));
         assert!(open_while_blocked("sensitiveAction.verifyPassword"));
-        for name in ["project.all", "user.createApiKey", "organization.updateSignInRequirement"] {
+        for name in [
+            "project.all",
+            "user.createApiKey",
+            "organization.updateSignInRequirement",
+        ] {
             assert!(!open_while_blocked(name), "{name}");
         }
     }

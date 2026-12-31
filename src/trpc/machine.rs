@@ -54,7 +54,11 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             containers(&target, &app_name(i)?, labels, "").await?
         }
         "docker.getServiceContainersByAppName" | "docker.getStackContainersByAppName" => {
-            let kind = if name.contains("Stack") { "stack" } else { "service" };
+            let kind = if name.contains("Stack") {
+                "stack"
+            } else {
+                "service"
+            };
             let target = of_service(app, actor, i).await?;
             let rows = lines(
                 &target,
@@ -87,7 +91,9 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             let rows = public(app, actor, name, i, &["serverId"]).await?;
             list(&rows, |r| {
                 let is = |key: &str| r[key] == true || r[key] == "true";
-                let uses = r["UsageCount"].as_u64().unwrap_or_else(|| text(&r["UsageCount"]).parse().unwrap_or(0));
+                let uses = r["UsageCount"]
+                    .as_u64()
+                    .unwrap_or_else(|| text(&r["UsageCount"]).parse().unwrap_or(0));
                 json!({
                     "id": r["ID"], "type": r["CacheType"], "description": r["Description"],
                     "size": r["Size"], "sizeBytes": bytes(text(&r["Size"])).round() as u64,
@@ -117,16 +123,19 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             let (_, target) = servers::open(app, actor, &server).await?;
             networks::differences(app, &target, &actor.org_id, &server).await?
         }
-        "settings.readDirectories" => {
-            tree(&names(&public(app, actor, name, i, &["serverId"]).await?), web_files::ROOT)
-        }
+        "settings.readDirectories" => tree(
+            &names(&public(app, actor, name, i, &["serverId"]).await?),
+            web_files::ROOT,
+        ),
         "settings.checkGPUStatus" => {
             let gpu = public(app, actor, name, i, &["serverId"]).await?;
             graphics(&gpu)
         }
         "settings.getTraefikOverview" => {
             let mut all = public(app, actor, name, i, &["serverId"]).await?;
-            let version = text(&all["image"]).rsplit_once(":v").map(|(_, v)| v.to_string());
+            let version = text(&all["image"])
+                .rsplit_once(":v")
+                .map(|(_, v)| v.to_string());
             all["currentVersion"] = version.into();
             all["isUpdating"] = false.into();
             all["lastUpdateError"] = Value::Null;
@@ -152,7 +161,14 @@ pub async fn public(
         .filter(|f| i.has(f))
         .map(|f| (f.to_string(), i.object(f)))
         .collect();
-    api::call(app.clone(), actor.clone(), name, Input::new(fields), Some(true)).await
+    api::call(
+        app.clone(),
+        actor.clone(),
+        name,
+        Input::new(fields),
+        Some(true),
+    )
+    .await
 }
 
 fn own_server(i: &Input) -> Value {
@@ -231,7 +247,12 @@ docker ps {all} --filter {exact} {LINE}"#
     .await?;
     let mut rows = rows.as_array().cloned().unwrap_or_default();
     rows.sort_by(|a, b| {
-        let key = |r: &Value| (text(&r["CreatedAt"]).to_string(), text(&r["ID"]).to_string());
+        let key = |r: &Value| {
+            (
+                text(&r["CreatedAt"]).to_string(),
+                text(&r["ID"]).to_string(),
+            )
+        };
         key(b).cmp(&key(a))
     });
     rows.dedup_by(|a, b| a["ID"] == b["ID"]);
@@ -297,7 +318,9 @@ fn tree(paths: &[String], root: &str) -> Value {
     for path in paths {
         match path.split_once('/') {
             Some((folder, rest)) => folders.entry(folder).or_default().push(rest.into()),
-            None => files.push(json!({"id": format!("{root}/{path}"), "name": path, "type": "file"})),
+            None => {
+                files.push(json!({"id": format!("{root}/{path}"), "name": path, "type": "file"}))
+            }
         }
     }
     let folders = folders.into_iter().map(|(name, inside)| {
@@ -309,7 +332,11 @@ fn tree(paths: &[String], root: &str) -> Value {
 
 fn graphics(gpu: &Value) -> Value {
     let cards = names(&gpu["cards"]);
-    let mut first = cards.first().map(|c| c.split(',').map(str::trim)).into_iter().flatten();
+    let mut first = cards
+        .first()
+        .map(|c| c.split(',').map(str::trim))
+        .into_iter()
+        .flatten();
     let (model, memory, driver) = (first.next(), first.next(), first.next());
     let cuda = Some(text(&gpu["cudaVersion"])).filter(|c| !c.is_empty());
     let shared = gpu["sharedWithServices"].as_i64().unwrap_or(0);
@@ -342,7 +369,9 @@ async fn health(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
         "memoryReservedBytes": memory, "cpuReservedNanoCpus": cpus,
         "appCount": applications, "unsupportedComposeCount": compose,
     });
-    all["checkedAt"] = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true).into();
+    all["checkedAt"] = now
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        .into();
     all["daemonLogsWindow"] =
         json!({"fromEpoch": now.timestamp() - hours * 3600, "toEpoch": now.timestamp()});
     Ok(all)
@@ -373,7 +402,9 @@ async fn request_log(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResu
     if name == "settings.readStats" {
         let mut hours: BTreeMap<String, u32> = BTreeMap::new();
         for (at, _) in &entries {
-            *hours.entry(at.format("%Y-%m-%dT%H:00:00Z").to_string()).or_default() += 1;
+            *hours
+                .entry(at.format("%Y-%m-%dT%H:00:00Z").to_string())
+                .or_default() += 1;
         }
         return Ok(hours
             .into_iter()
@@ -386,7 +417,9 @@ async fn request_log(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResu
             && has_status(&status, e["DownstreamStatus"].as_u64().unwrap_or(0))
     });
     let sort = i.object("sort");
-    let column = Some(text(&sort["id"])).filter(|c| !c.is_empty()).unwrap_or("time");
+    let column = Some(text(&sort["id"]))
+        .filter(|c| !c.is_empty())
+        .unwrap_or("time");
     match column {
         "time" | "StartUTC" => entries.sort_by_key(|(at, _)| *at),
         column => entries.sort_by(|(_, a), (_, b)| {
@@ -404,7 +437,12 @@ async fn request_log(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResu
     let size = page["pageSize"].as_u64().unwrap_or(100).clamp(1, 1000) as usize;
     let skip = page["pageIndex"].as_u64().unwrap_or(0) as usize * size;
     let total = entries.len();
-    let data: Vec<Value> = entries.into_iter().skip(skip).take(size).map(|(_, e)| e).collect();
+    let data: Vec<Value> = entries
+        .into_iter()
+        .skip(skip)
+        .take(size)
+        .map(|(_, e)| e)
+        .collect();
     Ok(json!({"data": data, "totalCount": total}))
 }
 
@@ -419,8 +457,16 @@ async fn web_server(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
         return Ok(super::shape::pick(&row, &["remoteServersOnly"]));
     }
     let keys = [
-        "id", "serverIp", "host", "https", "certificateType", "letsEncryptEmail", "enableDockerCleanup",
-        "logCleanupCron", "remoteServersOnly", "buildsConcurrency",
+        "id",
+        "serverIp",
+        "host",
+        "https",
+        "certificateType",
+        "letsEncryptEmail",
+        "enableDockerCleanup",
+        "logCleanupCron",
+        "remoteServersOnly",
+        "buildsConcurrency",
     ];
     let mut all = super::shape::pick(&row, &keys);
     for (key, column) in [("createdAt", "created_at"), ("updatedAt", "updated_at")] {
@@ -453,7 +499,15 @@ pub async fn import_networks(app: &App, actor: &Actor, i: &Input) -> AppResult<V
         let mut input = Map::new();
         input.insert("serverId".into(), i.object("serverId"));
         input.insert("names".into(), json!([name]));
-        match api::call(app.clone(), actor.clone(), "network.import", Input::new(input), None).await {
+        match api::call(
+            app.clone(),
+            actor.clone(),
+            "network.import",
+            Input::new(input),
+            None,
+        )
+        .await
+        {
             Ok(_) => imported.push(name),
             Err(e @ (AppError::Forbidden(_) | AppError::LoginRequired | AppError::NotFound)) => {
                 return Err(e);
@@ -493,9 +547,17 @@ mod tests {
     #[test]
     fn graphics_cards_are_described() {
         let none = graphics(&json!({"cards": [], "cudaVersion": "", "sharedWithServices": 0}));
-        assert_eq!((&none["availableGPUs"], &none["driverInstalled"]), (&json!(0), &json!(false)));
-        let one = graphics(&json!({"cards": ["Tesla T4, 15360 MiB, 535.1"], "cudaVersion": "12.2", "sharedWithServices": 1}));
-        assert_eq!((&one["gpuModel"], &one["driverVersion"]), (&json!("Tesla T4"), &json!("535.1")));
+        assert_eq!(
+            (&none["availableGPUs"], &none["driverInstalled"]),
+            (&json!(0), &json!(false))
+        );
+        let one = graphics(
+            &json!({"cards": ["Tesla T4, 15360 MiB, 535.1"], "cudaVersion": "12.2", "sharedWithServices": 1}),
+        );
+        assert_eq!(
+            (&one["gpuModel"], &one["driverVersion"]),
+            (&json!("Tesla T4"), &json!("535.1"))
+        );
         assert_eq!(one["swarmEnabled"], true);
     }
 

@@ -254,7 +254,8 @@ pub async fn answer_challenge(app: &App, headers: &HeaderMap, code: &str) -> App
     };
     let error = match check(app, &user, code).await? {
         Check::Good if app.two_factor.finish(&token) => {
-            let response = auth::start_session_by(app, headers, &user, &next, Some("password_2fa")).await?;
+            let response =
+                auth::start_session_by(app, headers, &user, &next, Some("password_2fa")).await?;
             return Ok(Answer::SignedIn(response));
         }
         Check::Good => return Ok(Answer::StartAgain),

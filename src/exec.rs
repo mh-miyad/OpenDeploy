@@ -12,6 +12,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use crate::error::{AppError, AppResult};
+use crate::explain;
 use crate::jobs::{Job, stopped};
 use crate::util::quote;
 
@@ -60,11 +61,15 @@ impl Output {
         } else {
             self.stderr
         };
-        Err(AppError::Remote(format!(
+        let failed = format!(
             "The command failed (exit code {}).\n{}",
             self.code,
             detail.trim()
-        )))
+        );
+        Err(AppError::Remote(match explain::cause(&detail) {
+            Some(cause) => format!("{cause}\n\n{failed}"),
+            None => failed,
+        }))
     }
 }
 
@@ -157,7 +162,10 @@ impl Target {
         let script = format!("exec env {JOB_MARK}={} sh -c {}", job.id, quote(script));
         let out = self.run(&as_root(&script), stdin, Some(job), LONG).await?;
         if out.code != 0 {
-            return Err(AppError::Remote(format!("exit code {}", out.code)));
+            return Err(AppError::Remote(format!(
+                "The last command stopped with exit code {}. The lines above say why.",
+                out.code
+            )));
         }
         Ok(())
     }
@@ -688,5 +696,9 @@ impl Remote {
 }
 
 fn ssh_error(e: russh::Error) -> AppError {
-    AppError::Remote(format!("SSH error: {e}"))
+    let text = e.to_string();
+    AppError::Remote(match explain::cause(&text) {
+        Some(cause) => format!("{cause}\n\nSSH answered: {text}"),
+        None => format!("The SSH connection failed: {text}"),
+    })
 }

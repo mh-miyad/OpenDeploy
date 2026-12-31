@@ -283,30 +283,30 @@ pub async fn ask_new(
     headers: &HeaderMap,
     name: &str,
 ) -> AppResult<Response> {
-        let name = clean_name(name)?;
-        let known: Vec<String> =
-            sqlx::query_scalar("select credential_id from passkey where user_id = $1")
-                .bind(&actor.id)
-                .fetch_all(&app.pool)
-                .await?;
-        let adding = Some((actor.id.clone(), name.into()));
-        let (token, challenge) = app.passkeys.add(adding)?;
-        let known: Vec<Value> = known
-            .iter()
-            .map(|id| json!({"type": "public-key", "id": id}))
-            .collect();
-        let kinds = [-7, -8, -257].map(|alg| json!({"type": "public-key", "alg": alg}));
-        let options = json!({
-            "challenge": challenge,
-            "rp": {"id": site(headers)?, "name": "OpenDeploy"},
-            "user": {"id": BASE64URL_NOPAD.encode(actor.id.as_bytes()), "name": actor.email, "displayName": actor.email},
-            "pubKeyCredParams": kinds,
-            "timeout": SECONDS * 1000,
-            "excludeCredentials": known,
-            "authenticatorSelection": {"residentKey": "required", "requireResidentKey": true, "userVerification": "preferred"},
-            "attestation": "none",
-        });
-        Ok(ask(headers, &token, options))
+    let name = clean_name(name)?;
+    let known: Vec<String> =
+        sqlx::query_scalar("select credential_id from passkey where user_id = $1")
+            .bind(&actor.id)
+            .fetch_all(&app.pool)
+            .await?;
+    let adding = Some((actor.id.clone(), name.into()));
+    let (token, challenge) = app.passkeys.add(adding)?;
+    let known: Vec<Value> = known
+        .iter()
+        .map(|id| json!({"type": "public-key", "id": id}))
+        .collect();
+    let kinds = [-7, -8, -257].map(|alg| json!({"type": "public-key", "alg": alg}));
+    let options = json!({
+        "challenge": challenge,
+        "rp": {"id": site(headers)?, "name": "OpenDeploy"},
+        "user": {"id": BASE64URL_NOPAD.encode(actor.id.as_bytes()), "name": actor.email, "displayName": actor.email},
+        "pubKeyCredParams": kinds,
+        "timeout": SECONDS * 1000,
+        "excludeCredentials": known,
+        "authenticatorSelection": {"residentKey": "required", "requireResidentKey": true, "userVerification": "preferred"},
+        "attestation": "none",
+    });
+    Ok(ask(headers, &token, options))
 }
 
 fn decode(text: &str) -> AppResult<Vec<u8>> {
@@ -490,7 +490,8 @@ pub async fn login(
                 two_factor::challenge(&app, &headers, user, next),
             )
         } else {
-            let response = auth::start_session_by(&app, &headers, &user, &next, Some("passkey")).await?;
+            let response =
+                auth::start_session_by(&app, &headers, &user, &next, Some("passkey")).await?;
             (next, response)
         };
         // A redirect would be followed by the script and not by the page.

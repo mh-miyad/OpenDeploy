@@ -13,6 +13,7 @@ use tokio::sync::Notify;
 use crate::access::Actor;
 use crate::error::{AppError, AppResult, bad};
 use crate::exec::Target;
+use crate::explain;
 use crate::util::random;
 use crate::{App, ai, ui};
 
@@ -186,12 +187,16 @@ where
         let status = match result {
             Ok(Ok(())) => "done",
             Ok(Err(e)) => {
+                let cause = explain::cause_in_log(&job.state.lock().unwrap().output);
                 job.line(&format!("\nFailed: {}", describe(e)));
+                if let Some(cause) = cause {
+                    job.line(&format!("This probably means: {cause}"));
+                }
                 "error"
             }
             Err(e) => {
                 tracing::error!("job {job_id} panicked: {e}");
-                job.line("\nFailed: internal error");
+                job.line("\nFailed because of a fault in OpenDeploy. The details are in its log: journalctl -u opendeploy");
                 "error"
             }
         };
@@ -237,9 +242,11 @@ pub fn reason(e: &AppError) -> String {
     match e {
         AppError::BadRequest(m) | AppError::Remote(m) => m.clone(),
         AppError::Forbidden(m) => m.to_string(),
-        AppError::NotFound => "not found".into(),
-        AppError::LoginRequired => "login required".into(),
-        AppError::Internal(_) => "internal error, see the server log".into(),
+        AppError::NotFound => "This does not exist any more, or you have no access to it.".into(),
+        AppError::LoginRequired => "Sign in again.".into(),
+        AppError::Internal(_) => {
+            "Something went wrong inside OpenDeploy. The details are in its log: journalctl -u opendeploy".into()
+        },
     }
 }
 
@@ -299,7 +306,7 @@ pub(crate) const VISIBLE: &str = r#"($2::text[] is null or j.user_email = $3 or 
     where d."logPath" = 'job:' || j.id and coalesce(d."applicationId", d."composeId", p."applicationId",
       b."composeId", b."postgresId", b."mysqlId", b."mariadbId", b."mongoId", b."libsqlId",
       v."applicationId", v."composeId", v."postgresId", v."mysqlId", v."mariadbId", v."mongoId", v."redisId", v."libsqlId",
-      s."applicationId", s."composeId") = any($2)))"#;
+      s."applicationId", s."composeId", s."postgresId", s."mysqlId", s."mariadbId", s."mongoId", s."redisId", s."libsqlId") = any($2)))"#;
 
 pub async fn load(app: &App, actor: &Actor, id: &str) -> AppResult<Snapshot> {
     if !actor.is_admin() {

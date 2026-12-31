@@ -23,7 +23,7 @@ pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
            select s."scheduleId", s.name, s."cronExpression", coalesce(s.timezone, ''), s.enabled,
                   coalesce(svc.name || coalesce(' / ' || s."serviceName", ''), r.name, 'This server'),
                   coalesce((select status::text from deployment d where d."scheduleId" = s."scheduleId" order by d."createdAt" desc limit 1), '')
-           from schedule s left join svc on svc.id = coalesce(s."applicationId", s."composeId")
+           from schedule s left join svc on svc.id = coalesce(s."applicationId", s."composeId", s."postgresId", s."mysqlId", s."mariadbId", s."mongoId", s."redisId", s."libsqlId")
            left join server r on r."serverId" = s."serverId"
            where coalesce(svc."organizationId", r."organizationId", s."organizationId") = $1 and ($2::text[] is null or svc.id = any($2)) order by s.name"#
     )))
@@ -125,12 +125,19 @@ pub async fn create(
     let (kind, column) = match kind {
         "application" => (kind, "applicationId"),
         "compose" => (kind, "composeId"),
+        "postgres" => (kind, "postgresId"),
+        "mysql" => (kind, "mysqlId"),
+        "mariadb" => (kind, "mariadbId"),
+        "mongo" => (kind, "mongoId"),
+        "redis" => (kind, "redisId"),
+        "libsql" => (kind, "libsqlId"),
         "server" if target == "local" => ("dokploy-server", "organizationId"),
         "server" => (kind, "serverId"),
         _ => return bad("Choose where to run the commands."),
     };
+    let on_server = matches!(kind, "server" | "dokploy-server");
     let owner = match kind {
-        "application" | "compose" => {
+        _ if !on_server => {
             let service = swarm::load(&app, &actor, runs::table(kind)?, target).await?;
             servers::open(&app, &actor, service.server_id()).await?;
             target
@@ -145,7 +152,6 @@ pub async fn create(
             }
         }
     };
-    let on_server = !matches!(kind, "application" | "compose");
     let id = random(21);
     sqlx::query(AssertSqlSafe(format!(
         r#"insert into schedule ("scheduleId", name, "cronExpression", timezone, "appName", "serviceName", "shellType", "scheduleType",
@@ -187,7 +193,7 @@ pub async fn load(app: &App, actor: &Actor, id: &str) -> AppResult<Plan> {
             .await?;
     let text = |key: &str| row[key].as_str().unwrap_or("");
     let kind = text("scheduleType");
-    if matches!(kind, "application" | "compose") {
+    if !matches!(kind, "server" | "dokploy-server") {
         let (table, owner) = runs::owner(&row)?;
         let service = swarm::load(app, actor, table, &owner).await?;
         let part = text("serviceName");

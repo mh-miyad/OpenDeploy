@@ -19,7 +19,7 @@ use crate::storage::{self, Storage, download, folder_of, is_key, retention};
 use crate::swarm::{self, Service};
 use crate::util::{app_name, is_docker_name, quote, random};
 use crate::volumes::{self, GUARD, Runner, TAR_IMAGE};
-use crate::{App, servers, ui};
+use crate::{App, self_backup, servers, ui};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Engine {
@@ -220,7 +220,7 @@ fn backup_script(row: &Value, source: &Source, storage: &Storage) -> AppResult<S
     if !is_key(&format!("{folder}{name}")) {
         return bad("The folder or file name of this backup is not valid.");
     }
-    let file = quote(&storage.path(&format!("{folder}{name}")));
+    let file = quote(&storage.new_file(&format!("{folder}{name}")));
     let (prepare, dump) = match source.engine {
         Engine::Libsql => (libsql_dump(), "cat \"$work/raw\"".into()),
         engine => {
@@ -500,22 +500,10 @@ pub async fn create(
     if compose && parsed == Engine::Libsql {
         return bad("For libSQL inside a Compose service, back up its volume.");
     }
-    let mut metadata = None;
-    if compose {
-        if !is_docker_name(i.service.trim()) {
-            return bad("Enter the service name from the Compose file.");
-        }
-        let user = i.user.trim();
-        if parsed != Engine::Mysql && user.is_empty() {
-            return bad("Enter the database user.");
-        }
-        let login = match parsed {
-            Engine::Postgres => json!({"databaseUser": user}),
-            Engine::Mysql => json!({"databaseRootPassword": i.password}),
-            _ => json!({"databaseUser": user, "databasePassword": i.password}),
-        };
-        metadata = Some(json!({ engine: login }));
-    }
+    let metadata = match compose {
+        true => Some(compose_login(&i, parsed, engine)?),
+        false => None,
+    };
     let id = random(21);
     sqlx::query(AssertSqlSafe(format!(
         r#"insert into backup ("backupId", "appName", schedule, enabled, database, prefix, "customName", "destinationId", "keepLatestCount",
@@ -539,6 +527,23 @@ pub async fn create(
     .execute(&app.pool)
     .await?;
     Ok(Redirect::to(&format!("/backups/{id}")))
+}
+
+/// How to reach the database inside a Compose service, as the backup stores it.
+fn compose_login(i: &BackupInput, parsed: Engine, engine: &str) -> AppResult<Value> {
+    if !is_docker_name(i.service.trim()) {
+        return bad("Enter the service name from the Compose file.");
+    }
+    let user = i.user.trim();
+    if parsed != Engine::Mysql && user.is_empty() {
+        return bad("Enter the database user.");
+    }
+    let login = match parsed {
+        Engine::Postgres => json!({"databaseUser": user}),
+        Engine::Mysql => json!({"databaseRootPassword": i.password}),
+        _ => json!({"databaseUser": user, "databasePassword": i.password}),
+    };
+    Ok(json!({ engine: login }))
 }
 
 pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) -> AppResult<Html> {
@@ -569,7 +574,7 @@ pub async fn update(
     Form(i): Form<BackupInput>,
 ) -> AppResult<Redirect> {
     i.check()?;
-    let (_, service, _) = load(&app, &actor, &id).await?;
+    let (_, service, table) = load(&app, &actor, &id).await?;
     servers::open(&app, &actor, service.server_id()).await?;
     storage::load(&app, &actor, &i.storage).await?;
     sqlx::query(
@@ -586,6 +591,23 @@ pub async fn update(
     .bind(&id)
     .execute(&app.pool)
     .await?;
+    // Only a form that says how to sign in changes what is inside the Compose service.
+    if table == "compose" && !(i.user.trim().is_empty() && i.password.is_empty()) {
+        let parsed = Engine::parse(&i.engine)?;
+        if parsed == Engine::Libsql {
+            return bad("For libSQL inside a Compose service, back up its volume.");
+        }
+        sqlx::query(
+            r#"update backup set "databaseType" = $1::"databaseType", "serviceName" = $2, metadata = $3
+               where "backupId" = $4"#,
+        )
+        .bind(&i.engine)
+        .bind(i.service.trim())
+        .bind(compose_login(&i, parsed, &i.engine)?)
+        .bind(&id)
+        .execute(&app.pool)
+        .await?;
+    }
     Ok(Redirect::to(&format!("/backups/{id}")))
 }
 
@@ -771,8 +793,90 @@ pub async fn restore(
     ))
 }
 
+/// The files in the folder of one backup, with their names relative to the service's folder.
+pub async fn entries(app: &App, actor: &Actor, id: &str) -> AppResult<Vec<Value>> {
+    let (storage, root, folder, server, extension) = match is_web_server(app, id).await? {
+        true => {
+            let (storage, root, folder) = self_backup::place(app, actor, id).await?;
+            (storage, root, folder, "local".to_string(), "zip")
+        }
+        false => {
+            let (row, source, storage) = open(app, actor, id).await?;
+            let folder = folder_of(&source.folder, row["prefix"].as_str().unwrap_or(""));
+            let server = source.service.server_id().to_string();
+            (
+                storage,
+                source.folder,
+                folder,
+                server,
+                source.engine.extension(),
+            )
+        }
+    };
+    let (_, target) = servers::open(app, actor, &server).await?;
+    let prefix = folder[root.len()..].trim_start_matches('/').to_string();
+    let options = format!(
+        "--files-only --include {} --include {}",
+        quote(&format!("*.{extension}")),
+        quote(&format!("*.{extension}.bin"))
+    );
+    let mut entries = storage::entries(&target, &storage, &folder, &options).await?;
+    entries.sort_by_key(|e| e["ModTime"].as_str().unwrap_or("").to_string());
+    entries.reverse();
+    for entry in &mut entries {
+        let name = format!("{prefix}{}", entry["Path"].as_str().unwrap_or(""));
+        entry["Path"] = name.as_str().into();
+        entry["Name"] = name.into();
+    }
+    Ok(entries)
+}
+
+async fn is_web_server(app: &App, id: &str) -> AppResult<bool> {
+    let found: Option<bool> = sqlx::query_scalar(
+        r#"select "databaseType" = 'web-server' from backup where "backupId" = $1"#,
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await?;
+    Ok(found == Some(true))
+}
+
+/// Restores any file of a storage into a database of a service, without a saved backup plan.
+pub async fn restore_file(
+    app: &App,
+    actor: &Actor,
+    (table, id): (&'static str, &str),
+    row: &Value,
+    destination: &str,
+    file: &str,
+    database: &str,
+) -> AppResult<String> {
+    let service = swarm::load(app, actor, table, id).await?;
+    let source = Source::new(row, service, table)?;
+    let storage = storage::load(app, actor, destination).await?;
+    let key = chosen_file(&source.folder, "", file)?;
+    // The bucket may hold the backups of other services, which not every member may read.
+    if !actor.is_admin() && !key.starts_with(&format!("{}/", source.folder)) {
+        return bad("This backup file does not belong to this service.");
+    }
+    let script = restore_script(&source, &storage, &key, database.trim())?;
+    let (_, target) = servers::open(app, actor, source.service.server_id()).await?;
+    let lock = swarm::lock(app, &format!("backup:{}", source.service.id))?;
+    let title = format!("Restore {}", source.service.name());
+    jobs::spawn(app, actor, title, move |job: Arc<Job>| async move {
+        let _lock = lock;
+        target.root_secret_job(&script, &job).await
+    })
+    .await
+}
+
 /// Only files in the service's own folder, because the bucket may hold those of others.
 pub async fn link(app: &App, actor: &Actor, id: &str, file: &str) -> AppResult<String> {
+    if is_web_server(app, id).await? {
+        let (storage, root, _) = self_backup::place(app, actor, id).await?;
+        let (_, target) = servers::open(app, actor, "local").await?;
+        return storage::link(&target, &storage, &chosen_file(&root, file, "")?).await;
+    }
     let (_, source, storage) = open(app, actor, id).await?;
     let (_, target) = servers::open(app, actor, source.service.server_id()).await?;
     storage::link(&target, &storage, &chosen_file(&source.folder, file, "")?).await

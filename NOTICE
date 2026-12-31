@@ -3,16 +3,16 @@ OpenDeploy
 This product is derived from Dokploy (https://github.com/Dokploy/dokploy),
 Copyright 2026-present Dokploy Technology, Inc., licensed under the Apache License, Version 2.0.
 
-It was rewritten in Rust and changed. The files in "migrations" are taken from Dokploy unchanged; the
-design of the web interface follows it. No code from its "proprietary" directories is included.
+The server was rewritten in Rust and changed. The files in "migrations" are taken from Dokploy
+unchanged. No code from its "proprietary" directories is included.
 OpenDeploy is not affiliated with or endorsed by Dokploy Technology, Inc.
 
-Third-party parts keep their own licenses: the Inter font (assets/fonts/LICENSE), Lucide icons
+Third-party parts keep their own licenses: the Inter font (assets/fonts/LICENSE), the Geist Mono font
+(SIL Open Font License 1.1, Copyright 2024 The Geist Project Authors), Lucide icons
 (assets/icons/LICENSE-lucide), Simple Icons (CC0) and xterm.js (assets/xterm).
 
-UI components, styles and provider icons adapted on the fix/dokploy-v2-ui-parity branch are
-taken from Dokploy v0.32.0 (commit 4a224a1488a4a232308286ceb97b4122e189e2c1), Apache License 2.0:
-web/src/components/icons/ (provider brand icons), the header/HeaderSlot layout in
-web/src/components/layout/, and the Projects components in web/src/pages/Projects.tsx and
-web/src/components/projects/. No proprietary Dokploy code or brand assets are included;
-provider logos themselves remain trademarks of their respective owners.
+The web interface is that of Dokploy, Apache License 2.0. Its files are in web/upstream, unchanged; the
+version and commit are in web/upstream/VERSION and the license in web/upstream/LICENSE.MD. What
+OpenDeploy changes is in web/overrides and web/vite.config.ts. The parts that Dokploy keeps in
+"proprietary" directories are not copied; web/overrides has its own small replacements for them.
+Provider logos remain trademarks of their respective owners.

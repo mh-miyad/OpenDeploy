@@ -19,13 +19,13 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "dnsProvider.create",
         "/dns",
-        "name! config!",
+        "name! config! providerType",
         "Add a DNS provider. config holds providerType and the keys",
     ),
     post(
         "dnsProvider.update",
         "/dns",
-        "dnsProviderId! name config",
+        "dnsProviderId! name config providerType",
         "Change a DNS provider. Keys that are left out stay",
     ),
     post(

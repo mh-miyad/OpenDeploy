@@ -308,7 +308,7 @@ pub async fn list_schedules(State(app): State<App>, actor: Actor) -> AppResult<J
            select s."scheduleId" as id, s.name, s."cronExpression", coalesce(s.timezone, '') as timezone, s.enabled,
                   coalesce(svc.name || coalesce(' / ' || s."serviceName", ''), r.name, 'This server') as "runsIn",
                   coalesce((select status::text from deployment d where d."scheduleId" = s."scheduleId" order by d."createdAt" desc limit 1), '') as "lastStatus"
-           from schedule s left join svc on svc.id = coalesce(s."applicationId", s."composeId")
+           from schedule s left join svc on svc.id = coalesce(s."applicationId", s."composeId", s."postgresId", s."mysqlId", s."mariadbId", s."mongoId", s."redisId", s."libsqlId")
            left join server r on r."serverId" = s."serverId"
            where coalesce(svc."organizationId", r."organizationId", s."organizationId") = $1 and ($2::text[] is null or svc.id = any($2)) order by s.name"#
     );

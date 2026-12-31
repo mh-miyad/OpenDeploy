@@ -21,8 +21,8 @@ use crate::compose::{check_place, insert_file, is_file_name, place};
 use crate::error::{AppError, AppResult, bad};
 use crate::orgs::clean_name;
 use crate::util::{app_name, is_docker_name, now_iso, random};
-use crate::{build, patches};
 use crate::{App, api, compose, crypto, databases, git, icons, servers, swarm, traefik, ui};
+use crate::{build, patches};
 use sources::{Origin, Stored};
 
 const DEFAULT_SOURCE: &str = "https://templates.dokploy.com";

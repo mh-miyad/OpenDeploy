@@ -82,7 +82,13 @@ pub async fn move_database(
 }
 
 /// Passes the output of one command to another one, usually on another server.
-pub async fn pipe(from: &Target, read: &str, to: &Target, write: &str, job: &Job) -> AppResult<u64> {
+pub async fn pipe(
+    from: &Target,
+    read: &str,
+    to: &Target,
+    write: &str,
+    job: &Job,
+) -> AppResult<u64> {
     const STEP: u64 = 256 << 20;
     let mut source = from.start(&as_root(read), None).await?;
     let mut sink = to.start(&as_root(write), None).await?;
@@ -663,7 +669,9 @@ async fn start(app: App, actor: Actor, kind: &str, id: &str, i: MoveInput) -> Ap
         return bad("Both servers use the same Docker, so there is nothing to move.");
     }
     if there.split_whitespace().nth(1) != Some("active") {
-        return bad("The new server is not set up yet. Open Infrastructure, choose the server and run its setup first.");
+        return bad(
+            "The new server is not set up yet. Open Infrastructure, choose the server and run its setup first.",
+        );
     }
     let builds_here = table == "application" && s.text("buildServerId") == from;
     let locks = (

@@ -26,7 +26,10 @@ const INVALID: &str = "This file is not a valid Dokploy project export";
 
 /// Dokploy's service types in the order in which it writes them, with what belongs to each.
 const KINDS: [(&str, &[&str]); 8] = [
-    ("application", &["domains", "mounts", "redirects", "security", "ports"]),
+    (
+        "application",
+        &["domains", "mounts", "redirects", "security", "ports"],
+    ),
     ("postgres", &["mounts"]),
     ("mysql", &["mounts"]),
     ("mariadb", &["mounts"]),
@@ -140,7 +143,8 @@ async fn seal(json: &str, passphrase: String, name: &str, at: &str) -> AppResult
     rand::rng().fill_bytes(&mut salt);
     rand::rng().fill_bytes(&mut iv);
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gzip.write_all(json.as_bytes()).map_err(anyhow::Error::from)?;
+    gzip.write_all(json.as_bytes())
+        .map_err(anyhow::Error::from)?;
     let packed = gzip.finish().map_err(anyhow::Error::from)?;
     let cipher = Aes256Gcm::new(&key(passphrase, salt.to_vec()).await?.into());
     let sealed = cipher
@@ -254,7 +258,9 @@ fn check(payload: &Value) -> AppResult<()> {
     if environments
         .iter()
         .any(|e| !is_name(text(e, "name")) || text(e, "environmentId").is_empty())
-        || list(&payload["tags"]).iter().any(|t| !is_name(text(t, "name")))
+        || list(&payload["tags"])
+            .iter()
+            .any(|t| !is_name(text(t, "name")))
         || list(&payload["warnings"]).iter().any(|w| !w.is_string())
     {
         return bad(INVALID);
@@ -346,11 +352,7 @@ async fn export(app: &App, actor: &Actor, i: &Input, passphrase: String) -> AppR
     .await?
     .ok_or(AppError::NotFound)?;
     let only: Option<HashSet<String>> = match i.has("serviceIds") {
-        true => Some(
-            i.list("serviceIds")?
-                .into_iter()
-                .collect(),
-        ),
+        true => Some(i.list("serviceIds")?.into_iter().collect()),
         false => None,
     };
     let name = text(&project, "name").to_string();
@@ -365,7 +367,10 @@ async fn export(app: &App, actor: &Actor, i: &Input, passphrase: String) -> AppR
             let key = format!("{kind}Id");
             for row in rows(app, kind, "environmentId", &env_id).await? {
                 let service_id = text(&row, &key).to_string();
-                if only.as_ref().is_some_and(|only| !only.contains(&service_id)) {
+                if only
+                    .as_ref()
+                    .is_some_and(|only| !only.contains(&service_id))
+                {
                     continue;
                 }
                 warnings.extend(left_behind(kind, &row));
@@ -416,7 +421,13 @@ fn left_behind(kind: &str, row: &Value) -> Vec<String> {
     let name = text(row, "name");
     let set = |fields: &[&str]| fields.iter().any(|f| !row[*f].is_null());
     let mut warnings = Vec::new();
-    if set(&["githubId", "gitlabId", "giteaId", "bitbucketId", "azureDevopsId"]) {
+    if set(&[
+        "githubId",
+        "gitlabId",
+        "giteaId",
+        "bitbucketId",
+        "azureDevopsId",
+    ]) {
         warnings.push(format!(
             "\"{name}\" uses a connected git provider; reconnect it after importing."
         ));
@@ -437,7 +448,9 @@ fn left_behind(kind: &str, row: &Value) -> Vec<String> {
         ));
     }
     if !list(&row["networkIds"]).is_empty() {
-        warnings.push(format!("\"{name}\" was attached to networks; attach them again."));
+        warnings.push(format!(
+            "\"{name}\" was attached to networks; attach them again."
+        ));
     }
     warnings
 }
@@ -523,7 +536,11 @@ impl Columns {
                 row.insert((*column).into(), value);
             }
         }
-        for field in DROPPED.iter().copied().chain(references.iter().map(String::as_str)) {
+        for field in DROPPED
+            .iter()
+            .copied()
+            .chain(references.iter().map(String::as_str))
+        {
             row.remove(field);
         }
         for field in VARIABLES {
@@ -572,15 +589,18 @@ impl Columns {
 
 fn check_domain(row: &Value) -> AppResult<String> {
     let host = text(row, "host");
-    let named = |v: &Value| v.is_null() || v.as_str().is_some_and(|n| n.is_empty() || is_docker_name(n));
+    let named = |v: &Value| {
+        v.is_null()
+            || v.as_str()
+                .is_some_and(|n| n.is_empty() || is_docker_name(n))
+    };
     let port_ok = row["port"].is_null() || row["port"].as_u64().is_some_and(|p| p > 0 && p < 65536);
     let paths_ok = ["path", "internalPath"]
         .iter()
         .all(|f| row[*f].is_null() || traefik::is_path(text(row, f)));
-    let middlewares_ok = list(&row["middlewares"]).iter().all(|m| {
-        m.as_str()
-            .is_some_and(|m| m.split('@').all(is_docker_name))
-    });
+    let middlewares_ok = list(&row["middlewares"])
+        .iter()
+        .all(|m| m.as_str().is_some_and(|m| m.split('@').all(is_docker_name)));
     match traefik::ascii_host(host) {
         Some(host)
             if port_ok
@@ -591,7 +611,9 @@ fn check_domain(row: &Value) -> AppResult<String> {
         {
             Ok(host)
         }
-        _ => bad(format!("The file holds a domain that cannot be used: {host}")),
+        _ => bad(format!(
+            "The file holds a domain that cannot be used: {host}"
+        )),
     }
 }
 
@@ -642,9 +664,10 @@ async fn taken(app: &App, names: &[String]) -> AppResult<HashSet<String>> {
 }
 
 async fn used_ports(app: &App, server: Option<&str>) -> AppResult<HashSet<i64>> {
-    let mut query = r#"select p."publishedPort"::bigint from port p join application a using ("applicationId")
+    let mut query =
+        r#"select p."publishedPort"::bigint from port p join application a using ("applicationId")
         where a."serverId" is not distinct from $1"#
-        .to_string();
+            .to_string();
     for (kind, _) in KINDS {
         let columns: &[&str] = match kind {
             "application" | "compose" => &[],
@@ -711,15 +734,18 @@ async fn import(
     .bind(&name)
     .fetch_one(&app.pool)
     .await?;
-    let name = if exists { format!("imported-{name}") } else { name };
+    let name = if exists {
+        format!("imported-{name}")
+    } else {
+        name
+    };
     let mut ports = used_ports(app, server.as_deref()).await?;
-    let mut routes: HashSet<String> = sqlx::query_scalar::<_, String>(
-        r#"select host || coalesce(path, '/') from domain"#,
-    )
-    .fetch_all(&app.pool)
-    .await?
-    .into_iter()
-    .collect();
+    let mut routes: HashSet<String> =
+        sqlx::query_scalar::<_, String>(r#"select host || coalesce(path, '/') from domain"#)
+            .fetch_all(&app.pool)
+            .await?
+            .into_iter()
+            .collect();
 
     let mut columns = Columns(HashMap::new());
     let mut tx = app.pool.begin().await?;
@@ -781,7 +807,11 @@ async fn import(
         .iter()
         .any(|e| e["isDefault"] == true);
     let mut default_given = false;
-    for (index, row) in list(&payload["environments"]).to_vec().iter_mut().enumerate() {
+    for (index, row) in list(&payload["environments"])
+        .to_vec()
+        .iter_mut()
+        .enumerate()
+    {
         let id = random(21);
         let default = !default_given && (row["isDefault"] == true || (!has_default && index == 0));
         default_given |= default;
@@ -869,7 +899,18 @@ async fn import(
                     ("createdAt", now_iso().into()),
                 ];
                 // The row may belong to nothing but this service.
-                for other in ["applicationId", "composeId", "postgresId", "mysqlId", "mariadbId", "mongoId", "redisId", "libsqlId", "previewDeploymentId", "uniqueConfigKey"] {
+                for other in [
+                    "applicationId",
+                    "composeId",
+                    "postgresId",
+                    "mysqlId",
+                    "mariadbId",
+                    "mongoId",
+                    "redisId",
+                    "libsqlId",
+                    "previewDeploymentId",
+                    "uniqueConfigKey",
+                ] {
                     row.as_object_mut().expect("checked").remove(other);
                 }
                 match table {
@@ -907,7 +948,8 @@ async fn import(
                             row["volumeName"] = replace_app_names(volume, &names).into();
                         }
                         check_mount(&row)?;
-                        if row["type"] == "volume" && !text(&row, "volumeName").contains(&app_name) {
+                        if row["type"] == "volume" && !text(&row, "volumeName").contains(&app_name)
+                        {
                             warnings.push(format!(
                                 "Volume \"{}\" on \"{label}\" keeps its name; if a volume with that name already exists on the target server, it will be shared.",
                                 text(&row, "volumeName")
@@ -980,12 +1022,26 @@ mod tests {
     async fn a_sealed_file_opens_only_with_its_passphrase() {
         let payload = json!({"project": {"name": "P"}, "tags": [], "environments": [],
             "services": [], "warnings": []});
-        let file = seal(&payload.to_string(), "correct horse battery".into(), "P", "2026-01-02T00:00:00Z")
+        let file = seal(
+            &payload.to_string(),
+            "correct horse battery".into(),
+            "P",
+            "2026-01-02T00:00:00Z",
+        )
+        .await
+        .unwrap();
+        let (at, read_back) = read(file.clone(), "correct horse battery".into())
             .await
             .unwrap();
-        let (at, read_back) = read(file.clone(), "correct horse battery".into()).await.unwrap();
-        assert_eq!((at.as_str(), &read_back), ("2026-01-02T00:00:00Z", &payload));
-        assert!(read(file.clone(), "wrong horse battery".into()).await.is_err());
+        assert_eq!(
+            (at.as_str(), &read_back),
+            ("2026-01-02T00:00:00Z", &payload)
+        );
+        assert!(
+            read(file.clone(), "wrong horse battery".into())
+                .await
+                .is_err()
+        );
         let newer = file.replace("\"formatVersion\":1", "\"formatVersion\":2");
         assert!(read(newer, "correct horse battery".into()).await.is_err());
     }
@@ -1001,7 +1057,10 @@ mod tests {
             assert!(check(&of(name)).is_err(), "{name}");
         }
         for path in ["../x", "a/../../x", "", "."] {
-            assert!(check_mount(&json!({"type": "file", "filePath": path})).is_err(), "{path}");
+            assert!(
+                check_mount(&json!({"type": "file", "filePath": path})).is_err(),
+                "{path}"
+            );
         }
         assert!(check_mount(&json!({"type": "file", "filePath": "/conf/a.ini"})).is_ok());
     }
@@ -1014,7 +1073,10 @@ mod tests {
             "HOST=app-y:5432\nOTHER=myapp-x\nURL=db://u@app-y/d"
         );
         assert!(new_app_name("app-x").starts_with("app-"));
-        assert_eq!(filename("My Project!", "2026-01-02T0"), "my-project-2026-01-02.dokploy");
+        assert_eq!(
+            filename("My Project!", "2026-01-02T0"),
+            "my-project-2026-01-02.dokploy"
+        );
         assert!(for_source_ip("app-10-0-0-1.sslip.io") && !for_source_ip("app.example.com"));
     }
 }

@@ -196,11 +196,7 @@ impl User {
     }
 
     /// Also answers for someone the organization holds back; the caller has to look at `block`.
-    pub async fn load_blocked(
-        app: &App,
-        session: Session,
-        only: Option<&str>,
-    ) -> AppResult<Self> {
+    pub async fn load_blocked(app: &App, session: Session, only: Option<&str>) -> AppResult<Self> {
         let memberships = sqlx::query(
             r#"select o.id, o.name, m.role from member m
                join organization o on o.id = m.organization_id
@@ -604,12 +600,7 @@ pub async fn login(
     }
 }
 
-pub async fn check_login(
-    app: &App,
-    ip: IpAddr,
-    email: &str,
-    password: String,
-) -> AppResult<Login> {
+pub async fn check_login(app: &App, ip: IpAddr, email: &str, password: String) -> AppResult<Login> {
     let email = email.trim().to_lowercase();
     let key = (ip, email.clone());
     if app.logins.blocked(&key) {

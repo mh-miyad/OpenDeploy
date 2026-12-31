@@ -1,5 +1,5 @@
 import copy from "copy-to-clipboard";
-import { CopyIcon } from "lucide-react";
+import { CopyIcon, Plug } from "lucide-react";
 import { toast } from "sonner";
 import { AlertBlock } from "~/components/shared/alert-block";
 import { DialogAction } from "~/components/shared/dialog-action";
@@ -117,6 +117,7 @@ export const TogglePanelPort = () => {
 				className="cursor-pointer"
 				disabled={isPending || isExecuting}
 			>
+				<Plug />
 				{data?.enabled ? "Disable" : "Enable"} Port {port}
 			</DropdownMenuItem>
 		</DialogAction>

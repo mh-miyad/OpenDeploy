@@ -23,7 +23,7 @@ use crate::error::{AppError, AppResult, bad};
 use crate::orgs::clean_name;
 use crate::runs::SERVICES;
 use crate::util::{now_iso, random};
-use crate::{App, jobs, ui};
+use crate::{App, explain, jobs, ui};
 
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -145,7 +145,10 @@ const CHANNELS: [Channel; 12] = [
     Channel {
         name: "discord",
         label: "Discord",
-        fields: &[("webhookUrl", "Webhook address", Url), ("decoration", "Emojis in messages", Flag)],
+        fields: &[
+            ("webhookUrl", "Webhook address", Url),
+            ("decoration", "Emojis in messages", Flag),
+        ],
     },
     Channel {
         name: "slack",
@@ -516,11 +519,16 @@ async fn mail(s: &Value, m: &Message) -> AppResult<()> {
     let host = text("smtpServer");
     let port = s["smtpPort"].as_u64().unwrap_or(587) as u16;
     let failed = |e: lettre::transport::smtp::Error| {
-        let mut message = format!("The mail could not be sent. {e}");
-        if let Some(cause) = std::error::Error::source(&e) {
-            message += &format!(": {cause}");
+        let mut detail = e.to_string();
+        if let Some(source) = std::error::Error::source(&e).map(|s| s.to_string())
+            && !detail.contains(&source)
+        {
+            detail += &format!(": {source}");
         }
-        AppError::Remote(message)
+        let cause = explain::cause(&detail).map_or(String::new(), |c| format!("{c} "));
+        AppError::Remote(format!(
+            "The mail could not be sent. {cause}The mail server said: {detail}"
+        ))
     };
     let tls = TlsParameters::new(host.into()).map_err(failed)?;
     let mut transport = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
@@ -579,7 +587,9 @@ async fn deliver(name: &str, s: &Value, m: &Message) -> AppResult<()> {
             if e.is_timeout() {
                 "it did not answer in time".into()
             } else {
-                std::error::Error::source(&e).map_or("the request failed".into(), |s| s.to_string())
+                let source = std::error::Error::source(&e);
+                let detail = source.map_or("the request failed".into(), |s| s.to_string());
+                explain::cause(&format!("{e:?}")).map_or(detail, Into::into)
             }
         ))
     })?;

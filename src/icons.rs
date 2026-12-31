@@ -101,11 +101,29 @@ fn decode(stored: &str) -> Option<(&'static str, Vec<u8>)> {
     Some((kind_of(&data)?, data))
 }
 
-/// A value for the column from the public API: a data address, or nothing to remove the picture.
+/// The picture of a project. Everyone in the organization loads this address, so it must not lead
+/// into OpenDeploy itself or carry a password.
+pub fn link_from_api(value: &str) -> AppResult<Option<String>> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let is_link = reqwest::Url::parse(value).is_ok_and(|url| {
+        url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
+    });
+    match is_link && value.len() <= 2048 {
+        true => Ok(Some(value.into())),
+        false => bad("Use a link that starts with https:// and has at most 2048 characters."),
+    }
+}
+
+/// A value for the column from the public API: a data address or a link, or nothing to remove the
+/// picture.
 pub fn from_api(value: &str) -> AppResult<Option<String>> {
     match value {
         "" => Ok(None),
         v if v.len() <= MAX_STORED && decode(v).is_some() => Ok(Some(v.into())),
+        v if v.starts_with("https://") => link_from_api(v),
         _ => bad(
             "Send the picture as a data address with base64: PNG, JPEG, WebP or SVG, up to 2 MB.",
         ),
@@ -422,8 +440,12 @@ mod tests {
         assert!(encode(b"<html><script>").is_err());
         assert!(encode(&vec![0; MAX_FILE + 1]).is_err());
         assert_eq!(from_api("").unwrap(), None);
+        let link = "https://example.com/a.png";
+        assert_eq!(from_api(link).unwrap().as_deref(), Some(link));
         for wrong in [
-            "https://example.com/a.png",
+            "http://example.com/a.png",
+            "https://name:password@example.com/a.png",
+            "/api/settings",
             "data:text/html;base64,PGh0bWw+",
             "data:image/png;base64,PGh0bWw+",
             "data:image/svg+xml,<svg/>",

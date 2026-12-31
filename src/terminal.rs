@@ -1,7 +1,7 @@
 use crate::{quick_connect, two_factor};
-use axum::{Form, Json};
 use axum::extract::ConnectInfo;
 use axum::response::Redirect;
+use axum::{Form, Json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -161,10 +161,7 @@ pub async fn show(
     let (view, _) = servers::open(&app, &actor, &id).await?;
     view.changeable()?;
     let in_container = !q.container.is_empty();
-    if !in_container
-        && guarded(&app, &actor, &id).await?
-        && !grant(&actor, &id, false, false)
-    {
+    if !in_container && guarded(&app, &actor, &id).await? && !grant(&actor, &id, false, false) {
         let page = ui::server_page(
             &actor,
             &view,
@@ -277,10 +274,7 @@ pub async fn connect(
     check_container(&q.container)?;
     let (view, target) = servers::open(&app, &actor, &id).await?;
     view.changeable()?;
-    if q.container.is_empty()
-        && guarded(&app, &actor, &id).await?
-        && !enter(&actor, &id)
-    {
+    if q.container.is_empty() && guarded(&app, &actor, &id).await? && !enter(&actor, &id) {
         return Err(AppError::Forbidden(
             "Reload Terminal and enter a new authenticator code.",
         ));

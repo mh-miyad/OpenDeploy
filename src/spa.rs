@@ -14,18 +14,24 @@ const PAGES: &[&str] = &[
     "/accept-invitation",
     "/accept-invitation/",
     "/dashboard/",
+    "/docker",
     "/files",
+    "/home",
     "/infrastructure",
     "/infrastructure/",
     "/invitation",
     "/login",
     "/mcp-consent",
+    "/monitoring",
     "/onboarding",
     "/ownership-transfer",
+    "/profile",
+    "/profile/",
     "/project/",
     "/projects",
     "/register",
     "/reset-password",
+    "/schedules",
     "/send-reset-password",
     "/services",
     "/settings",
@@ -59,6 +65,10 @@ pub fn page(uri: &Uri) -> Response {
     let to = match uri.path() {
         "/login" => "/",
         "/setup" => "/register",
+        // Pages of the first interface, which the new one finds under their address in Dokploy.
+        "/docker" => "/dashboard/docker",
+        "/monitoring" => "/dashboard/monitoring",
+        "/schedules" => "/dashboard/schedules",
         _ => {
             let mut response = file("index.html", "no-cache");
             response.headers_mut().insert(
@@ -153,7 +163,10 @@ mod tests {
     fn old_addresses_lead_to_the_new_pages() {
         let to = |uri: &str| {
             let response = page(&uri.parse().unwrap());
-            response.headers()[header::LOCATION].to_str().unwrap().to_string()
+            response.headers()[header::LOCATION]
+                .to_str()
+                .unwrap()
+                .to_string()
         };
         assert_eq!(to("/setup?token=abc"), "/register?token=abc");
         assert_eq!(to("/login"), "/");

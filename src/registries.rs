@@ -310,6 +310,36 @@ pub fn typed(server: &str, username: &str, password: &str) -> AppResult<Registry
     })
 }
 
+/// Signs in with what a form holds, so a wrong password shows up now and not at the next deployment.
+/// What the form lacks is left for `create` and `update` to refuse.
+pub async fn try_form(
+    app: &App,
+    actor: &Actor,
+    server: &str,
+    id: &str,
+    i: &RegistryInput,
+) -> AppResult<()> {
+    let (url, _) = i.check()?;
+    let mut auth = RegistryAuth {
+        server: url.into(),
+        username: i.username.trim().into(),
+        password: i.password.clone(),
+    };
+    if auth.password.is_empty() {
+        if id.is_empty() {
+            return Ok(());
+        }
+        let saved = Registry::load(app, &actor.org_id, id).await?.auth;
+        // The saved password is only for the address it was saved with.
+        if saved.server != auth.server {
+            return Ok(());
+        }
+        auth.password = saved.password;
+    }
+    let (_, target) = servers::open(app, actor, server).await?;
+    test(&target, &auth).await
+}
+
 /// Signs in with a folder of its own, so the server keeps its own credentials.
 pub async fn test(target: &Target, auth: &RegistryAuth) -> AppResult<()> {
     let script = format!(

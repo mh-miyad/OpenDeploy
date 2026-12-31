@@ -5,10 +5,12 @@
 mod actions;
 pub mod auth;
 pub(crate) mod details;
+mod environment;
 mod forms;
 mod machine;
 mod overview;
 mod reads;
+mod restore;
 pub(crate) mod shape;
 pub mod sockets;
 mod writes;
@@ -318,8 +320,12 @@ fn find_dates(name: &str, value: &Value, path: &str, found: &mut Map<String, Val
         (_, Some("backups" | "deployments")) => false,
         (_, Some("destination")) | ("destination" | "organization" | "user", _) => true,
         _ => {
-            matches!(name, "mcp.connections") || area == "ownershipTransfer"
-                || matches!(name, "settings.getWebServerSettings" | "server.getServerTime")
+            matches!(name, "mcp.connections")
+                || area == "ownershipTransfer"
+                || matches!(
+                    name,
+                    "settings.getWebServerSettings" | "server.getServerTime"
+                )
         }
     };
     let at = |key: &str| match path {
@@ -334,11 +340,20 @@ fn find_dates(name: &str, value: &Value, path: &str, found: &mut Map<String, Val
         }
         Value::Object(fields) => {
             for (key, value) in fields {
-                let time = matches!(
-                    key.as_str(),
-                    "createdAt" | "updatedAt" | "expiresAt" | "time" | "lastRequest"
-                );
-                if expected && time && value.as_str().is_some_and(is_time) {
+                // The sandbox table keeps "createdAt" as text and its other times as timestamps.
+                let time = if area == "sandbox" {
+                    matches!(
+                        key.as_str(),
+                        "expiresAt" | "deadlineAt" | "lastActivityAt" | "killedAt"
+                    )
+                } else {
+                    expected
+                        && matches!(
+                            key.as_str(),
+                            "createdAt" | "updatedAt" | "expiresAt" | "time" | "lastRequest"
+                        )
+                };
+                if time && value.as_str().is_some_and(is_time) {
                     found.insert(at(key), json!(["Date"]));
                 } else {
                     find_dates(name, value, &at(key), found);
@@ -369,11 +384,7 @@ fn code(status: StatusCode) -> (&'static str, i32) {
 fn failure(e: AppError, name: &str) -> (StatusCode, Value) {
     let status = e.status();
     let (code, number) = code(status);
-    let message = match e {
-        AppError::NotFound => "This was not found.".into(),
-        AppError::LoginRequired => "Sign in again.".into(),
-        e => jobs::describe(e),
-    };
+    let message = jobs::describe(e);
     tracing::debug!("{name} failed: {message}");
     let error = json!({
         "message": message,
@@ -384,7 +395,10 @@ fn failure(e: AppError, name: &str) -> (StatusCode, Value) {
 }
 
 fn text<'a>(headers: &'a HeaderMap, name: header::HeaderName) -> &'a str {
-    headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
 }
 
 pub async fn handle(
@@ -475,7 +489,9 @@ async fn answer(app: App, names: &str, request: Request, writes: bool) -> AppRes
         .enumerate()
         .map(|(i, name)| one(name.to_string(), input[i.to_string()].clone()));
     let answers = join_all(calls).await;
-    let first = answers.first().map_or(StatusCode::OK, |(status, _)| *status);
+    let first = answers
+        .first()
+        .map_or(StatusCode::OK, |(status, _)| *status);
     let status = if answers.iter().all(|(status, _)| *status == first) {
         first
     } else {
@@ -512,10 +528,16 @@ mod tests {
             found.keys().cloned().collect::<Vec<_>>()
         };
         let value = json!([{"createdAt": time, "members": [{"createdAt": time}], "x": time}]);
-        assert_eq!(dates("organization.all", value.clone()), ["0.createdAt", "0.members.0.createdAt"]);
+        assert_eq!(
+            dates("organization.all", value.clone()),
+            ["0.createdAt", "0.members.0.createdAt"]
+        );
         assert!(dates("project.all", value).is_empty());
         let plan = json!({"backups": [{"destination": {"createdAt": time}, "deployments": [{"createdAt": time}]}]});
-        assert_eq!(dates("user.getBackups", plan), ["backups.0.destination.createdAt"]);
+        assert_eq!(
+            dates("user.getBackups", plan),
+            ["backups.0.destination.createdAt"]
+        );
         assert!(dates("organization.all", json!({"createdAt": "soon"})).is_empty());
     }
 

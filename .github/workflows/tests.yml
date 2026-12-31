@@ -33,6 +33,13 @@ jobs:
           bun install --frozen-lockfile
           bun run build
       - run: cargo +stable test --locked
+      - name: Fill an empty database whose user is called opendeploy, as the installer's is
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -c "create role opendeploy login superuser password 'opendeploy'"
+          sudo -u postgres createdb -O opendeploy opendeploy
+          MIGRATE_TEST_DB=postgres://opendeploy:opendeploy@127.0.0.1/opendeploy \
+            cargo +stable test --locked migrate::tests -- --ignored
       - name: Exercise the SSH lifecycle against a disposable localhost container
         run: bash tests/quick-connect.sh
     env:

@@ -15,6 +15,11 @@ import {
 	requestSensitiveVerification,
 	VERIFICATION_CANCELLED_MESSAGE,
 } from "~/lib/sensitive-action";
+import {
+	isSignInRequirementError,
+	SIGN_IN_REQUIREMENT_PATH,
+} from "~/lib/sign-in-requirement";
+import { rememberReason } from "~/lib/toast-reasons";
 
 // The server is written in Rust, so there is no router type to infer from.
 // biome-ignore lint/suspicious/noExplicitAny: see above
@@ -63,7 +68,42 @@ const sensitiveActionLink: TRPCLink<AppRouter> =
 			};
 		});
 
+const signInRequirementLink: TRPCLink<AppRouter> =
+	() =>
+	({ next, op }) =>
+		observable((observer) =>
+			next(op).subscribe({
+				next: (value) => observer.next(value),
+				complete: () => observer.complete(),
+				error: (error) => {
+					if (
+						isSignInRequirementError(error) &&
+						window.location.pathname !== SIGN_IN_REQUIREMENT_PATH
+					) {
+						window.location.assign(SIGN_IN_REQUIREMENT_PATH);
+					}
+					observer.error(error);
+				},
+			}),
+		);
+
+const reasonLink: TRPCLink<AppRouter> =
+	() =>
+	({ next, op }) =>
+		observable((observer) =>
+			next(op).subscribe({
+				next: (value) => observer.next(value),
+				complete: () => observer.complete(),
+				error: (error) => {
+					if (op.type === "mutation") rememberReason(error.message);
+					observer.error(error);
+				},
+			}),
+		);
+
 export const links: TRPCLink<AppRouter>[] = [
+	reasonLink,
+	signInRequirementLink,
 	sensitiveActionLink,
 	splitLink({
 		condition: (op) => op.type === "subscription",

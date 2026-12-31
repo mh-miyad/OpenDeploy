@@ -28,7 +28,6 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { TerminalModal } from "~/components/dashboard/settings/web-server/terminal-modal";
-import { HeaderTitle } from "~/components/layouts/header";
 import { EmptyState } from "~/components/shared/list-states";
 import {
 	AlertDialog,
@@ -154,10 +153,13 @@ export const FileManager = () => {
 		actions.transfer(from.from, from.names, to, move);
 	};
 
+	const title = (
+		<h1 className="text-xl font-semibold tracking-[-0.01em]">Files</h1>
+	);
 	if (error) {
 		return (
-			<div className="p-6">
-				<HeaderTitle>Files</HeaderTitle>
+			<div className="flex flex-col gap-5 p-6">
+				{title}
 				<EmptyState
 					icon={FolderOpen}
 					title="Files cannot be shown"
@@ -166,7 +168,7 @@ export const FileManager = () => {
 			</div>
 		);
 	}
-	if (!left || !current) return <HeaderTitle>Files</HeaderTitle>;
+	if (!left || !current) return null;
 
 	const pane = (side: "left" | "right", at: Location, extra?: ReactNode) => (
 		<ExplorerPane
@@ -199,9 +201,9 @@ export const FileManager = () => {
 			onDragCancel={() => setDragged(null)}
 			onDragEnd={onDragEnd}
 		>
-			<HeaderTitle>Files</HeaderTitle>
-			<div className="flex h-[calc(100dvh-3.5rem)] flex-col gap-3 p-3 lg:flex-row lg:p-4">
+			<div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row lg:p-4">
 				<aside className="flex flex-none gap-1 overflow-auto lg:w-56 lg:flex-col">
+					<div className="px-2 pt-2 pb-3 max-lg:sr-only">{title}</div>
 					<Heading>Servers</Heading>
 					{servers.map(({ id, name }) => (
 						<PlaceButton

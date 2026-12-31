@@ -537,7 +537,10 @@ done | sort -u"#
         "server.security" => checks::json(&app, &actor, &server).await?["checks"].take(),
         "server.getServerTime" => {
             let all = checks::json(&app, &actor, &server).await?;
-            json!({"time": all["time"], "timezone": all["timezone"]})
+            // The interface gives the zone to `Intl`, which knows names such as Europe/Paris only.
+            let zone = all["place"].as_str().filter(|z| !z.is_empty()).unwrap_or("UTC");
+            let time = all["time"].as_str().unwrap_or("");
+            json!({"time": time.replacen(' ', "T", 1).replace(" UTC", "Z"), "timezone": zone})
         }
         "settings.checkInfrastructureHealth" => {
             let database = sqlx::query("select 1").execute(&app.pool).await.is_ok();

@@ -24,10 +24,12 @@ const EVERY: Duration = Duration::from_secs(60);
 /// How many measurements in a row must agree before someone is told.
 const PATIENCE: i32 = 3;
 
+// `.Id` would also work, but only by the names of Docker's JSON answer. There a container without a
+// health check has no `.State.Health`, and Docker then leaves the container out.
 const SAMPLE: &str = r#"
 boxes=
 if command -v docker >/dev/null; then
-  boxes=$(docker ps -q | xargs -r docker inspect --format '{{.State.Pid}}|{{.HostConfig.NetworkMode}}|{{slice .Id 0 12}}|{{slice .Name 1}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{with index .Config.Labels "com.docker.swarm.service.name"}}{{.}}{{end}}|{{with index .Config.Labels "com.docker.compose.project"}}{{.}}{{end}}' 2>/dev/null)
+  boxes=$(docker ps -q | xargs -r docker inspect --format '{{.State.Pid}}|{{.HostConfig.NetworkMode}}|{{slice .ID 0 12}}|{{slice .Name 1}}|{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{with index .Config.Labels "com.docker.swarm.service.name"}}{{.}}{{end}}|{{with index .Config.Labels "com.docker.compose.project"}}{{.}}{{end}}' 2>/dev/null)
 fi
 dev=$(awk '$2=="00000000"&&$8=="00000000"{print $1;exit}' /proc/net/route 2>/dev/null)
 counters() {
@@ -122,7 +124,11 @@ fn parse(text: &str) -> Option<Sample> {
             }
             ["box", id, name, image, state, health, service, project] => {
                 let mut container = json!({"id": id, "name": name, "image": image.split('@').next(), "state": state});
-                for (key, value) in [("health", health), ("service", service), ("project", project)] {
+                for (key, value) in [
+                    ("health", health),
+                    ("service", service),
+                    ("project", project),
+                ] {
                     if !value.is_empty() {
                         container[key] = value.into();
                     }
@@ -157,7 +163,11 @@ fn parse(text: &str) -> Option<Sample> {
     sample.received = rate(0);
     sample.sent = rate(1);
     let whole = |key: &str, i| get(key, i).unwrap_or(0.0).round();
-    let disks = |i| (grew("disks1", "disks2", i).unwrap_or(0.0) / seconds).max(0.0).round();
+    let disks = |i| {
+        (grew("disks1", "disks2", i).unwrap_or(0.0) / seconds)
+            .max(0.0)
+            .round()
+    };
     let load = [0, 1, 2].map(|i| get("load", i).unwrap_or(0.0));
     sample.detail.host = json!({
         "cpu": hundredths(sample.cpu.into()), "load": load,
@@ -173,7 +183,10 @@ fn parse(text: &str) -> Option<Sample> {
         container["memUsed"] = memory.round().into();
         container["memLimit"] = limit.round().into();
         let (before, after) = (traffic.get(&("1", id)), traffic.get(&("2", id)));
-        for (i, key) in ["netRx", "netTx", "diskRead", "diskWrite"].iter().enumerate() {
+        for (i, key) in ["netRx", "netTx", "diskRead", "diskWrite"]
+            .iter()
+            .enumerate()
+        {
             let count = |from: Option<&Vec<f64>>| from.and_then(|v| v.get(i)).copied();
             let grown = count(after).zip(count(before)).map_or(0.0, |(a, b)| a - b);
             container[*key] = (grown / seconds).max(0.0).round().into();

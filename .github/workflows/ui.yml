@@ -1,7 +1,7 @@
 name: Interface
 on:
   push:
-    branches: [feature/opendeploy-ui-v2]
+    branches: [main, "feature/**"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -13,53 +13,40 @@ jobs:
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      matrix:
-        revision: [before, after]
     steps:
       - uses: actions/checkout@v6
         with:
-          persist-credentials: false
-      - name: Keep the same measurement script for both revisions
-        run: cp tests/ui* "$RUNNER_TEMP/"
-      - uses: actions/checkout@v6
-        if: matrix.revision == 'before'
-        with:
-          ref: 48414767ee8cda773a1a6e3495a76be1a58034c6
           persist-credentials: false
       - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
             target
-          key: ui-release-${{ matrix.revision }}-${{ hashFiles('Cargo.lock') }}-v1
+          key: ui-release-${{ hashFiles('Cargo.lock') }}-v2
       - uses: oven-sh/setup-bun@v2
-        if: matrix.revision == 'after'
       - name: Build web UI
-        if: matrix.revision == 'after'
         working-directory: web
         run: |
           bun install --frozen-lockfile
           bun run build
       - name: Build Linux release
-        run: cargo +stable build --locked --release
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          cargo +stable build --locked --release
       - name: Browser and isolated Postgres
         run: |
           sudo systemctl start postgresql
           sudo -u postgres createuser --createdb "$(whoami)"
-          sudo -u postgres psql -c "ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements'"
-          sudo systemctl restart postgresql
           createdb panel_fixture
-          sudo -u postgres psql panel_fixture -c "CREATE EXTENSION pg_stat_statements"
+          cp tests/ui.mjs "$RUNNER_TEMP/"
           cd "$RUNNER_TEMP"
           npm install --no-save --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium
       - name: Exercise the panel
-        run: bash "$RUNNER_TEMP/ui.sh" "${{ matrix.revision }}"
+        run: bash tests/ui.sh
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: ui-${{ matrix.revision }}
+          name: ui
           path: evidence/
           retention-days: 7

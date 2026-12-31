@@ -109,6 +109,14 @@ rclone deletefile $flags {probe}",
         format!(":s3:{}/{key}", self.text("bucket"))
     }
 
+    /// Where a new file is written: through rclone's crypt remote if this storage encrypts.
+    pub fn new_file(&self, key: &str) -> String {
+        match self.0["encryptionEnabled"].as_bool() {
+            Some(true) => format!(":crypt:{key}"),
+            _ => self.path(key),
+        }
+    }
+
     /// The path of `key` for a remote that `remotes` has defined.
     pub fn remote(&self, name: &str, key: &str) -> String {
         format!("{name}:{}/{key}", self.text("bucket"))
@@ -118,13 +126,25 @@ rclone deletefile $flags {probe}",
     /// environment variables, so they never appear in a process list.
     pub fn script(&self) -> AppResult<String> {
         let variables = self.variables()?;
-        define(
-            variables
-                .iter()
-                .map(|(name, value)| (format!("RCLONE_S3_{name}"), *value)),
-            &self.flags()?,
-            None,
-        )
+        let key = crate::crypto::decrypt(self.text("encryptionKey"))?;
+        let bucket = format!(":s3:{}", self.text("bucket"));
+        let mut all: Vec<(String, &str)> = variables
+            .iter()
+            .map(|(name, value)| (format!("RCLONE_S3_{name}"), *value))
+            .collect();
+        if !key.is_empty() {
+            all.push(("RCLONE_CRYPT_REMOTE".into(), &bucket));
+            all.push(("RCLONE_CRYPT_FILENAME_ENCRYPTION".into(), "off"));
+            all.push(("RCLONE_CRYPT_PASSWORD".into(), &key));
+        }
+        let mut script = define(all.into_iter(), &self.flags()?, None)?;
+        if !key.is_empty() {
+            // rclone reads the password in its own reversible encoding, not as it was typed.
+            script += &format!(
+                "RCLONE_CRYPT_PASSWORD=$(printf %s \"$RCLONE_CRYPT_PASSWORD\" | docker run --rm -i {IMAGE} obscure -)\n"
+            );
+        }
+        Ok(script)
     }
 
     fn variables(&self) -> AppResult<Vec<(&'static str, &str)>> {
@@ -272,6 +292,33 @@ pub struct StorageInput {
     access: String,
     secret: String,
     flags: String,
+    #[serde(default)]
+    encrypted: Option<String>,
+    #[serde(default)]
+    key: Option<String>,
+}
+
+/// The key to store and whether to encrypt. Files already written depend on the key, so a saved
+/// one stays.
+fn encryption(saved: (bool, &str), wanted: Option<bool>, typed: &str) -> AppResult<(bool, String)> {
+    let (was_on, saved) = saved;
+    if !saved.is_empty() && !typed.is_empty() && typed != saved {
+        return bad("The encryption key cannot be changed.");
+    }
+    if saved.is_empty() && !typed.is_empty() {
+        if typed.chars().count() < 16 {
+            return bad("The encryption key must be at least 16 characters.");
+        }
+        if typed.starts_with("enc:v1:") || typed.chars().any(char::is_control) {
+            return bad("This encryption key is not valid.");
+        }
+    }
+    let on = wanted.unwrap_or(was_on);
+    let key = if saved.is_empty() { typed } else { saved };
+    if on && key.is_empty() {
+        return bad("An encryption key is required to encrypt backups.");
+    }
+    Ok((on, key.into()))
 }
 
 fn check(
@@ -302,7 +349,13 @@ pub async fn test_typed(app: &App, actor: &Actor, i: &Input) -> AppResult<()> {
     let text = |name: &str| i.text(name).trim().to_string();
     let bucket = text("bucket").trim_matches('/').to_string();
     let flags = i.list("additionalFlags")?;
-    check(&text("endpoint"), &bucket, &text("provider"), &text("accessKey"), &flags)?;
+    check(
+        &text("endpoint"),
+        &bucket,
+        &text("provider"),
+        &text("accessKey"),
+        &flags,
+    )?;
     if text("secretAccessKey").is_empty() {
         return bad("Enter the secret key.");
     }
@@ -332,20 +385,25 @@ async fn save(app: App, actor: Actor, id: Option<String>, i: StorageInput) -> Ap
             return bad("Enter the secret key again, because the endpoint has changed.");
         }
     }
+    let old = match &id {
+        Some(id) => load(&app, &actor, id).await?.0,
+        None => Value::Null,
+    };
+    let old_key = crate::crypto::decrypt(old["encryptionKey"].as_str().unwrap_or(""))?;
+    let (encrypted, key) = encryption(
+        (old["encryptionEnabled"] == true, &old_key),
+        i.encrypted.as_deref().map(|v| v == "true"),
+        i.key.as_deref().unwrap_or(""),
+    )?;
     let saved = sqlx::query(
-        r#"insert into destination ("destinationId", name, provider, endpoint, region, bucket, "accessKey", "secretAccessKey", "additionalFlags", "organizationId")
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        r#"insert into destination ("destinationId", name, provider, endpoint, region, bucket, "accessKey", "secretAccessKey", "additionalFlags", "organizationId", "encryptionEnabled", "encryptionKey")
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, nullif($12, ''))
            on conflict ("destinationId") do update set name = $2, provider = $3, endpoint = $4, region = $5, bucket = $6,
-             "accessKey" = $7, "secretAccessKey" = coalesce(nullif($8, ''), destination."secretAccessKey"), "additionalFlags" = $9
+             "accessKey" = $7, "secretAccessKey" = coalesce(nullif($8, ''), destination."secretAccessKey"), "additionalFlags" = $9,
+             "encryptionEnabled" = $11, "encryptionKey" = nullif($12, '')
            where destination."organizationId" = $10"#,
     )
-    .bind(match &id {
-        Some(id) => {
-            load(&app, &actor, id).await?;
-            id.clone()
-        }
-        None => random(21),
-    })
+    .bind(id.clone().unwrap_or_else(|| random(21)))
     .bind(name)
     .bind(i.provider.trim())
     .bind(endpoint)
@@ -355,6 +413,8 @@ async fn save(app: App, actor: Actor, id: Option<String>, i: StorageInput) -> Ap
     .bind(i.secret.trim())
     .bind(flags)
     .bind(&actor.org_id)
+    .bind(encrypted)
+    .bind(crate::crypto::encrypt(&key))
     .execute(&app.pool)
     .await?;
     if saved.rows_affected() == 0 {
@@ -423,7 +483,7 @@ pub fn retention(storage: &Storage, folder: &str, include: &str, keep: Option<i6
     let Some(keep) = keep.filter(|k| *k > 0) else {
         return String::new();
     };
-    let list = quote(&storage.path(folder));
+    let list = quote(&storage.new_file(folder));
     format!(
         "if rclone lsf --files-only --include {} --format tp --separator ';' --use-server-modtime {list} </dev/null >\"$work/files\"; then
   sort -r \"$work/files\" | tail -n +{} | cut -d';' -f2- >\"$work/old\"
@@ -442,7 +502,13 @@ fi
 
 /// Shell lines that download `key` to `file`, a path that may use shell variables.
 pub fn download(storage: &Storage, key: &str, file: &str) -> String {
-    let source = quote(&storage.path(key));
+    let source = match key.strip_suffix(".bin") {
+        Some(_) if storage.text("encryptionKey").is_empty() => {
+            return "echo 'This backup is encrypted and its storage has no encryption key. Nothing was changed.' >&2; exit 1\n".into();
+        }
+        Some(name) => quote(&format!(":crypt:{name}")),
+        None => quote(&storage.path(key)),
+    };
     // For a folder, `rclone cat` would join every file in it.
     format!(
         "echo 'Downloading the backup.'
@@ -477,9 +543,10 @@ pub async fn files(
     include: &str,
 ) -> AppResult<Vec<(String, String, String)>> {
     let script = format!(
-        "{}rclone lsf -R --files-only --include {} --format tsp --separator ';' --use-server-modtime {}",
+        "{}rclone lsf -R --files-only --include {} --include {} --format tsp --separator ';' --use-server-modtime {}",
         storage.script()?,
         quote(include),
+        quote(&format!("{include}.bin")),
         quote(&storage.path(folder))
     );
     let out = target.root_secret(&script).await?.ok()?;
@@ -495,6 +562,26 @@ pub async fn files(
     files.reverse();
     files.truncate(500);
     Ok(files)
+}
+
+/// What `rclone lsjson` says about `folder`. A folder that does not exist is empty.
+pub async fn entries(
+    target: &crate::exec::Target,
+    storage: &Storage,
+    folder: &str,
+    options: &str,
+) -> AppResult<Vec<Value>> {
+    let script = format!(
+        "{}rclone lsjson --no-mimetype --use-server-modtime {options} {} </dev/null || [ $? -eq 3 ]",
+        storage.script()?,
+        quote(&storage.path(folder))
+    );
+    let out = target.root_secret(&script).await?.ok()?;
+    let json = out.find('[').map_or("[]", |start| out[start..].trim());
+    match serde_json::from_str(json) {
+        Ok(entries) => Ok(entries),
+        Err(_) => bad("The list of files in this storage could not be read."),
+    }
 }
 
 pub fn human_size(bytes: u64) -> String {
@@ -535,6 +622,26 @@ mod tests {
         for bad in ["-v", "--a b", "--a=$(id)", "--a=b;c", "--", "--=x", "--a="] {
             assert!(!is_extra_flag(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_saved_encryption_key_stays() {
+        let key = "0123456789abcdef";
+        assert_eq!(
+            encryption((false, ""), Some(true), key).unwrap(),
+            (true, key.into())
+        );
+        assert_eq!(
+            encryption((true, key), None, "").unwrap(),
+            (true, key.into())
+        );
+        assert_eq!(
+            encryption((true, key), Some(false), "").unwrap(),
+            (false, key.into())
+        );
+        assert!(encryption((true, key), Some(true), "another-key-1234567").is_err());
+        assert!(encryption((false, ""), Some(true), "short").is_err());
+        assert!(encryption((false, ""), Some(true), "").is_err());
     }
 
     #[test]

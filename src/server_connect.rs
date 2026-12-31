@@ -131,8 +131,8 @@ async fn generate(
         return bad("Set a strong BETTER_AUTH_SECRET and encryption key before connecting.");
     }
     let key_id = random(21);
-    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
-        .map_err(anyhow::Error::from)?;
+    let key =
+        PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).map_err(anyhow::Error::from)?;
     let private = key
         .to_openssh(LineEnding::LF)
         .map_err(anyhow::Error::from)?;
@@ -195,7 +195,10 @@ async fn setup_log(app: &App, actor: &Actor, server: &str, i: &Input) -> AppResu
          where organization_id = $1 and title = any($2) order by created_at desc limit 1",
     )
     .bind(&actor.org_id)
-    .bind([format!("Prepare {}", view.name), format!("Set up {}", view.name)])
+    .bind([
+        format!("Prepare {}", view.name),
+        format!("Set up {}", view.name),
+    ])
     .fetch_optional(&app.pool)
     .await?;
     Ok(match row {
@@ -294,7 +297,10 @@ fn text(status: StatusCode, body: String) -> Response {
 }
 
 fn error_script(message: &str) -> String {
-    format!("#!/usr/bin/env bash\necho '{}' >&2\nexit 1\n", message.replace('\'', ""))
+    format!(
+        "#!/usr/bin/env bash\necho '{}' >&2\nexit 1\n",
+        message.replace('\'', "")
+    )
 }
 
 /// The address goes into a script that root runs, so only the characters of a host pass.
@@ -384,7 +390,9 @@ pub async fn script(
         register_url(&headers, &token, setup)
             .and_then(|url| connect_script(&command.public_key, &url))
             .ok_or_else(|| {
-                AppError::BadRequest("OpenDeploy was opened under an address it cannot use here.".into())
+                AppError::BadRequest(
+                    "OpenDeploy was opened under an address it cannot use here.".into(),
+                )
             })
     }
     .await;
@@ -411,9 +419,9 @@ pub async fn register(
     body: String,
 ) -> Response {
     let ip = crate::auth::client_ip(peer.ip(), &headers).to_canonical();
-    let port = body
-        .strip_prefix("port=")
-        .map_or(Some(22), |p| p.trim().parse::<u16>().ok().filter(|p| *p > 0));
+    let port = body.strip_prefix("port=").map_or(Some(22), |p| {
+        p.trim().parse::<u16>().ok().filter(|p| *p > 0)
+    });
     let setup = options.setup.as_deref() == Some("true");
     let done = async {
         let command = resolve(&app, ip, &token).await?;
@@ -526,7 +534,9 @@ async fn add(
         "Go back to OpenDeploy to complete the setup."
     } else {
         match servers::api_prepare(app, &actor, &id).await {
-            Ok(_) => "OpenDeploy is installing Docker and the rest of its requirements now. Go back to OpenDeploy to follow the progress.",
+            Ok(_) => {
+                "OpenDeploy is installing Docker and the rest of its requirements now. Go back to OpenDeploy to follow the progress."
+            }
             Err(error) => {
                 tracing::warn!(server = %id, "the setup could not start: {error:?}");
                 "The setup could not start by itself. Go back to OpenDeploy to complete it."
@@ -534,7 +544,10 @@ async fn add(
         }
     };
     let name: String = name.chars().filter(|c| !c.is_control()).collect();
-    Ok((StatusCode::OK, format!("Server \"{name}\" is connected. {next}")))
+    Ok((
+        StatusCode::OK,
+        format!("Server \"{name}\" is connected. {next}"),
+    ))
 }
 
 #[cfg(test)]

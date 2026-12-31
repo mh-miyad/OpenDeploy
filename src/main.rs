@@ -3,9 +3,6 @@ mod account;
 mod ai;
 mod api;
 mod api_files;
-mod high_availability;
-mod project_bundle;
-mod sandbox;
 mod api_keys;
 mod api_more;
 mod api_people;
@@ -35,10 +32,12 @@ mod domains;
 mod envs;
 mod error;
 mod exec;
+mod explain;
 mod files;
 mod firewall;
 mod git;
 mod health;
+mod high_availability;
 mod home;
 mod icons;
 mod jobs;
@@ -60,18 +59,20 @@ mod packages;
 mod passkeys;
 mod patches;
 mod previews;
+mod project_bundle;
 mod projects;
 mod quick_connect;
 mod registries;
 mod requests;
 mod resources;
 mod runs;
+mod sandbox;
 mod schedules;
+mod search;
+mod self_backup;
 mod server_admin;
 mod server_connect;
 mod server_script;
-mod search;
-mod self_backup;
 mod server_security;
 mod servers;
 mod services;
@@ -1042,10 +1043,7 @@ fn router(app: App) -> Router {
         .route("/drawer-logs", get(trpc::sockets::subscriptions))
         .route("/listen-deployment", get(trpc::sockets::deployment))
         .route("/sandbox-exec", get(trpc::sockets::sandbox_exec))
-        .route(
-            "/docker-container-logs",
-            get(trpc::sockets::container_logs),
-        )
+        .route("/docker-container-logs", get(trpc::sockets::container_logs))
         .route(
             "/docker-container-terminal",
             get(trpc::sockets::container_terminal),

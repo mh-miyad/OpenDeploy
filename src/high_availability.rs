@@ -123,7 +123,11 @@ async fn rebalance(app: &App, s: &Service, target: &Target) -> AppResult<()> {
         false => registry,
     };
     let auth = if !registry.is_empty() {
-        Some(Registry::load(app, &s.organization_id, registry).await?.auth)
+        Some(
+            Registry::load(app, &s.organization_id, registry)
+                .await?
+                .auth,
+        )
     } else {
         let (username, password) = (s.text("username"), s.text("password"));
         (s.text("sourceType") == "docker" && !username.is_empty() && !password.is_empty()).then(
@@ -168,7 +172,10 @@ fn is_workers_only(constraint: &str) -> bool {
 }
 
 fn preferences(placement: &Value) -> Vec<Value> {
-    placement["Preferences"].as_array().cloned().unwrap_or_default()
+    placement["Preferences"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn is_spread(preference: &Value) -> bool {
@@ -255,9 +262,11 @@ fn checks(s: &Service, nodes: &[Value], workers_only: bool) -> Vec<Value> {
     let host_ports = match &row["endpointSpecSwarm"] {
         Value::Null => s.ports.iter().any(|p| p["publishMode"] == "host"),
         endpoint => endpoint["Ports"].as_array().is_some_and(|ports| {
-            ports
-                .iter()
-                .any(|p| p["PublishMode"].as_str().is_none_or(|m| m.is_empty() || m == "host"))
+            ports.iter().any(|p| {
+                p["PublishMode"]
+                    .as_str()
+                    .is_none_or(|m| m.is_empty() || m == "host")
+            })
         }),
     };
     let replicated = row["modeSwarm"].is_null() || row["modeSwarm"]["Replicated"].is_object();
@@ -279,9 +288,7 @@ fn checks(s: &Service, nodes: &[Value], workers_only: bool) -> Vec<Value> {
         false => ("node", "nodes"),
     };
     let mounts = s.mounts.len();
-    let check = |id: &str, ok: bool, yes: String, no: String| {
-        json!({"id": id, "ok": ok, "message": if ok { yes } else { no }})
-    };
+    let check = |id: &str, ok: bool, yes: String, no: String| json!({"id": id, "ok": ok, "message": if ok { yes } else { no }});
     vec![
         check(
             "stateless",
@@ -400,7 +407,8 @@ mod tests {
 
     #[test]
     fn enabling_and_disabling_keep_other_placement_rules() {
-        let row = json!({"replicas": 1, "placementSwarm": {"Constraints": ["node.labels.zone==a"]}});
+        let row =
+            json!({"replicas": 1, "placementSwarm": {"Constraints": ["node.labels.zone==a"]}});
         let on = enabled(&row, true);
         assert_eq!(on["replicas"], 2);
         assert_eq!(
@@ -411,7 +419,10 @@ mod tests {
         assert_eq!(on["updateConfigSwarm"]["Order"], "stop-first");
         let off = disabled(&on);
         assert_eq!(off["replicas"], 1);
-        assert_eq!(off["placementSwarm"], json!({"Constraints": ["node.labels.zone==a"]}));
+        assert_eq!(
+            off["placementSwarm"],
+            json!({"Constraints": ["node.labels.zone==a"]})
+        );
         assert_eq!(off["rollbackConfigSwarm"]["Order"], "start-first");
     }
 
@@ -420,6 +431,9 @@ mod tests {
         let on = |node: &str| (node.to_string(), "running".to_string());
         assert!(health(2, &[on("a"), on("b")], 2)["degraded"].is_null());
         assert_eq!(health(2, &[on("a"), on("a")], 2)["canRebalance"], true);
-        assert_eq!(health(2, &[on("a")], 2)["degraded"], "1 of 2 replicas running.");
+        assert_eq!(
+            health(2, &[on("a")], 2)["degraded"],
+            "1 of 2 replicas running."
+        );
     }
 }

@@ -9,7 +9,14 @@ use crate::error::{AppError, AppResult, bad};
 use crate::setup::prepare_script;
 
 const LONGEST: usize = 100_000;
-const SETTINGS: [&str; 6] = ["name", "ipAddress", "port", "username", "sshKeyId", "serverType"];
+const SETTINGS: [&str; 6] = [
+    "name",
+    "ipAddress",
+    "port",
+    "username",
+    "sshKeyId",
+    "serverType",
+];
 
 /// Stores the script that `server.update` carries. The answer is what else there is to change.
 pub async fn update(
@@ -30,7 +37,11 @@ pub async fn update(
     if script.len() > LONGEST || script.contains('\0') {
         return bad("The setup script is too long or is not text.");
     }
-    let id = input.get("serverId").and_then(Value::as_str).unwrap_or("").to_string();
+    let id = input
+        .get("serverId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let row = sqlx::query(
         r#"update server set command = $3 where "serverId" = $1 and "organizationId" = $2
            returning jsonb_build_object('name', name, 'ipAddress', "ipAddress", 'port', port,

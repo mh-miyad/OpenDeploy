@@ -121,7 +121,9 @@ async fn sandbox_console(app: App, headers: HeaderMap, id: String, mut socket: W
         };
         let (done, ()) = tokio::join!(work, forward);
         let end = match done {
-            Ok(out) => serde_json::json!({"type": "exit", "exitCode": out.exit_code, "timedOut": out.timed_out}),
+            Ok(out) => {
+                serde_json::json!({"type": "exit", "exitCode": out.exit_code, "timedOut": out.timed_out})
+            }
             Err(e) => serde_json::json!({"type": "error", "message": jobs::describe(e)}),
         };
         if socket.send(send(end)).await.is_err() {
@@ -143,7 +145,9 @@ pub async fn deployment(
             serde_urlencoded::from_str(uri.query().unwrap_or("")).unwrap_or_default();
         let path = query.get("logPath").map_or("", String::as_str);
         let Some(job) = path.strip_prefix("job:").map(str::to_string) else {
-            return bad("The log of this deployment was written by another version and is not here.");
+            return bad(
+                "The log of this deployment was written by another version and is not here.",
+            );
         };
         jobs::load(&app, &actor, &job).await?;
         Ok(move |socket| follow(app, actor, job, socket))
@@ -221,7 +225,9 @@ impl Container {
             return Ok(servers::open(app, actor, server).await?.1);
         }
         let Some(service) = service.filter(|id| actor.sees_service(id)) else {
-            return Err(AppError::Forbidden("You do not have access to this container."));
+            return Err(AppError::Forbidden(
+                "You do not have access to this container.",
+            ));
         };
         let mut found = None;
         for (_, t, _) in &shape::SERVICES {
@@ -244,7 +250,9 @@ impl Container {
             .await?
             .ok()?;
         if !belongs(&labels, s.app_name()?) {
-            return Err(AppError::Forbidden("You do not have access to this container."));
+            return Err(AppError::Forbidden(
+                "You do not have access to this container.",
+            ));
         }
         Ok(target)
     }
@@ -356,7 +364,9 @@ pub async fn container_terminal(
                 Ok(session) => {
                     tracing::info!("{} opened a terminal in {}", actor.email, q.container_id);
                     relay(&app, &actor, socket, session, true).await;
-                    let _ = target.user(&terminal::hang_up(&q.container_id, &mark)).await;
+                    let _ = target
+                        .user(&terminal::hang_up(&q.container_id, &mark))
+                        .await;
                 }
                 Err(e) => refuse(socket, &jobs::describe(e)).await,
             }
@@ -564,6 +574,18 @@ async fn subscribe(app: App, actor: Actor, mut request: Value, send: mpsc::Sende
             Some(area) => format!("{area}.deploy"),
             None => name.clone(),
         };
+        // Creating a database already starts it, so the first "Deploy" often arrives while that runs.
+        if let Some(area @ ("postgres" | "mysql" | "mariadb" | "mongo" | "redis" | "libsql")) =
+            name.strip_suffix(".deploy")
+        {
+            let service = input.text(&format!("{area}Id"));
+            if swarm::is_busy(&app, &service) {
+                say(json!({"type": "data", "data": {"json": "Waiting for the first start to finish..."}})).await;
+                while swarm::is_busy(&app, &service) && !send.is_closed() {
+                    tokio::time::sleep(PAUSE).await;
+                }
+            }
+        }
         api::call(app.clone(), actor.clone(), &name, input, None).await
     };
     let started: AppResult<Value> = work.await;

@@ -12,6 +12,7 @@ use crate::access::Actor;
 use crate::api::{self, Operation, post};
 use crate::error::{AppError, AppResult, bad};
 use crate::uploads::{self, Received};
+use crate::util::in_words;
 use crate::{App, files};
 
 pub const OPERATIONS: &[Operation] = &[
@@ -43,7 +44,8 @@ async fn collect(form: &mut Multipart, field: &str, known: &[&str]) -> AppResult
     let mut names = received.fields.keys();
     if let Some(name) = names.find(|n| !known.contains(&n.as_str())) {
         return bad(format!(
-            "This version does not support the field {name} here."
+            "OpenDeploy does not know the setting \"{}\" here. (Field: {name})",
+            in_words(name)
         ));
     }
     if received.file.is_none() {
@@ -100,7 +102,10 @@ async fn container_form(app: &App, actor: &Actor, form: &mut Multipart) -> AppRe
     let field = |name: &str| form.fields.get(name).map_or("", String::as_str);
     for name in ["containerId", "destinationPath"] {
         if field(name).is_empty() {
-            return bad(format!("{name} is required."));
+            return bad(format!(
+                "Fill in the {} first. (Field: {name})",
+                in_words(name)
+            ));
         }
     }
     let server = match field("serverId") {

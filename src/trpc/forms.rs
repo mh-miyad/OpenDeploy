@@ -37,7 +37,13 @@ pub async fn adapt(
                     return bad("Choose one of this organization's registries.");
                 }
             }
-            swarm::update(app, "application", &id, &json!({"buildRegistryId": registry})).await?;
+            swarm::update(
+                app,
+                "application",
+                &id,
+                &json!({"buildRegistryId": registry}),
+            )
+            .await?;
         }
         (_, "update") if table.is_some_and(|t| t != "compose") => {
             let Some(replicas) = input.remove("replicas") else {
@@ -50,8 +56,23 @@ pub async fn adapt(
             let id = owned(app, actor, name, table, input).await?;
             swarm::update(app, table, &id, &json!({"replicas": replicas})).await?;
         }
+        ("user", "remove") => {
+            if let Some(user) = input.remove("userId") {
+                let member: Option<String> = sqlx::query_scalar(
+                    r#"select id from member where user_id = $1 and organization_id = $2"#,
+                )
+                .bind(user.as_str().unwrap_or(""))
+                .bind(&actor.org_id)
+                .fetch_optional(&app.pool)
+                .await?;
+                input.insert("memberId".into(), member.ok_or(AppError::NotFound)?.into());
+            }
+        }
         ("libsql", "create") => {
-            if input.remove("sqldNode").is_some_and(|node| node == "primary") {
+            if input
+                .remove("sqldNode")
+                .is_some_and(|node| node == "primary")
+            {
                 input.remove("sqldPrimaryUrl");
             }
         }
@@ -68,20 +89,22 @@ pub async fn adapt(
                 input.remove(field);
             }
         }
-        ("port", "update") => {
+        ("port" | "security" | "redirects", "update") => {
             input.remove("applicationId");
         }
         ("mounts", "update") => {
             let Some(expected) = input.remove("expectedContent").filter(|v| v.is_string()) else {
                 return Ok(());
             };
-            let current: Option<Option<String>> = sqlx::query_scalar(
-                r#"select content from mount where "mountId" = $1"#,
-            )
-            .bind(input.get("mountId").and_then(Value::as_str))
-            .fetch_optional(&app.pool)
-            .await?;
-            if current.flatten().is_some_and(|current| expected != current.as_str()) {
+            let current: Option<Option<String>> =
+                sqlx::query_scalar(r#"select content from mount where "mountId" = $1"#)
+                    .bind(input.get("mountId").and_then(Value::as_str))
+                    .fetch_optional(&app.pool)
+                    .await?;
+            if current
+                .flatten()
+                .is_some_and(|current| expected != current.as_str())
+            {
                 return bad("This file was changed in the meantime. Open it again before saving.");
             }
         }

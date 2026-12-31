@@ -324,9 +324,17 @@ const SPANS: [(u32, &str); 4] = [
 const SHOWN_EVENTS: usize = 500;
 
 /// The newest events, last one first.
-pub async fn events_of(target: &Target, minutes: u32, health_checks: bool) -> AppResult<Vec<Value>> {
+pub async fn events_of(
+    target: &Target,
+    minutes: u32,
+    health_checks: bool,
+) -> AppResult<Vec<Value>> {
     // Health checks run a command in the container every few seconds and would hide the rest.
-    let hide = if health_checks { "" } else { "grep -v '\"Action\":\"exec_' | " };
+    let hide = if health_checks {
+        ""
+    } else {
+        "grep -v '\"Action\":\"exec_' | "
+    };
     let script = format!(
         "docker events --since {minutes}m --until 0s --format '{{{{json .}}}}' | {hide}tail -n {SHOWN_EVENTS} || true"
     );

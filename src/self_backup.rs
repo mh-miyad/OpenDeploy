@@ -158,7 +158,7 @@ fn backup_script(row: &Value, db: &Database, storage: &Storage) -> AppResult<Str
     if !is_key(&format!("{folder}{name}")) {
         return bad("The folder or file name of this backup is not valid.");
     }
-    let file = quote(&storage.path(&format!("{folder}{name}")));
+    let file = quote(&storage.new_file(&format!("{folder}{name}")));
     let keys = if row["includeEncryptionKey"] == true {
         crypto::export()
     } else {
@@ -195,7 +195,7 @@ echo \"Saved $(rclone lsf --format s {file} </dev/null) bytes.\"
 }
 
 /// A plan of this organization. Whoever runs it must be the owner of this install.
-async fn load(app: &App, actor: &Actor, id: &str) -> AppResult<Value> {
+pub async fn load(app: &App, actor: &Actor, id: &str) -> AppResult<Value> {
     owner_only(actor)?;
     Ok(sqlx::query_scalar(
         r#"select to_jsonb(b) from backup b join destination d on d."destinationId" = b."destinationId"
@@ -205,6 +205,15 @@ async fn load(app: &App, actor: &Actor, id: &str) -> AppResult<Value> {
     .bind(&actor.org_id)
     .fetch_one(&app.pool)
     .await?)
+}
+
+/// Where one backup of OpenDeploy writes: its storage, its own folder and the folder below it.
+pub async fn place(app: &App, actor: &Actor, id: &str) -> AppResult<(Storage, String, String)> {
+    let row = load(app, actor, id).await?;
+    let storage = storage::load(app, actor, row["destinationId"].as_str().unwrap_or("")).await?;
+    let text = |key: &str| row[key].as_str().unwrap_or("");
+    let folder = folder_of(text("appName"), text("prefix"));
+    Ok((storage, text("appName").to_string(), folder))
 }
 
 pub async fn run(app: &App, actor: &Actor, id: &str) -> AppResult<String> {
@@ -545,7 +554,9 @@ pub async fn restore(
     let storage = storage::load(&app, &actor, &i.storage).await?;
     let (_, target) = servers::open(&app, &actor, "local").await?;
     if dokploy::is_on(&target).await? {
-        return bad("Dokploy runs on this machine too and keeps its files in the same folder, which a restore replaces. Move everything from Dokploy first, or restore on another machine.");
+        return bad(
+            "Dokploy runs on this machine too and keeps its files in the same folder, which a restore replaces. Move everything from Dokploy first, or restore on another machine.",
+        );
     }
     let db = Database::new(&app).await?;
     // PostgreSQL cuts longer names off without an error.

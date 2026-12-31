@@ -152,10 +152,14 @@ pub async fn run(app: App, actor: Actor, action: &str, id: String, i: Input) -> 
             .iter()
             .map(|k| {
                 let fields: Vec<_> = every_field(k)
-                    .map(|f| json!({"key": f.key, "label": f.label, "secret": f.secret, "required": f.required}))
+                    .map(|f| {
+                        let mut field = json!({"key": f.key, "label": f.label, "secret": f.secret, "required": f.required});
+                        super::hints::add(k.id, &mut field);
+                        field
+                    })
                     .collect();
                 let signals: Vec<_> = k.signals.iter().map(|s| s.id()).collect();
-                json!({"type": k.id, "label": k.name, "signals": signals, "credentialFields": fields})
+                json!({"type": k.id, "label": k.name, "docsUrl": super::hints::docs(k.id), "signals": signals, "credentialFields": fields})
             })
             .collect()),
         "create" => {

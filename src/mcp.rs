@@ -70,8 +70,20 @@ const COMMON: &[&str] = &[
 
 /// Fields whose values never reach a model.
 const SECRET: [&str; 14] = [
-    "password", "secret", "token", "privatekey", "apikey", "accesskey", "clientsecret", "webhooksecret",
-    "encryptionkey", "backupcodes", "env", "buildargs", "buildsecrets", "connectionstring",
+    "password",
+    "secret",
+    "token",
+    "privatekey",
+    "apikey",
+    "accesskey",
+    "clientsecret",
+    "webhooksecret",
+    "encryptionkey",
+    "backupcodes",
+    "env",
+    "buildargs",
+    "buildsecrets",
+    "connectionstring",
 ];
 
 fn is_secret(name: &str) -> bool {
@@ -114,19 +126,24 @@ pub fn redact(value: &mut Value) {
 }
 
 fn is_destructive(name: &str) -> bool {
-    let action = name.split_once('.').map_or("", |(_, action)| action).to_lowercase();
-    ["delete", "remove", "stop", "clean", "kill", "restore", "prune", "drop"]
-        .iter()
-        .any(|word| action.contains(word))
+    let action = name
+        .split_once('.')
+        .map_or("", |(_, action)| action)
+        .to_lowercase();
+    [
+        "delete", "remove", "stop", "clean", "kill", "restore", "prune", "drop",
+    ]
+    .iter()
+    .any(|word| action.contains(word))
 }
 
 fn tool(name: &str, reads: bool, text: &str, fields: &[(String, bool)]) -> Value {
-    let kind = |field: &str| match field.ends_with("Id") || matches!(field, "name" | "description") {
+    let kind = |field: &str| match field.ends_with("Id") || matches!(field, "name" | "description")
+    {
         true => json!({"type": "string"}),
         false => json!({}),
     };
-    let properties: Map<String, Value> =
-        fields.iter().map(|(f, _)| (f.clone(), kind(f))).collect();
+    let properties: Map<String, Value> = fields.iter().map(|(f, _)| (f.clone(), kind(f))).collect();
     let required: Vec<&String> = fields.iter().filter(|(_, r)| *r).map(|(f, _)| f).collect();
     json!({
         "name": name.replace('.', "-"), "description": text,
@@ -163,7 +180,11 @@ fn tools() -> Value {
 }
 
 fn search(query: &str) -> Value {
-    let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+    let words: Vec<String> = query
+        .to_lowercase()
+        .split_whitespace()
+        .map(String::from)
+        .collect();
     let mut found = api::names();
     found.retain(|(name, text)| {
         let all = format!("{name} {text}").to_lowercase();
@@ -186,16 +207,30 @@ async fn use_tool(app: &App, actor: Actor, params: &Value) -> AppResult<Value> {
     let name = params["name"].as_str().unwrap_or("");
     let given = params["arguments"].as_object().cloned().unwrap_or_default();
     let (name, input) = match name {
-        SEARCH => return Ok(search(given.get("query").and_then(Value::as_str).unwrap_or(""))),
+        SEARCH => {
+            return Ok(search(
+                given.get("query").and_then(Value::as_str).unwrap_or(""),
+            ));
+        }
         CALL => (
-            given.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
-            given.get("input").and_then(Value::as_object).cloned().unwrap_or_default(),
+            given
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            given
+                .get("input")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default(),
         ),
         name => (name.replacen('-', ".", 1), given),
     };
     // Changes made with hidden values would overwrite the real ones.
     if json!(input).to_string().contains(REDACTED) {
-        return bad(format!("Replace every {REDACTED} by the real value, or leave the field out."));
+        return bad(format!(
+            "Replace every {REDACTED} by the real value, or leave the field out."
+        ));
     }
     let mut answer = api::call(app.clone(), actor, &name, Input::new(input), None).await?;
     redact(&mut answer);
@@ -207,13 +242,15 @@ fn result(id: &Value, result: Value) -> Response {
 }
 
 fn error(id: &Value, code: i32, message: &str) -> Response {
-    Json(json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})).into_response()
+    Json(json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}))
+        .into_response()
 }
 
 pub async fn is_on(app: &App) -> AppResult<bool> {
-    let on: Option<bool> = sqlx::query_scalar(r#"select "mcpEnabled" from "webServerSettings" limit 1"#)
-        .fetch_optional(&app.pool)
-        .await?;
+    let on: Option<bool> =
+        sqlx::query_scalar(r#"select "mcpEnabled" from "webServerSettings" limit 1"#)
+            .fetch_optional(&app.pool)
+            .await?;
     Ok(on.unwrap_or(false))
 }
 
@@ -291,7 +328,13 @@ pub async fn turn(app: &App, on: bool) -> AppResult<()> {
 pub async fn handle(State(app): State<App>, mut headers: HeaderMap, body: Bytes) -> Response {
     match is_on(&app).await {
         Ok(true) => {}
-        Ok(false) => return (StatusCode::NOT_FOUND, "MCP is turned off in the profile settings.").into_response(),
+        Ok(false) => {
+            return (
+                StatusCode::NOT_FOUND,
+                "MCP is turned off in the profile settings.",
+            )
+                .into_response();
+        }
         Err(e) => return api::refusal(e),
     }
     let bearer = headers
@@ -320,11 +363,17 @@ pub async fn handle(State(app): State<App>, mut headers: HeaderMap, body: Bytes)
     match method {
         "initialize" => {
             let asked = params["protocolVersion"].as_str().unwrap_or("");
-            let version = VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]);
-            result(id, json!({
-                "protocolVersion": version, "capabilities": {"tools": {}}, "instructions": GUIDE,
-                "serverInfo": {"name": "opendeploy", "title": "OpenDeploy", "version": update::VERSION},
-            }))
+            let version = VERSIONS
+                .iter()
+                .find(|v| **v == asked)
+                .unwrap_or(&VERSIONS[0]);
+            result(
+                id,
+                json!({
+                    "protocolVersion": version, "capabilities": {"tools": {}}, "instructions": GUIDE,
+                    "serverInfo": {"name": "opendeploy", "title": "OpenDeploy", "version": update::VERSION},
+                }),
+            )
         }
         "ping" => result(id, json!({})),
         "tools/list" => result(id, json!({"tools": tools()})),
@@ -337,7 +386,10 @@ pub async fn handle(State(app): State<App>, mut headers: HeaderMap, body: Bytes)
             if short.len() < text.len() {
                 short += "\n[The rest was cut off. Ask for less.]";
             }
-            result(id, json!({"content": [{"type": "text", "text": short}], "isError": failed}))
+            result(
+                id,
+                json!({"content": [{"type": "text", "text": short}], "isError": failed}),
+            )
         }
         _ => error(id, -32601, "This method is not supported."),
     }
@@ -361,16 +413,25 @@ mod tests {
             "list": [{"privateKey": "k", "environmentId": "e1", "password": ""}],
         });
         redact(&mut row);
-        assert_eq!(row, json!({
-            "name": "web", "env": "A=[hidden]\nB=[hidden]", "databasePassword": "[hidden]", "refreshToken": "[hidden]",
-            "envVars": 1, "list": [{"privateKey": "[hidden]", "environmentId": "e1", "password": ""}],
-        }));
+        assert_eq!(
+            row,
+            json!({
+                "name": "web", "env": "A=[hidden]\nB=[hidden]", "databasePassword": "[hidden]", "refreshToken": "[hidden]",
+                "envVars": 1, "list": [{"privateKey": "[hidden]", "environmentId": "e1", "password": ""}],
+            })
+        );
     }
 
     #[test]
     fn operations_are_found_by_words() {
         let found = search("redis stop");
-        assert!(found.as_array().unwrap().iter().any(|o| o["name"] == "redis.stop"));
+        assert!(
+            found
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["name"] == "redis.stop")
+        );
         assert!(is_destructive("redis.stop") && !is_destructive("redis.create"));
     }
 }

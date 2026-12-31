@@ -275,11 +275,22 @@ fn belongs(container: &Value, service: &str) -> bool {
         })
 }
 
-/// The load of the containers of one name, within `service` if one is given.
+/// The processor and memory that the containers of a service use, if it has any.
+pub fn used_by(containers: &Value, service: &str) -> Option<(f64, f64)> {
+    let own: Vec<&Value> = containers
+        .as_array()?
+        .iter()
+        .filter(|c| belongs(c, service))
+        .collect();
+    let sum = |key| own.iter().map(|c| number(c, key)).sum();
+    (!own.is_empty()).then(|| (sum("cpu"), sum("memUsed")))
+}
+
+/// The load of the containers of one name, or of all within `service`.
 pub async fn container(
     app: &App,
     server: &str,
-    name: &str,
+    name: Option<&str>,
     range: &str,
     service: Option<&str>,
 ) -> AppResult<Value> {
@@ -289,7 +300,9 @@ pub async fn container(
             .3
             .as_array()?
             .iter()
-            .filter(|c| is_named(c, name) && service.is_none_or(|s| belongs(c, s)))
+            .filter(|c| {
+                name.is_none_or(|n| is_named(c, n)) && service.is_none_or(|s| belongs(c, s))
+            })
             .collect();
         if found.is_empty() {
             return None;
@@ -305,6 +318,11 @@ pub async fn container(
             "diskWrite",
         ] {
             point[key] = hundredths(found.iter().map(|c| number(c, key)).sum()).into();
+        }
+        // A container without a limit reports all the memory of the server.
+        let most = number(&row.2, "memTotal");
+        if most > 0.0 && number(&point, "memLimit") > most {
+            point["memLimit"] = most.into();
         }
         Some((row.0, point))
     });
@@ -343,7 +361,9 @@ mod tests {
     #[test]
     fn containers_are_found_by_name_and_service() {
         let c = json!({"name": "shop-1.1.abc", "service": "shop-1", "project": "p"});
-        assert!(is_named(&c, "shop-1") && is_named(&c, "shop-1.1.abc") && is_named(&c, "shop-1.2.x"));
+        assert!(
+            is_named(&c, "shop-1") && is_named(&c, "shop-1.1.abc") && is_named(&c, "shop-1.2.x")
+        );
         assert!(!is_named(&c, "shop") && !is_named(&c, "shop-12"));
         assert!(belongs(&c, "shop-1") && belongs(&c, "p") && !belongs(&c, "shop"));
     }

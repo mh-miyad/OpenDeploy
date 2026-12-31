@@ -93,7 +93,7 @@ impl Plan {
         if !is_key(&key) {
             return bad("The folder of this backup is not valid.");
         }
-        let file = quote(&self.storage.path(&key));
+        let file = quote(&self.storage.new_file(&key));
         // tar ends with 1 if a file changed while it was read, which is normal on a live volume.
         let tar = format!(
             "{{ docker run --rm -v {}:/volume:ro {TAR_IMAGE} tar --numeric-owner -cf - -C /volume . </dev/null || [ $? -eq 1 ]; }}",
@@ -504,6 +504,58 @@ pub async fn download_link(
     ))
 }
 
+/// A volume the service mounts, or one that Docker named after its Compose project.
+fn is_own_volume(volume: &str, app_name: &str, compose: bool, mounts: &[Value]) -> bool {
+    let mounted = mounts
+        .iter()
+        .any(|m| m["type"] == "volume" && m["volumeName"] == volume);
+    mounted || compose && volume.starts_with(&format!("{app_name}_"))
+}
+
+/// Replaces a volume with any file of a storage, without a saved backup plan.
+pub async fn restore_file(
+    app: &App,
+    actor: &Actor,
+    (table, id): (&'static str, &str),
+    volume: &str,
+    destination: &str,
+    file: &str,
+) -> AppResult<String> {
+    let service = swarm::load(app, actor, table, id).await?;
+    if !is_docker_name(volume) {
+        return bad("The volume name is not valid.");
+    }
+    let name = service.app_name()?.to_string();
+    // The name is typed freely, so it could be the volume of a service the caller may not touch.
+    if !actor.is_admin() && !is_own_volume(volume, &name, table == "compose", &service.mounts) {
+        return bad(
+            "Only an admin can restore into a volume that does not belong to this service.",
+        );
+    }
+    let plan = Plan {
+        row: Value::Null,
+        storage: storage::load(app, actor, destination).await?,
+        volume: volume.to_string(),
+        folder: name.clone(),
+        runner: Runner::Swarm(name),
+        service,
+    };
+    let key = chosen_file(&plan.folder, "", file)?;
+    let own = [format!("{}/", plan.folder), format!("{}_", plan.folder)];
+    if !actor.is_admin() && !own.iter().any(|folder| key.starts_with(folder)) {
+        return bad("This backup file does not belong to this service.");
+    }
+    let script = plan.restore_script(&key)?;
+    let (_, target) = servers::open(app, actor, plan.service.server_id()).await?;
+    let lock = swarm::lock(app, &plan.service.id)?;
+    let title = format!("Restore volume {}", plan.volume);
+    jobs::spawn(app, actor, title, move |job: Arc<Job>| async move {
+        let _lock = lock;
+        target.root_secret_job(&script, &job).await
+    })
+    .await
+}
+
 pub async fn restore(
     State(app): State<App>,
     actor: Actor,
@@ -516,4 +568,22 @@ pub async fn restore(
     Ok(Redirect::to(
         &start(&app, &actor, &id, plan, "Restore", script).await?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn members_restore_only_into_volumes_of_the_service() {
+        let mounts = [
+            serde_json::json!({"type": "volume", "volumeName": "data"}),
+            serde_json::json!({"type": "bind", "volumeName": "other"}),
+        ];
+        assert!(is_own_volume("data", "web-abc", false, &mounts));
+        assert!(is_own_volume("shop-abc_db", "shop-abc", true, &[]));
+        assert!(!is_own_volume("other", "web-abc", false, &mounts));
+        assert!(!is_own_volume("shop-abc_db", "shop-abc", false, &[]));
+        assert!(!is_own_volume("shop-abcd_db", "shop-abc", true, &[]));
+    }
 }

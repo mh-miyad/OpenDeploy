@@ -86,7 +86,7 @@ function Register() {
 		}
 		toast.success("Your server is ready");
 		await queryClient.invalidateQueries({ refetchType: "none" });
-		await navigate({ to: "/projects" });
+		await navigate({ to: "/home" });
 	};
 
 	const field = (

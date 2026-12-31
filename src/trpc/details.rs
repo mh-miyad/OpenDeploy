@@ -54,14 +54,16 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             result["file"].take()
         }
         "compose.loadMountsByService" => container_mounts(app, actor, i).await?,
+        "backup.listBackupFiles" => super::restore::list(app, actor, name, i).await?,
+        "backup.listBackupFilesByBackupId" => super::restore::stored(app, actor, name, i).await?,
         "destination.all" => {
             api::allow(actor, name, "", i)?;
-            of_organization(app, actor, &shape::STORAGE).await?.into()
+            storages(app, actor).await?.into()
         }
         "destination.one" => {
             let id = i.text("destinationId");
             api::allow(actor, name, &id, i)?;
-            let mut rows = of_organization(app, actor, &shape::STORAGE).await?;
+            let mut rows = storages(app, actor).await?;
             rows.retain(|d| d["destinationId"] == id.as_str());
             only(rows)?
         }
@@ -78,7 +80,14 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             let rows = public(app, actor, name, i, &[]).await?;
             let ids = shape::ids(rows.as_array().map_or(&[], Vec::as_slice), "bitbucketId");
             let mut rows = find(app, &shape::BITBUCKET, "bitbucketId", &ids).await?;
-            shape::one(app, &mut rows, "gitProvider", "gitProviderId", &shape::GIT_PROVIDER).await?;
+            shape::one(
+                app,
+                &mut rows,
+                "gitProvider",
+                "gitProviderId",
+                &shape::GIT_PROVIDER,
+            )
+            .await?;
             rows.iter()
                 .map(|r| pick(r, &["bitbucketId", "gitProvider"]))
                 .collect()
@@ -93,14 +102,25 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             // Refuses providers the caller may not see.
             public(app, actor, name, i, &[key]).await?;
             let mut rows = find(app, table, key, &[i.text(key)]).await?;
-            shape::one(app, &mut rows, "gitProvider", "gitProviderId", &shape::GIT_PROVIDER).await?;
+            shape::one(
+                app,
+                &mut rows,
+                "gitProvider",
+                "gitProviderId",
+                &shape::GIT_PROVIDER,
+            )
+            .await?;
             only(rows)?
         }
         "telemetryProvider.availableTypes" => {
             let kinds = public(app, actor, name, i, &[]).await?;
             list(&kinds, |k| {
                 let mut kind = k.clone();
-                for field in kind["credentialFields"].as_array_mut().into_iter().flatten() {
+                for field in kind["credentialFields"]
+                    .as_array_mut()
+                    .into_iter()
+                    .flatten()
+                {
                     let kind = match (field["secret"] == true, text(&field["key"])) {
                         (true, _) => "password",
                         (_, "endpoint") => "url",
@@ -121,7 +141,14 @@ async fn one_of(app: &App, actor: &Actor, t: &'static Table, id: &str) -> AppRes
     check_owner(app, actor, rows.first().unwrap_or(&Value::Null)).await?;
     add_owners(app, &mut rows).await?;
     if rows.iter().any(|r| r.get("destinationId").is_some()) {
-        shape::one(app, &mut rows, "destination", "destinationId", &shape::DESTINATION).await?;
+        shape::one(
+            app,
+            &mut rows,
+            "destination",
+            "destinationId",
+            &shape::DESTINATION,
+        )
+        .await?;
     }
     if t.name == "schedule" {
         shape::one(app, &mut rows, "server", "serverId", &shape::SERVER).await?;
@@ -153,7 +180,10 @@ async fn file_on_disk(app: &App, actor: &Actor, id: &str) -> AppResult<Value> {
         return Ok(Value::Null);
     };
     let (_, target) = servers::reach(app, actor, s.server_id()).await?;
-    let (folder, file) = (quote(&format!("{}/files", s.dir()?)), quote(&s.file_path(&mount)?));
+    let (folder, file) = (
+        quote(&format!("{}/files", s.dir()?)),
+        quote(&s.file_path(&mount)?),
+    );
     let out = target
         .root(&format!(
             r#"base=$(realpath {folder} 2>/dev/null) && real=$(realpath {file} 2>/dev/null) || exit 0
@@ -165,7 +195,9 @@ true"#
     let Some(content) = out.strip_prefix("found\n") else {
         return Ok(Value::Null);
     };
-    let bytes = STANDARD.decode(content.replace('\n', "")).unwrap_or_default();
+    let bytes = STANDARD
+        .decode(content.replace('\n', ""))
+        .unwrap_or_default();
     Ok(String::from_utf8(bytes).ok().into())
 }
 
@@ -175,7 +207,12 @@ async fn container_mounts(app: &App, actor: &Actor, i: &Input) -> AppResult<Valu
     let (_, target) = servers::reach(app, actor, s.server_id()).await?;
     let (own, service) = (s.app_name()?, i.text("serviceName"));
     let filters = if compose::is_stack(&s) {
-        format!("--filter {}", quote(&format!("label=com.docker.swarm.service.name={own}_{service}")))
+        format!(
+            "--filter {}",
+            quote(&format!(
+                "label=com.docker.swarm.service.name={own}_{service}"
+            ))
+        )
     } else {
         format!(
             "--filter {} --filter {}",
@@ -234,6 +271,17 @@ async fn agent(app: &App, actor: &Actor, server: &str) -> AppResult<&'static str
     })
 }
 
+/// Only those who can change a storage may read its encryption key back.
+async fn storages(app: &App, actor: &Actor) -> AppResult<Vec<Value>> {
+    let mut rows = of_organization(app, actor, &shape::STORAGE).await?;
+    for row in &mut rows {
+        if !actor.is_admin() && row["encryptionKey"].is_string() {
+            row["encryptionKey"] = MASK.into();
+        }
+    }
+    Ok(rows)
+}
+
 /// Shown in place of a saved secret. Forms send it back when nobody typed a new one.
 pub const MASK: &str = "********";
 
@@ -253,11 +301,15 @@ mod tests {
 
     #[test]
     fn masks_never_replace_a_secret() {
-        let mut input = json!({"name": "a", "secretAccessKey": MASK, "config": {"token": MASK, "zone": "z"}})
-            .as_object()
-            .unwrap()
-            .clone();
+        let mut input =
+            json!({"name": "a", "secretAccessKey": MASK, "config": {"token": MASK, "zone": "z"}})
+                .as_object()
+                .unwrap()
+                .clone();
         drop_masks(&mut input);
-        assert_eq!(Value::Object(input), json!({"name": "a", "config": {"zone": "z"}}));
+        assert_eq!(
+            Value::Object(input),
+            json!({"name": "a", "config": {"zone": "z"}})
+        );
     }
 }

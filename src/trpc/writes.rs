@@ -3,8 +3,8 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{actions, details, machine};
 use super::shape::SERVICES;
+use super::{actions, details, machine};
 use crate::access::Actor;
 use crate::api::Input;
 use crate::error::{AppError, AppResult, bad};
@@ -44,7 +44,8 @@ pub async fn run(
             return bad("This feature is only available in Dokploy Cloud");
         }
         ("ownershipTransfer", "create") => {
-            crate::ownership::create(app, actor, text("email"), text("password").to_string()).await?
+            crate::ownership::create(app, actor, text("email"), text("password").to_string())
+                .await?
         }
         ("ownershipTransfer", "accept") => crate::ownership::accept(app, actor).await?,
         ("ownershipTransfer", "cancel") => {
@@ -76,11 +77,13 @@ pub async fn run(
         ("organization", "updateSensitiveActionVerification") => {
             owner_only(actor)?;
             let on = input.get("enabled") == Some(&true.into());
-            sqlx::query("update organization set require_sensitive_action_verification = $1 where id = $2")
-                .bind(on)
-                .bind(&actor.org_id)
-                .execute(&app.pool)
-                .await?;
+            sqlx::query(
+                "update organization set require_sensitive_action_verification = $1 where id = $2",
+            )
+            .bind(on)
+            .bind(&actor.org_id)
+            .execute(&app.pool)
+            .await?;
             json!({"success": true})
         }
         ("mcp", "updateSettings") => {
@@ -112,6 +115,10 @@ pub async fn run(
         ("previewDeployment", "deploy") => {
             actions::deploy_preview(app, actor, &Input::new(input)).await?
         }
+        // The profile and avatar forms send no password, which the public API insists on.
+        ("user", "update") if text("password").is_empty() && text("currentPassword").is_empty() => {
+            profile(app, actor, &Input::new(input)).await?
+        }
         ("compose", "fetchSourceType") => {
             actions::fetch_source_type(app, actor, &Input::new(input)).await?
         }
@@ -136,14 +143,22 @@ pub async fn run(
 
 /// The same for the commands whose log the interface follows.
 pub async fn subscription(
-    _app: &App,
-    _actor: &Actor,
+    app: &App,
+    actor: &Actor,
     name: &str,
     mut input: Map<String, Value>,
 ) -> AppResult<Outcome> {
     let (area, _) = name.split_once('.').ok_or(AppError::NotFound)?;
     clean(area, &mut input);
-    Ok(Outcome::Pass(input))
+    Ok(match name {
+        "backup.restoreBackupWithLogs" => {
+            Outcome::Done(super::restore::database(app, actor, name, input).await?)
+        }
+        "volumeBackups.restoreVolumeBackupWithLogs" => {
+            Outcome::Done(super::restore::volume(app, actor, name, input).await?)
+        }
+        _ => Outcome::Pass(input),
+    })
 }
 
 fn owner_only(actor: &Actor) -> AppResult<()> {
@@ -155,7 +170,12 @@ fn owner_only(actor: &Actor) -> AppResult<()> {
 
 fn clean(area: &str, input: &mut Map<String, Value>) {
     for field in NOISE {
-        input.remove(*field);
+        // Organizations are named by it, and a user is removed by theirs.
+        let meant = (area == "organization" && *field == "organizationId")
+            || (area == "user" && *field == "userId");
+        if !meant {
+            input.remove(*field);
+        }
     }
     details::drop_masks(input);
     // The edit form names the row of the settings too, which the notification already knows.
@@ -175,6 +195,44 @@ fn clean(area: &str, input: &mut Map<String, Value>) {
     }
 }
 
+/// A new email address is as good as a new password for whoever controls it, so it needs a
+/// confirmed identity, which the interface asks for when told so.
+async fn profile(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
+    let email = match i.has("email") {
+        true => Some(crate::account::clean_email(&i.text("email"))?),
+        false => None,
+    }
+    .filter(|email| *email != actor.email.to_lowercase());
+    if email.is_some() && !super::verified_lately(app, &actor.token).await? {
+        return Err(AppError::Forbidden(super::VERIFY));
+    }
+    let image = i.has("image").then(|| i.text("image"));
+    if image.as_ref().is_some_and(|image| image.len() > 2_000_000) {
+        return bad("Choose a smaller picture.");
+    }
+    let name = |field: &str| i.has(field).then(|| i.text(field).trim().to_string());
+    let (first, last) = (name("firstName"), name("lastName"));
+    if [&first, &last].into_iter().flatten().any(|n| n.len() > 100) {
+        return bad("That name is too long.");
+    }
+    let changed = sqlx::query(
+        r#"update "user" set "firstName" = coalesce($1, "firstName"), "lastName" = coalesce($2, "lastName"),
+             image = coalesce($3, image), email = coalesce($4, email), updated_at = now() at time zone 'utc'
+           where id = $5 and not exists (select 1 from "user" where lower(email) = $4 and id <> $5)"#,
+    )
+    .bind(first)
+    .bind(last)
+    .bind(image)
+    .bind(email)
+    .bind(&actor.id)
+    .execute(&app.pool)
+    .await?;
+    if changed.rows_affected() == 0 {
+        return bad("Another account already uses this email address.");
+    }
+    Ok(true.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,6 +244,9 @@ mod tests {
             .unwrap()
             .clone();
         clean("mongo", &mut input);
-        assert_eq!(Value::Object(input), json!({"mongoId": "m", "command": "x"}));
+        assert_eq!(
+            Value::Object(input),
+            json!({"mongoId": "m", "command": "x"})
+        );
     }
 }

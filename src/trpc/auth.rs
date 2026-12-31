@@ -34,7 +34,11 @@ fn with_cookies(from: Response, body: Value) -> Response {
     answer
 }
 
-pub async fn read(State(app): State<App>, Path(name): Path<String>, headers: HeaderMap) -> Response {
+pub async fn read(
+    State(app): State<App>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     let work = async {
         let session = Session::find(&app, &headers).await?;
         match (name.as_str(), session) {
@@ -126,12 +130,11 @@ async fn open(
             };
             sign_in(app, headers, &user).await?
         }
-        "passkey/sign-in-options" => {
-            passkeys::ask_login(State(app.clone()), headers.clone()).await
-        }
+        "passkey/sign-in-options" => passkeys::ask_login(State(app.clone()), headers.clone()).await,
         "passkey/sign-in" => {
-            let input = serde_json::from_value(input.clone())
-                .map_err(|_| AppError::BadRequest("The answer of the browser is incomplete.".into()))?;
+            let input = serde_json::from_value(input.clone()).map_err(|_| {
+                AppError::BadRequest("The answer of the browser is incomplete.".into())
+            })?;
             let response = passkeys::login(State(app.clone()), headers.clone(), Json(input)).await;
             if !response.status().is_success() {
                 return Ok(Some(response));
@@ -220,7 +223,10 @@ async fn signed_in(
             return Ok(Json(json!({"totpURI": uri, "backupCodes": codes})).into_response());
         }
         "two-factor/verify-totp" => {
-            if two_factor::finish(app, &actor, &text("code")).await?.is_some() {
+            if two_factor::finish(app, &actor, &text("code"))
+                .await?
+                .is_some()
+            {
                 return bad(two_factor::WRONG_CODE);
             }
         }
@@ -237,8 +243,9 @@ async fn signed_in(
             return passkeys::ask_new(app, &actor, headers, &text("name")).await;
         }
         "passkey/register" => {
-            let input = serde_json::from_value(input)
-                .map_err(|_| AppError::BadRequest("The answer of the browser is incomplete.".into()))?;
+            let input = serde_json::from_value(input).map_err(|_| {
+                AppError::BadRequest("The answer of the browser is incomplete.".into())
+            })?;
             return Ok(passkeys::finish(state, actor, headers.clone(), Json(input)).await);
         }
         "passkey/delete" => {

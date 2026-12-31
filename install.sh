@@ -148,14 +148,20 @@ if [ ! -f "$settings" ]; then
     if [ -n "$wsl" ] || command -v Xorg Xwayland gnome-shell plasmashell >/dev/null; then listen=127.0.0.1; else listen=0.0.0.0; fi
   fi
   say "Creating the database"
+  if docker container inspect opendeploy-postgres >/dev/null 2>&1 && ! docker volume inspect opendeploy-postgres >/dev/null 2>&1; then
+    fail "A container named opendeploy-postgres exists already. Remove or rename it and run this again."
+  fi
   if docker volume inspect opendeploy-postgres >/dev/null 2>&1; then
     fail "There is a database of an earlier install (Docker volume opendeploy-postgres), but its password in $settings is missing. Restore that file, or delete the container and the volume opendeploy-postgres if you do not need the data."
   fi
-  for try in 1 2 3; do
-    if docker pull -q postgres:17-alpine >/dev/null; then break; fi
-    [ "$try" -lt 3 ] || fail "Docker could not download the database. Check the internet connection of this machine and run this again."
-    sleep 5
-  done
+  if ! docker image inspect postgres:17-alpine >/dev/null 2>&1; then
+    echo "Downloading the database. This can take a few minutes."
+    for try in 1 2 3; do
+      if timeout 600 docker pull -q postgres:17-alpine >/dev/null; then break; fi
+      [ "$try" -lt 3 ] || fail "Docker could not download the database. Check the internet connection of this machine and run this again."
+      sleep 5
+    done
+  fi
   database_port=5432
   while taken "$database_port"; do database_port=$((database_port + 1)); done
   password=$(secret)
@@ -172,7 +178,12 @@ SETTINGS
    printf 'POSTGRES_USER=opendeploy\nPOSTGRES_DB=opendeploy\nPOSTGRES_PASSWORD=%s\n' "$password" >"$work/database.env")
   docker run -d --name opendeploy-postgres --restart unless-stopped --env-file "$work/database.env" \
     -p "127.0.0.1:$database_port:5432" -v opendeploy-postgres:/var/lib/postgresql/data postgres:17-alpine \
-    postgres -c shared_buffers=32MB -c max_connections=40 -c maintenance_work_mem=32MB -c min_wal_size=32MB -c max_wal_size=256MB -c jit=off >/dev/null
+    postgres -c shared_buffers=32MB -c max_connections=40 -c maintenance_work_mem=32MB -c min_wal_size=32MB -c max_wal_size=256MB -c jit=off >/dev/null || {
+    # Left behind, the volume would make every later run stop, because its password is not kept.
+    docker rm -f opendeploy-postgres >/dev/null 2>&1 || true
+    docker volume rm opendeploy-postgres >/dev/null 2>&1 || true
+    fail "The database could not be started. The message of Docker above says why."
+  }
   mv "$settings.part" "$settings"
 fi
 if [ -n "$listen" ]; then

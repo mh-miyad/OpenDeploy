@@ -24,30 +24,72 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const INTERNAL: Duration = Duration::from_secs(15);
 
 const TEMPLATES: [(&str, &str, &str, &[&str]); 11] = [
-    ("base", "ubuntu:24.04", "Ubuntu 24.04 with a POSIX shell and coreutils", &[]),
-    ("alpine", "alpine:3.20", "Alpine 3.20, the smallest image (busybox)", &[]),
-    ("python", "python:3.13-slim", "Python 3.13 (pip available)", &[]),
+    (
+        "base",
+        "ubuntu:24.04",
+        "Ubuntu 24.04 with a POSIX shell and coreutils",
+        &[],
+    ),
+    (
+        "alpine",
+        "alpine:3.20",
+        "Alpine 3.20, the smallest image (busybox)",
+        &[],
+    ),
+    (
+        "python",
+        "python:3.13-slim",
+        "Python 3.13 (pip available)",
+        &[],
+    ),
     ("node", "node:22-slim", "Node.js 22 (npm available)", &[]),
-    ("bun", "oven/bun:1", "Bun 1.x runtime and package manager", &[]),
-    ("deno", "denoland/deno:debian", "Deno 2.x", &["DENO_DIR=/home/user/.cache/deno"]),
+    (
+        "bun",
+        "oven/bun:1",
+        "Bun 1.x runtime and package manager",
+        &[],
+    ),
+    (
+        "deno",
+        "denoland/deno:debian",
+        "Deno 2.x",
+        &["DENO_DIR=/home/user/.cache/deno"],
+    ),
     ("go", "golang:1.24", "Go 1.24", &[]),
-    ("rust", "rust:1-slim", "Rust stable (cargo available)", &[
-        "CARGO_HOME=/home/user/.cargo",
-        "PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    ]),
-    ("ruby", "ruby:3.3-slim", "Ruby 3.3 (gem and bundler available)", &[
-        "GEM_HOME=/home/user/.gem",
-        "BUNDLE_APP_CONFIG=/home/user/.bundle",
-        "PATH=/home/user/.gem/bin:/usr/local/bundle/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    ]),
-    ("java", "eclipse-temurin:21-jdk", "Java 21 JDK (Eclipse Temurin)", &[]),
+    (
+        "rust",
+        "rust:1-slim",
+        "Rust stable (cargo available)",
+        &[
+            "CARGO_HOME=/home/user/.cargo",
+            "PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        ],
+    ),
+    (
+        "ruby",
+        "ruby:3.3-slim",
+        "Ruby 3.3 (gem and bundler available)",
+        &[
+            "GEM_HOME=/home/user/.gem",
+            "BUNDLE_APP_CONFIG=/home/user/.bundle",
+            "PATH=/home/user/.gem/bin:/usr/local/bundle/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        ],
+    ),
+    (
+        "java",
+        "eclipse-temurin:21-jdk",
+        "Java 21 JDK (Eclipse Temurin)",
+        &[],
+    ),
     ("php", "php:8.3-cli", "PHP 8.3 CLI", &[]),
 ];
 
 fn allowed(actor: &Actor) -> AppResult<()> {
     match actor.is_admin() {
         true => Ok(()),
-        false => Err(AppError::Forbidden("Only owners and admins can use sandboxes.")),
+        false => Err(AppError::Forbidden(
+            "Only owners and admins can use sandboxes.",
+        )),
     }
 }
 
@@ -109,8 +151,10 @@ pub async fn write(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResu
             let request = ExecRequest::of(i)?;
             let row = find(app, actor, &i.text("sandboxId")).await?;
             let out = run(app, actor, &row, request, None).await?;
-            Ok(json!({"stdout": out.stdout, "stderr": out.stderr, "exitCode": out.exit_code,
-                "timedOut": out.timed_out, "truncated": out.truncated}))
+            Ok(
+                json!({"stdout": out.stdout, "stderr": out.stderr, "exitCode": out.exit_code,
+                "timedOut": out.timed_out, "truncated": out.truncated}),
+            )
         }
         "writeFile" => {
             let (row, target) = running(app, actor, i).await?;
@@ -135,7 +179,10 @@ pub async fn write(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResu
             let out = exec(&target, &row, &Exec::internal(&script, "0:0"), None).await?;
             gone(app, &row, &out).await?;
             if out.exit_code != 0 {
-                return bad(format!("Unable to update the timeout: {}", out.stderr.trim()));
+                return bad(format!(
+                    "Unable to update the timeout: {}",
+                    out.stderr.trim()
+                ));
             }
             sqlx::query(
                 r#"update sandbox set "timeoutMs" = $2, "lastActivityAt" = now(),
@@ -316,7 +363,11 @@ async fn list(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
         return Ok(rows.into());
     }
     let filters = json!({"label": [format!("{LABEL}=true"), format!("dokploy.organizationId={}", actor.org_id)]});
-    let encoded: String = filters.to_string().bytes().map(|b| format!("%{b:02X}")).collect();
+    let encoded: String = filters
+        .to_string()
+        .bytes()
+        .map(|b| format!("%{b:02X}"))
+        .collect();
     let live = match servers::reach(app, actor, wanted.as_deref().unwrap_or("local")).await {
         Ok((_, target)) => {
             let path = format!("/containers/json?filters={encoded}");
@@ -387,9 +438,11 @@ async fn create(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
     servers::check(app, actor, server_id.as_deref().unwrap_or("local")).await?;
     let cpu = match i.text("cpu") {
         c if c.is_empty() => 1.0,
-        c => c.parse::<f64>().ok().filter(|c| (0.1..=64.0).contains(c)).ok_or_else(|| {
-            AppError::BadRequest("cpu must be from 0.1 to 64.".into())
-        })?,
+        c => c
+            .parse::<f64>()
+            .ok()
+            .filter(|c| (0.1..=64.0).contains(c))
+            .ok_or_else(|| AppError::BadRequest("cpu must be from 0.1 to 64.".into()))?,
     };
     let memory = number(i, "memoryMb", 512, 64, 262_144)?;
     let pids = number(i, "pidsLimit", 256, 16, 65_536)?;
@@ -473,7 +526,8 @@ async fn create(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
         spec["HostConfig"]["Runtime"] = runtime.into();
     }
     let started = async {
-        let (_, target) = servers::open(app, actor, server_id.as_deref().unwrap_or("local")).await?;
+        let (_, target) =
+            servers::open(app, actor, server_id.as_deref().unwrap_or("local")).await?;
         let started = start(&target, &id, &image, network, &workdir, &spec).await;
         if started.is_err() {
             let _ = remove_container(&target, &id).await;
@@ -499,7 +553,10 @@ async fn create(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
                 .bind(&id)
                 .execute(&app.pool)
                 .await?;
-            bad(format!("Error creating sandbox: {}", crate::jobs::describe(e)))
+            bad(format!(
+                "Error creating sandbox: {}",
+                crate::jobs::describe(e)
+            ))
         }
     }
 }
@@ -530,9 +587,13 @@ async fn ensure_network(target: &Target, mode: &str) -> AppResult<()> {
     }
     let network = json!({"Name": name, "Driver": "bridge", "Internal": mode == "isolated",
         "CheckDuplicate": true, "Options": {ICC: "false"}, "Labels": {LABEL: "true"}});
-    let (status, reply) = swarm::api(target, "POST", "/networks/create", None, Some(&network)).await?;
+    let (status, reply) =
+        swarm::api(target, "POST", "/networks/create", None, Some(&network)).await?;
     if status >= 300 && status != 409 {
-        return bad(format!("Could not create the network: {}", text(&reply, "message")));
+        return bad(format!(
+            "Could not create the network: {}",
+            text(&reply, "message")
+        ));
     }
     Ok(())
 }
@@ -567,18 +628,28 @@ async fn start(
         return bad(text(&reply, "message").to_string());
     }
     let exited = "The container exited right after starting. Sandbox images must include sh, sleep and date.";
+    let path = format!("/containers/{}/json", container(id));
+    let running = async || -> AppResult<bool> {
+        let (status, state) = swarm::api(target, "GET", &path, None, None).await?;
+        Ok(status == 200 && state["State"]["Running"] == true)
+    };
     let trimmed = workdir.trim_end_matches('/');
     if let Some((parent, name)) = trimmed.rsplit_once('/') {
         let parent = if parent.is_empty() { "/" } else { parent };
         let row = json!({"sandboxId": id});
         let mkdir = format!("mkdir -p {}", quote(parent));
-        exec(target, &row, &Exec::internal(&mkdir, "0:0"), None).await?;
+        let made = exec(target, &row, &Exec::internal(&mkdir, "0:0"), None).await?;
+        // With an init process Docker reports a start even when the image has no shell.
+        if made.exit_code != 0 {
+            return bad(match running().await? {
+                true => made.stderr.trim(),
+                false => exited,
+            });
+        }
         let archive = archive(name, None, 0o755)?;
         copy_in(target, id, parent, &archive).await?;
     }
-    let path = format!("/containers/{}/json", container(id));
-    let (status, state) = swarm::api(target, "GET", &path, None, None).await?;
-    if status != 200 || state["State"]["Running"] != true {
+    if !running().await? {
         return bad(exited);
     }
     Ok(container_id)
@@ -612,7 +683,10 @@ async fn copy_in(target: &Target, id: &str, folder: &str, tar: &[u8]) -> AppResu
         .run(&command, Stdin::Data(tar), None, Duration::from_secs(60))
         .await?;
     if out.code != 0 {
-        return bad(format!("Could not write into the sandbox: {}", out.stderr.trim()));
+        return bad(format!(
+            "Could not write into the sandbox: {}",
+            out.stderr.trim()
+        ));
     }
     Ok(())
 }
@@ -720,7 +794,9 @@ async fn exec(
             let cut = whole(&pending[at]);
             let piece: Vec<u8> = pending[at].drain(..cut).collect();
             if !piece.is_empty() {
-                let _ = live.send((error, String::from_utf8_lossy(&piece).into_owned())).await;
+                let _ = live
+                    .send((error, String::from_utf8_lossy(&piece).into_owned()))
+                    .await;
             }
         }
     }
@@ -858,9 +934,18 @@ async fn write_file(
     let out = exec(target, row, &Exec::internal(&mkdir, "1000:1000"), None).await?;
     gone(app, row, &out).await?;
     if out.exit_code != 0 {
-        return bad(format!("Unable to create the folder: {}", out.stderr.trim()));
+        return bad(format!(
+            "Unable to create the folder: {}",
+            out.stderr.trim()
+        ));
     }
-    copy_in(target, text(row, "sandboxId"), folder, &archive(name, Some(content), mode)?).await
+    copy_in(
+        target,
+        text(row, "sandboxId"),
+        folder,
+        &archive(name, Some(content), mode)?,
+    )
+    .await
 }
 
 async fn read_file(app: &App, row: &Value, target: &Target, path: &str) -> AppResult<Vec<u8>> {
@@ -906,32 +991,25 @@ fn first_file(tar: &[u8]) -> AppResult<Vec<u8>> {
 
 async fn list_files(app: &App, row: &Value, target: &Target, path: &str) -> AppResult<Value> {
     touch(app, row).await?;
+    // busybox has no `find -printf`, but its `stat -c` reads the same formats as the GNU one.
     let find = format!(
-        "echo 1 2>/dev/null > {STATE}/activity; find {} -mindepth 1 -maxdepth 1 -printf '%y\\t%s\\t%T@\\t%m\\t%f\\n'",
+        "echo 1 2>/dev/null > {STATE}/activity; find {} -mindepth 1 -maxdepth 1 -exec stat -c '%F\t%s\t%Y\t%a\t%n' {{}} +",
         quote(path)
     );
     let mut e = Exec::internal(&find, "1000:1000");
     e.max = 4 << 20;
     let out = exec(target, row, &e, None).await?;
     gone(app, row, &out).await?;
-    let entries = if out.exit_code == 0 {
-        sorted(out.stdout.lines().filter_map(found).collect())
-    } else {
-        // busybox has no -printf.
-        let ls = format!("ls -1Ap {}", quote(path));
-        e.command = &ls;
-        let listed = exec(target, row, &e, None).await?;
-        if listed.exit_code != 0 {
-            return bad(format!("Unable to list files: {}", listed.stderr.trim()));
-        }
-        sorted(listed.stdout.lines().filter(|l| !l.is_empty()).map(named).collect())
-    };
+    if out.exit_code != 0 {
+        return bad(format!("Unable to list files: {}", out.stderr.trim()));
+    }
+    let entries = sorted(out.stdout.lines().filter_map(found).collect());
     Ok(json!({"path": path, "entries": entries}))
 }
 
 fn found(line: &str) -> Option<Value> {
     let mut parts = line.splitn(5, '\t');
-    let (kind, size, time, mode, name) = (
+    let (kind, size, time, mode, path) = (
         parts.next()?,
         parts.next()?,
         parts.next()?,
@@ -939,26 +1017,21 @@ fn found(line: &str) -> Option<Value> {
         parts.next()?,
     );
     let kind = match kind {
-        "f" => "file",
-        "d" => "directory",
-        "l" => "symlink",
+        "regular file" | "regular empty file" => "file",
+        "directory" => "directory",
+        "symbolic link" => "symlink",
         _ => "other",
     };
+    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
     let modified = time
-        .parse::<f64>()
+        .parse::<i64>()
         .ok()
-        .and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
+        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
         .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-    Some(json!({"name": name, "type": kind, "size": size.parse::<u64>().ok(),
-        "mode": mode, "modifiedAt": modified}))
-}
-
-fn named(line: &str) -> Value {
-    let (name, kind) = match line.strip_suffix('/') {
-        Some(name) => (name, "directory"),
-        None => (line, "file"),
-    };
-    json!({"name": name, "type": kind, "size": null, "mode": null, "modifiedAt": null})
+    Some(
+        json!({"name": name, "type": kind, "size": size.parse::<u64>().ok(),
+        "mode": mode, "modifiedAt": modified}),
+    )
 }
 
 fn sorted(mut entries: Vec<Value>) -> Vec<Value> {
@@ -994,7 +1067,18 @@ mod tests {
         assert!(absolute("relative").is_err() && absolute("/a").is_ok());
         assert_eq!(variables("A=1\n# B=2\n\nC"), vec!["A=1"]);
         assert!(lifetime_script(60, 10_500).contains("echo 11 "));
-        let listed = sorted(vec![named("b"), named("z/")]);
-        assert_eq!(listed[0]["name"], "z");
+        let listed = sorted(
+            [
+                "regular empty file\t0\t60\t644\t/a/b",
+                "directory\t4096\t60\t755\t/a/z",
+            ]
+            .into_iter()
+            .filter_map(found)
+            .collect(),
+        );
+        assert_eq!(
+            (&listed[0]["name"], &listed[1]["type"]),
+            (&json!("z"), &json!("file"))
+        );
     }
 }

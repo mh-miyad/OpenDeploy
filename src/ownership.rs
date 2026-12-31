@@ -207,12 +207,13 @@ pub async fn accept(app: &App, actor: &Actor) -> AppResult<Value> {
     if let Some(reason) = refusal(waiting.as_ref(), &actor.id, still_member) {
         return bad(reason);
     }
-    let moved: Vec<String> =
-        sqlx::query_scalar("update organization set owner_id = $1 where owner_id = $2 returning id")
-            .bind(&actor.id)
-            .bind(&from)
-            .fetch_all(&mut *tx)
-            .await?;
+    let moved: Vec<String> = sqlx::query_scalar(
+        "update organization set owner_id = $1 where owner_id = $2 returning id",
+    )
+    .bind(&actor.id)
+    .bind(&from)
+    .fetch_all(&mut *tx)
+    .await?;
     for org in &moved {
         let joined = sqlx::query(
             "update member set role = 'owner' where organization_id = $1 and user_id = $2",

@@ -306,8 +306,9 @@ if docker container inspect dokploy-traefik >/dev/null 2>&1; then
   old=dokploy-traefik-previous
   networks=$(docker inspect -f '{{{{range $name, $_ := .NetworkSettings.Networks}}}}{{{{$name}}}} {{{{end}}}}' dokploy-traefik)
   docker rm -f $old >/dev/null 2>&1 || true
-  docker rename dokploy-traefik $old
-  docker stop $old >/dev/null
+  # Docker cannot rename a running container that is on a Swarm network.
+  docker stop dokploy-traefik >/dev/null
+  docker rename dokploy-traefik $old || {{ docker start dokploy-traefik >/dev/null; exit 1; }}
 fi
 start() {{
   docker create --name dokploy-traefik --restart always --add-host host.docker.internal:host-gateway \
@@ -617,7 +618,12 @@ async fn write_panel(target: &Target, host: &str, address: &str) -> AppResult<()
 }
 
 /// Lets the domain of Dokploy open OpenDeploy, unless OpenDeploy has a domain already.
-pub async fn take_panel_over(app: &App, target: &Target, host: Option<&str>, job: &Job) -> AppResult<()> {
+pub async fn take_panel_over(
+    app: &App,
+    target: &Target,
+    host: Option<&str>,
+    job: &Job,
+) -> AppResult<()> {
     if let Some(host) = host.and_then(ascii_host)
         && panel_host(&app.pool).await?.is_none()
     {
@@ -642,7 +648,9 @@ pub async fn give_panel_file_back(target: &Target) -> AppResult<()> {
 
 async fn check_panel(target: &Target, address: &str) -> AppResult<()> {
     let check = target
-        .root(&format!("docker exec dokploy-traefik wget -q -T 5 -O- http://{address}/health"))
+        .root(&format!(
+            "docker exec dokploy-traefik wget -q -T 5 -O- http://{address}/health"
+        ))
         .await?;
     if check.stdout.trim() == "ok" {
         return Ok(());
@@ -916,7 +924,9 @@ pub async fn refresh_panel(app: &App) -> AppResult<()> {
         return Ok(());
     };
     let read = |file: &'static str| async move {
-        let out = Target::Local.root(&format!("cat {file} 2>/dev/null")).await?;
+        let out = Target::Local
+            .root(&format!("cat {file} 2>/dev/null"))
+            .await?;
         AppResult::Ok(out.stdout)
     };
     let (now, former) = (read(PANEL).await?, read(FORMER).await?);

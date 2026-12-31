@@ -2,6 +2,7 @@
 //! them; cAdvisor measures the containers.
 
 pub mod api;
+mod hints;
 
 use axum::Form;
 use axum::extract::{Path, Query, State};

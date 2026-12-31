@@ -160,7 +160,9 @@ pub async fn limits(
 /// Fails for a kind of access that is not known here, because the key must not get more than meant.
 pub async fn narrow(app: &App, actor: &mut Actor, access: &Value) -> AppResult<()> {
     let kind = access["type"].as_str().unwrap_or("");
-    if !matches!(kind, "readOnly" | "custom") || actor.limits.as_ref().is_some_and(|l| l.unknown_role) {
+    if !matches!(kind, "readOnly" | "custom")
+        || actor.limits.as_ref().is_some_and(|l| l.unknown_role)
+    {
         return Err(AppError::Forbidden(NO_ACCESS));
     }
     let own = match actor.limits.take() {
@@ -168,7 +170,10 @@ pub async fn narrow(app: &App, actor: &mut Actor, access: &Value) -> AppResult<(
         None => everything(app, &actor.org_id).await?,
     };
     let right = |name: &str| {
-        let column = RIGHTS.iter().find(|(n, _, _)| *n == name).map(|(_, c, _)| *c);
+        let column = RIGHTS
+            .iter()
+            .find(|(n, _, _)| *n == name)
+            .map(|(_, c, _)| *c);
         let given = column.is_some_and(|c| access["capabilities"][c] == true);
         given && kind == "custom" && own.has(name)
     };
@@ -176,7 +181,9 @@ pub async fn narrow(app: &App, actor: &mut Actor, access: &Value) -> AppResult<(
     let part = |name: &str, own: &[String]| -> Vec<String> {
         let chosen = |id: &&String| {
             resources.is_null()
-                || resources[name].as_array().is_some_and(|l| l.iter().any(|v| v == id.as_str()))
+                || resources[name]
+                    .as_array()
+                    .is_some_and(|l| l.iter().any(|v| v == id.as_str()))
         };
         own.iter().filter(chosen).cloned().collect()
     };
@@ -489,14 +496,32 @@ mod tests {
         };
         assert!(!permits(&key, false, "/account", "", false));
         assert!(permits(&key, true, "/account", "", false));
-        assert!(permits(&key, false, "/applications/{id}/deploy", "s1", false));
+        assert!(permits(
+            &key,
+            false,
+            "/applications/{id}/deploy",
+            "s1",
+            false
+        ));
         let read_only = Limits {
             read_only: true,
             ..key
         };
-        assert!(!permits(&read_only, false, "/applications/{id}/deploy", "s1", false));
+        assert!(!permits(
+            &read_only,
+            false,
+            "/applications/{id}/deploy",
+            "s1",
+            false
+        ));
         assert!(permits(&read_only, true, "/applications/{id}", "s1", false));
-        assert!(!permits(&read_only, true, "/applications/{id}", "s2", false));
+        assert!(!permits(
+            &read_only,
+            true,
+            "/applications/{id}",
+            "s2",
+            false
+        ));
     }
 
     #[test]

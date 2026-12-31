@@ -237,13 +237,13 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "registry.create",
         "/registries",
-        "registryName! registryUrl username! password! imagePrefix registryType",
+        "registryName! registryUrl username! password! imagePrefix registryType serverId",
         "Add a registry",
     ),
     post(
         "registry.update",
         "/registries/{id}",
-        "registryId! registryName registryUrl username password imagePrefix",
+        "registryId! registryName registryUrl username password imagePrefix registryType serverId",
         "Change a registry",
     ),
     post(
@@ -267,13 +267,13 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "destination.create",
         "/storage",
-        "name! provider endpoint! region bucket! accessKey! secretAccessKey! additionalFlags",
+        "name! provider endpoint! region bucket! accessKey! secretAccessKey! additionalFlags encryptionEnabled encryptionKey",
         "Add a storage",
     ),
     post(
         "destination.update",
         "/storage/{id}",
-        "destinationId! name provider endpoint region bucket accessKey secretAccessKey additionalFlags",
+        "destinationId! name provider endpoint region bucket accessKey secretAccessKey additionalFlags encryptionEnabled encryptionKey",
         "Change a storage",
     ),
     post(
@@ -397,13 +397,14 @@ pub const OPERATIONS: &[Operation] = &[
         "backup.create",
         "/backups",
         "destinationId! schedule! database! databaseType! postgresId mysqlId mariadbId mongoId libsqlId composeId serviceName \
-         prefix customName keepLatestCount enabled backupType metadata",
+         prefix customName keepLatestCount enabled backupType metadata includeEncryptionKey userId",
         "Back up a database on a schedule",
     ),
     post(
         "backup.update",
         "/backups/{id}",
-        "backupId! destinationId schedule database prefix customName keepLatestCount enabled",
+        "backupId! destinationId schedule database prefix customName keepLatestCount enabled databaseType \
+         postgresId mysqlId mariadbId mongoId libsqlId composeId userId serviceName backupType metadata includeEncryptionKey",
         "Change a backup",
     ),
     post(
@@ -434,13 +435,14 @@ pub const OPERATIONS: &[Operation] = &[
         "volumeBackups.create",
         "/volume-backups",
         "name! volumeName! destinationId! cronExpression! serviceType! applicationId composeId postgresId mysqlId mariadbId \
-         mongoId redisId libsqlId serviceName prefix keepLatestCount turnOff enabled",
+         mongoId redisId libsqlId serverId serviceName prefix keepLatestCount turnOff enabled",
         "Back up a volume on a schedule",
     ),
     post(
         "volumeBackups.update",
         "/volume-backups/{id}",
-        "volumeBackupId! name volumeName destinationId cronExpression serviceName prefix keepLatestCount turnOff enabled",
+        "volumeBackupId! name volumeName destinationId cronExpression serviceName prefix keepLatestCount turnOff enabled serviceType \
+         applicationId composeId postgresId mysqlId mariadbId mongoId redisId libsqlId serverId",
         "Change a volume backup",
     ),
     post(
@@ -464,13 +466,15 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "schedule.create",
         "/schedules",
-        "name! cronExpression! command script scheduleType applicationId composeId serverId serviceName shellType timezone enabled",
-        "Run commands on a schedule. scheduleType is application, compose, server or dokploy-server",
+        "name! cronExpression! command script scheduleType applicationId composeId serverId userId postgresId mysqlId mariadbId \
+         mongoId redisId libsqlId serviceName shellType timezone enabled",
+        "Run commands on a schedule. scheduleType is application, compose, a database kind, server or dokploy-server",
     ),
     post(
         "schedule.update",
         "/schedules/{id}",
-        "scheduleId! name cronExpression command script serviceName shellType timezone enabled",
+        "scheduleId! name cronExpression command script serviceName shellType timezone enabled scheduleType applicationId \
+         composeId serverId userId postgresId mysqlId mariadbId mongoId redisId libsqlId",
         "Change a schedule",
     ),
     post(
@@ -591,7 +595,7 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "network.create",
         "/servers/{id}/networks",
-        "name! driver internal attachable enableIPv4 enableIPv6 mtu serverId",
+        "name! driver internal attachable enableIPv4 enableIPv6 mtu ipam serverId",
         "Create a network. driver is overlay or bridge",
     ),
     post(
@@ -779,7 +783,7 @@ const KINDS: [Kind; 8] = [
         area: "destination",
         table: "destination",
         key: "destinationId",
-        secret: &["secretAccessKey"],
+        secret: &["secretAccessKey", "encryptionKey"],
     },
     Kind {
         area: "sshKey",
@@ -859,6 +863,46 @@ enum As {
     Flag(bool),
 }
 use As::{Flag, Number, Text};
+
+/// The backups of OpenDeploy itself belong to no service and have handlers of their own.
+async fn web_server_backup(
+    app: App,
+    actor: Actor,
+    action: &str,
+    id: String,
+    i: &Input,
+) -> AppResult<Value> {
+    let state = State(app.clone());
+    if matches!(action, "remove" | "delete") {
+        drop(self_backup::delete(state, actor, Path(id)).await?);
+        return Ok(done());
+    }
+    let old = match action {
+        "create" => Value::Null,
+        _ => self_backup::load(&app, &actor, &id).await?,
+    };
+    if action == "one" {
+        return Ok(old);
+    }
+    let input = typed(
+        i,
+        &old,
+        &[
+            ("destinationId", "storage", Text("")),
+            ("schedule", "schedule", Text("")),
+            ("prefix", "prefix", Text("")),
+            ("customName", "name", Text("")),
+            ("keepLatestCount", "keep", Text("")),
+            ("includeEncryptionKey", "keys", Flag(true)),
+            ("enabled", "enabled", Flag(true)),
+        ],
+    )?;
+    match action {
+        "create" => drop(self_backup::create(state, actor, input).await?),
+        _ => drop(self_backup::update(state, actor, Path(id), input).await?),
+    }
+    Ok(done())
+}
 
 /// The input of a page's form. What the caller leaves out keeps its stored value.
 fn merged(i: &Input, old: &Value, fields: &[(&str, &str, As)]) -> AppResult<Value> {
@@ -1343,6 +1387,27 @@ async fn of_service(
     row.ok_or(AppError::NotFound)
 }
 
+/// The address ranges of the form, written as `networks::create` reads them.
+fn subnet_lines(ipam: &Value) -> AppResult<String> {
+    if !matches!(ipam["driver"].as_str(), None | Some("" | "default")) {
+        return bad("Only the default IPAM driver is supported.");
+    }
+    let mut lines = String::new();
+    for config in ipam["config"].as_array().into_iter().flatten() {
+        let get = |key: &str| match config[key].as_str().map(str::trim) {
+            Some(value) if !value.is_empty() && !value.contains(char::is_whitespace) => value,
+            _ => "-",
+        };
+        if ["subnet", "gateway", "ipRange"]
+            .iter()
+            .any(|k| get(k) != "-")
+        {
+            lines += &format!("{} {} {}\n", get("subnet"), get("gateway"), get("ipRange"));
+        }
+    }
+    Ok(lines)
+}
+
 async fn plans(
     app: App,
     actor: Actor,
@@ -1366,6 +1431,23 @@ async fn plans(
         "volumeBackups" => "serviceType",
         _ => "scheduleType",
     });
+    // The backup of OpenDeploy itself belongs to no service.
+    if area == "backup" && action != "list" {
+        let engine: Option<String> = match action {
+            "create" => Some(i.text("databaseType")),
+            _ => {
+                sqlx::query_scalar(
+                    r#"select "databaseType"::text from backup where "backupId" = $1"#,
+                )
+                .bind(&id)
+                .fetch_optional(&app.pool)
+                .await?
+            }
+        };
+        if engine.as_deref() == Some("web-server") {
+            return web_server_backup(app, actor, action, id, &i).await;
+        }
+    }
     // The service, written as in the forms: its kind, a colon and its ID.
     let target = |table: &str| format!("{table}:{}", i.text(&format!("{table}Id")));
     match action {
@@ -1618,7 +1700,7 @@ async fn machine(
                             ("mtu", "mtu", Text("")),
                         ],
                     )?;
-                    input["subnets"] = "".into();
+                    input["subnets"] = subnet_lines(&i.object("ipam"))?.into();
                     let _ = networks::create(state, actor.clone(), path, form(input)?).await?;
                     return newest(&app, &actor, kind, &before).await;
                 }
@@ -1840,6 +1922,11 @@ async fn shared(
                     ("imagePrefix", "prefix", Text("")),
                 ],
             )?;
+            let server = match i.text("serverId") {
+                s if matches!(s.as_str(), "" | "none") => "local".to_string(),
+                s => s,
+            };
+            registries::try_form(&app, &actor, &server, &id, &input).await?;
             match creates {
                 true => registries::create(state, user, input).await?,
                 false => registries::update(state, user, path, input).await?,
@@ -1858,6 +1945,8 @@ async fn shared(
                     ("accessKey", "access", Text("")),
                     ("secretAccessKey", "secret", Text("")),
                     ("additionalFlags", "flags", Text("")),
+                    ("encryptionEnabled", "encrypted", Text("false")),
+                    ("encryptionKey", "key", Text("")),
                 ],
             )?;
             match creates {

@@ -82,6 +82,23 @@ pub fn is_username(s: &str) -> bool {
     matches(s, 32, |c| c.is_ascii_alphabetic() || c == '_', "_.-")
 }
 
+/// The name of a field as people say it: `destinationId` is the destination.
+pub fn in_words(field: &str) -> String {
+    let field = field.rsplit('.').next().unwrap_or(field);
+    let field = field
+        .strip_suffix("Ids")
+        .or_else(|| field.strip_suffix("Id"))
+        .unwrap_or(field);
+    let mut words = String::new();
+    for c in field.chars() {
+        if c.is_ascii_uppercase() && words.ends_with(|c: char| c.is_ascii_lowercase()) {
+            words.push(' ');
+        }
+        words.push(c.to_ascii_lowercase());
+    }
+    words
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +126,19 @@ mod tests {
         assert!(is_package("libstdc++6"));
         assert!(is_image_ref("ghcr.io/acme/app:1.2"));
         assert!(is_host("2001:db8::1"));
+    }
+
+    #[test]
+    fn fields_have_names_for_people() {
+        for (field, words) in [
+            ("currentPassword", "current password"),
+            ("destinationId", "destination"),
+            ("providerIds", "provider"),
+            ("config.providerType", "provider type"),
+            ("name", "name"),
+        ] {
+            assert_eq!(in_words(field), words);
+        }
     }
 
     #[test]

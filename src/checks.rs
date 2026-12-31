@@ -34,6 +34,7 @@ else echo fail2ban=missing; fi
 if [ -f /etc/apt/apt.conf.d/20auto-upgrades ]; then grep -q 'Unattended-Upgrade "1"' /etc/apt/apt.conf.d/20auto-upgrades && echo updates=yes; fi
 echo "time=$(date -u '+%Y-%m-%d %H:%M:%S') UTC"
 echo "zone=$(date '+%Z')"
+echo "place=$(readlink /etc/localtime | sed -n 's#.*zoneinfo/##p')"
 if has nvidia-smi; then
   nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader 2>/dev/null | sed 's/^/card=/'
   nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: *\([0-9.]*\).*/cuda=\1/p'
@@ -180,7 +181,7 @@ pub async fn json(app: &App, actor: &Actor, id: &str) -> AppResult<Value> {
     let shared = facts.shared_cards();
     Ok(json!({
         "checks": checks.map(|(name, good, text)| json!({"name": name, "ok": good, "result": text})).collect::<Vec<_>>(),
-        "time": facts.get("time"), "timezone": facts.get("zone"),
+        "time": facts.get("time"), "timezone": facts.get("zone"), "place": facts.get("place"),
         "gpu": {
             "cards": facts.cards, "cudaVersion": facts.get("cuda"), "toolkitInstalled": facts.get("toolkit") == "yes",
             "runtimeConfigured": facts.get("runtime") == "nvidia", "sharedWithServices": shared,

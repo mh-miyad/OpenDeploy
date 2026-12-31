@@ -102,7 +102,11 @@ pub async fn save_key(
     mut input: serde_json::Map<String, Value>,
 ) -> AppResult<Value> {
     let description = input.remove("description");
-    let id = input.get("sshKeyId").and_then(Value::as_str).unwrap_or("").to_string();
+    let id = input
+        .get("sshKeyId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     for field in ["publicKey", "organizationId", "userId"] {
         input.remove(field);
     }
@@ -114,7 +118,10 @@ pub async fn save_key(
     let mut answer = public(app, actor, name, Value::Object(input)).await?;
     let id = answer["sshKeyId"].as_str().map_or(id, str::to_string);
     if let Some(description) = description {
-        let description = description.as_str().map(str::trim).filter(|d| !d.is_empty());
+        let description = description
+            .as_str()
+            .map(str::trim)
+            .filter(|d| !d.is_empty());
         sqlx::query(
             r#"update "ssh-key" set description = $1 where "sshKeyId" = $2 and "organizationId" = $3"#,
         )

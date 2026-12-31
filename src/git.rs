@@ -3,8 +3,8 @@
 //! registered there.
 
 pub mod api;
-mod catalog;
 pub mod azure;
+mod catalog;
 use catalog::allowed;
 pub use catalog::{catalog, connected, source_options};
 

@@ -81,7 +81,9 @@ pub enum Origin {
 pub fn clean_base(url: &str) -> AppResult<String> {
     let url = url.trim().trim_end_matches('/');
     let url = url.strip_suffix("/meta.json").unwrap_or(url);
-    if !build::is_http_url(url) || url.contains(['@', '?', '#']) || reqwest::Url::parse(url).is_err()
+    if !build::is_http_url(url)
+        || url.contains(['@', '?', '#'])
+        || reqwest::Url::parse(url).is_err()
     {
         return bad("Enter the address of a template site, such as https://templates.example.com.");
     }
@@ -502,12 +504,7 @@ cut -f 2 \"$work/all\" | head -c 20000000
     ))
 }
 
-async fn read(
-    app: &App,
-    actor: &Actor,
-    place: &Place,
-    key: Option<&str>,
-) -> AppResult<Vec<New>> {
+async fn read(app: &App, actor: &Actor, place: &Place, key: Option<&str>) -> AppResult<Vec<New>> {
     if !place.branch.is_empty() && !build::is_git_ref(&place.branch) {
         return bad("Enter a valid branch.");
     }
@@ -519,7 +516,12 @@ async fn read(
         .secret(&read_script(&source)?, PATIENCE)
         .await?;
     if out.code != 0 {
-        let said: Vec<_> = out.stderr.lines().filter(|l| !l.is_empty()).take(3).collect();
+        let said: Vec<_> = out
+            .stderr
+            .lines()
+            .filter(|l| !l.is_empty())
+            .take(3)
+            .collect();
         return bad(format!(
             "The repository could not be read. Check the address and the branch. If it is private, connect its Git account first.\n{}",
             said.join("\n")
@@ -535,7 +537,9 @@ async fn read(
         0 => bad(
             "No template was found there. A template is a folder with a Compose file, such as docker-compose.yml or compose.yaml.",
         ),
-        n if n > MAX_TEMPLATES => bad("This repository has more than 3000 templates. Give the address of one of its folders."),
+        n if n > MAX_TEMPLATES => bad(
+            "This repository has more than 3000 templates. Give the address of one of its folders.",
+        ),
         _ => Ok(templates),
     }
 }
@@ -599,9 +603,8 @@ fn collect(output: &str, repository: &str, folder: &str) -> AppResult<Vec<New>> 
         .filter_map(|v| Some((v["id"].as_str()?.to_string(), v)))
         .collect();
 
-    let inside = |dir: &str| {
-        folder.is_empty() || dir == folder || dir.starts_with(&format!("{folder}/"))
-    };
+    let inside =
+        |dir: &str| folder.is_empty() || dir == folder || dir.starts_with(&format!("{folder}/"));
     let mut dirs: Vec<&str> = files.keys().copied().filter(|d| inside(d)).collect();
     dirs.sort_unstable();
     let mut taken = HashSet::new();
@@ -656,7 +659,10 @@ fn description(readme: &str) -> String {
         if line.starts_with("```") {
             code = !code;
         }
-        if code || line.ends_with(':') || line.starts_with(['#', '<', '|', '`', '-', '*', '=', '>', '!', '[']) {
+        if code
+            || line.ends_with(':')
+            || line.starts_with(['#', '<', '|', '`', '-', '*', '=', '>', '!', '['])
+        {
             continue;
         }
         let line = LINK.replace_all(line, "$1").replace(['*', '`'], "");
@@ -688,7 +694,11 @@ fn template(
     .into_iter()
     .find_map(|name| Some((name, text(name)?)))?;
     let folder = dir.rsplit('/').next().unwrap_or("");
-    let own = if folder.is_empty() { repository } else { folder };
+    let own = if folder.is_empty() {
+        repository
+    } else {
+        folder
+    };
     let config = text("template.toml").filter(|t| t.parse::<toml::Table>().is_ok());
     let looked = look(&file, dir, paths, config.is_some())?;
     let meta = text("meta.json")
@@ -701,9 +711,13 @@ fn template(
         let text = meta[key].as_str().unwrap_or("").trim();
         text.chars().take(400).collect::<String>()
     };
-    let or = |text: String, other: &dyn Fn() -> String| if text.is_empty() { other() } else { text };
+    let or =
+        |text: String, other: &dyn Fn() -> String| if text.is_empty() { other() } else { text };
     let mut tags: Vec<String> = match meta["tags"].as_array() {
-        Some(tags) => tags.iter().filter_map(|t| t.as_str().map(Into::into)).collect(),
+        Some(tags) => tags
+            .iter()
+            .filter_map(|t| t.as_str().map(Into::into))
+            .collect(),
         None => looked.images.clone(),
     };
     tags.truncate(8);
@@ -732,7 +746,11 @@ fn template(
     ];
     let env = env.into_iter().find_map(text).unwrap_or_default();
 
-    let path = if dir.is_empty() { compose.into() } else { format!("{dir}/{compose}") };
+    let path = if dir.is_empty() {
+        compose.into()
+    } else {
+        format!("{dir}/{compose}")
+    };
     // On its own the file lies in the root of the service, in the repository it keeps its folder.
     let up = match looked.repository {
         true => "../".repeat(path.matches('/').count() + 1),
@@ -757,7 +775,11 @@ fn template(
         file: ready,
         path,
         config,
-        env: if looked.has_config { String::new() } else { env.replace('\r', "") },
+        env: if looked.has_config {
+            String::new()
+        } else {
+            env.replace('\r', "")
+        },
         logo,
         repository: looked.repository,
     })
@@ -863,7 +885,8 @@ fn look(file: &str, dir: &str, paths: &BTreeSet<&str>, has_config: bool) -> Opti
 fn settle(file: &str, folders: &[String], up: &str) -> String {
     // The web server and the panel hold these ports, and a domain leads to the service anyway.
     static PORT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?m)((?:^[ \t]*-|\[|,)[ \t]*["']?)(?:0\.0\.0\.0:)?(?:80|443|3000):(\d+)"#).unwrap()
+        Regex::new(r#"(?m)((?:^[ \t]*-|\[|,)[ \t]*["']?)(?:0\.0\.0\.0:)?(?:80|443|3000):(\d+)"#)
+            .unwrap()
     });
     let mut text = PORT.replace_all(file, "$1$2").into_owned();
     // Each deployment replaces the folder of the code, so data has to live next to it.
@@ -911,7 +934,10 @@ pub fn web_service(file: &str) -> Option<(String, i32)> {
                 continue;
             };
             if (1..=65535).contains(&port) && !OTHER.contains(&port) {
-                let rank = LIKELY.iter().position(|p| *p == port).unwrap_or(LIKELY.len());
+                let rank = LIKELY
+                    .iter()
+                    .position(|p| *p == port)
+                    .unwrap_or(LIKELY.len());
                 found.push((rank, name.as_str()?.into(), port));
             }
         }
@@ -947,7 +973,11 @@ volumes:
             .iter()
             .map(|(_, d)| format!("abc blob {}\n{d}\n", d.len()))
             .collect();
-        let all: Vec<_> = files.iter().map(|(p, _)| *p).chain(others.iter().copied()).collect();
+        let all: Vec<_> = files
+            .iter()
+            .map(|(p, _)| *p)
+            .chain(others.iter().copied())
+            .collect();
         format!("{list}\n{}\n{}\n", STANDARD.encode(data), all.join("\n"))
     }
 
@@ -957,7 +987,10 @@ volumes:
         let text = output(
             &[
                 ("shop/compose.yaml", SHOP),
-                ("shop/README.md", "# Shop\n[![x](y)](z)\n\nA small **shop** for [every](https://x.y) kind of thing.\n"),
+                (
+                    "shop/README.md",
+                    "# Shop\n[![x](y)](z)\n\nA small **shop** for [every](https://x.y) kind of thing.\n",
+                ),
                 ("shop/.env.example", "KEY=value\r\n"),
                 ("apps/api-demo/docker-compose.yml", build),
                 ("broken/compose.yaml", "services: ["),
@@ -977,7 +1010,10 @@ volumes:
         let shop = &list[1];
         assert!(!shop.repository);
         assert_eq!(shop.env, "KEY=value\n");
-        assert_eq!(shop.entry["description"], "A small shop for every kind of thing.");
+        assert_eq!(
+            shop.entry["description"],
+            "A small shop for every kind of thing."
+        );
         assert_eq!(shop.entry["tags"], json!(["shop", "postgres"]));
         for part in [
             "- \"8080\"",
@@ -1000,17 +1036,26 @@ volumes:
         let compose = "services:\n  a:\n    image: ackee\n    volumes: ['../files/x:/x']\n";
         let text = output(
             &[
-                ("meta.json", r#"[{"id":"ackee","name":"Ackee","description":"Counts","tags":["stats"],"logo":"a.svg","links":{"docs":"https://a.b"}}]"#),
+                (
+                    "meta.json",
+                    r#"[{"id":"ackee","name":"Ackee","description":"Counts","tags":["stats"],"logo":"a.svg","links":{"docs":"https://a.b"}}]"#,
+                ),
                 ("blueprints/ackee/docker-compose.yml", compose),
                 ("blueprints/ackee/template.toml", config),
-                ("blueprints/ackee/a.svg", "<svg xmlns='http://www.w3.org/2000/svg'></svg>"),
+                (
+                    "blueprints/ackee/a.svg",
+                    "<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+                ),
             ],
             &[],
         );
         let list = collect(&text, "templates", "").unwrap();
         assert_eq!(list.len(), 1);
         let t = &list[0];
-        assert_eq!((t.slug.as_str(), t.repository, t.changed), ("ackee", false, false));
+        assert_eq!(
+            (t.slug.as_str(), t.repository, t.changed),
+            ("ackee", false, false)
+        );
         assert_eq!(t.entry["name"], "Ackee");
         assert_eq!(t.config.as_deref(), Some(config));
         assert!(t.logo.as_deref().unwrap().starts_with("data:image/svg+xml"));
@@ -1019,9 +1064,8 @@ volumes:
     #[test]
     fn stays_inside_the_repository() {
         let paths = BTreeSet::new();
-        let file = |source: &str| {
-            format!("services:\n  a:\n    image: x\n    volumes: ['{source}:/x']\n")
-        };
+        let file =
+            |source: &str| format!("services:\n  a:\n    image: x\n    volumes: ['{source}:/x']\n");
         assert!(look(&file("../../../etc"), "a", &paths, false).is_none());
         assert!(look(&file("/srv/x"), "a", &paths, false).is_some());
         assert!(look("a: b", "", &paths, false).is_none());
@@ -1029,7 +1073,11 @@ volumes:
 
     #[test]
     fn tells_sites_from_repositories() {
-        for url in ["https://github.com/a/b", "git@x.y:a/b.git", "https://x.y/a/b.git"] {
+        for url in [
+            "https://github.com/a/b",
+            "git@x.y:a/b.git",
+            "https://x.y/a/b.git",
+        ] {
             assert!(!may_be_site(url), "{url}");
         }
         assert!(may_be_site("https://templates.example.com"));

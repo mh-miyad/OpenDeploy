@@ -63,6 +63,8 @@ const BRAND: [RegExp, string][] = [
 	[/https:\/\/dokploy\.com\/contact/g, "https://github.com/mh-miyad/OpenDeploy/issues"],
 	[/https:\/\/discord\.(?:com\/invite|gg)\/2tBnJ3jDJc/g, "https://github.com/mh-miyad/OpenDeploy/issues"],
 	[/of your dokploy server/g, "of your OpenDeploy server"],
+	[/api\.dokploy\.com/g, "api.example.com"],
+	[/placeholder=(\{?)"dokploy\/"(\}?)/g, 'placeholder=$1"backups/"$2'],
 	[/https:\/\/docs\.dokploy\.com[^"'`\s)]*/g, "https://github.com/mh-miyad/OpenDeploy#readme"],
 ];
 
@@ -81,6 +83,97 @@ const brand = (): Plugin => ({
 });
 
 const PATCHES: Record<string, [string, string][]> = {
+	// People read a schedule in words more easily than as a cron expression.
+	"src/components/dashboard/application/schedules/show-schedules.tsx": [
+		[
+			`import { api } from "~/utils/api";
+`,
+			`import { cronInWords } from "~/lib/cron-in-words";
+import { api } from "~/utils/api";
+`,
+		],
+		[
+			`											<span className="font-mono">
+												{schedule.cronExpression}
+`,
+			`											<span title={schedule.cronExpression}>
+												{cronInWords(schedule.cronExpression)}
+`,
+		],
+	],
+	"src/components/dashboard/application/volume-backups/show-volume-backups.tsx": [
+		[
+			`import { api } from "~/utils/api";
+`,
+			`import { cronInWords } from "~/lib/cron-in-words";
+import { api } from "~/utils/api";
+`,
+		],
+		["								volumeBackup.cronExpression,\n", "								cronInWords(volumeBackup.cronExpression),\n"],
+	],
+	"src/components/dashboard/database/backups/show-backups.tsx": [
+		[
+			`import { api } from "~/utils/api";
+`,
+			`import { cronInWords } from "~/lib/cron-in-words";
+import { api } from "~/utils/api";
+`,
+		],
+		["								backup.schedule,\n", "								cronInWords(backup.schedule),\n"],
+	],
+	"src/components/dashboard/services/backup-schedules.tsx": [
+		[
+			`import { cn } from "~/lib/utils";
+`,
+			`import { cronInWords } from "~/lib/cron-in-words";
+import { cn } from "~/lib/utils";
+`,
+		],
+		[
+			"									{preset && <span>{preset.label}</span>}\n",
+			"									<span>{preset?.label ?? cronInWords(schedule.schedule)}</span>\n",
+		],
+	],
+	"src/components/dashboard/requests/show-requests.tsx": [
+		[
+			`import { api, type RouterOutputs } from "~/utils/api";
+`,
+			`import { cronInWords } from "~/lib/cron-in-words";
+import { api, type RouterOutputs } from "~/utils/api";
+`,
+		],
+		[
+			'Cleanup · {cronExpression || "0 0 * * *"}\n',
+			'Cleanup · {cronInWords(cronExpression || "0 0 * * *")}\n',
+		],
+	],
+	// The button of Dokploy stays silent, whether the invitation was accepted or not.
+	"src/routes/accept-invitation/$acceptInvitation.tsx": [
+		[
+			"await authClient.organization.acceptInvitation({",
+			"const { error } = await authClient.organization.acceptInvitation({",
+		],
+		[
+			"invitationId,\n					});",
+			"invitationId,\n					});\n					if (error) window.alert(error.message);\n					else window.location.assign(\"/projects\");",
+		],
+	],
+	// OpenDeploy's own card below offers the same switch, also without HTTPS, and tells how to connect.
+	"src/components/dashboard/settings/sections/profile-section.tsx": [
+		[
+			"<McpBlock canToggle={isCloud === false && data.isInstanceOwner} />",
+			"false && <McpBlock canToggle={false} />",
+		],
+	],
+	// The server runs as a system service, so there is no container whose logs this could show.
+	"src/components/dashboard/settings/servers/actions/show-dokploy-actions.tsx": [
+		['<ShowModalLogs appName="dokploy">', '{false && <ShowModalLogs appName="dokploy">'],
+		["</ShowModalLogs>", "</ShowModalLogs>}"],
+	],
+	// The server signs in to a bucket with keys only, not with the role of its machine.
+	"src/components/dashboard/settings/destination/handle-destinations.tsx": [
+		['const canUseKeyless = !isCloud && user?.role === "owner";', "const canUseKeyless = false;"],
+	],
 	// The server offers the dashboard only on a domain with a password.
 	"src/components/dashboard/settings/servers/actions/show-traefik-actions.tsx": [
 		[
@@ -172,29 +265,29 @@ import { Input } from "~/components/ui/input";
 		`await test${kind}Connection({`,
 		`await test${kind}Connection({ notificationId: notificationId || undefined,`,
 	]),
-	"src/components/layouts/app-sidebar.tsx": [
+	"src/components/layouts/sidebar.tsx": [
 		["	FolderKanban,\n", "	FolderKanban,\n	FolderOpen,\n"],
 		[
-			"					)}\n				</Group>\n				<SettingsGroups",
-			`					)}
-					{permissions?.organization.update && (
-						<ItemTooltip label="Files" collapsed={collapsed}>
-							<Link
-								to="/files"
-								{...itemProps(pathname.startsWith("/files"), collapsed)}
-							>
-								<ItemLabel icon={FolderOpen} label="Files" collapsed={collapsed} />
-							</Link>
-						</ItemTooltip>
-					)}
-				</Group>
-				<SettingsGroups`,
+			'to: "/home" | "/projects" | "/services" | "/infrastructure";',
+			'to: "/home" | "/projects" | "/services" | "/infrastructure" | "/files";',
+		],
+		[
+			"	];\n	return items.filter((item) => item.allowed);",
+			`		{
+			label: "Files",
+			icon: FolderOpen,
+			to: "/files",
+			match: /^\\/files(\\/|$)/,
+			allowed: !!permissions?.organization.update,
+		},
+	];
+	return items.filter((item) => item.allowed);`,
 		],
 	],
 	"src/components/dashboard/project/add-template.tsx": [
 		[
-			'import { CreateMenuItemContent } from "~/components/dashboard/project/create-menu-item";\n',
-			`import { CreateMenuItemContent } from "~/components/dashboard/project/create-menu-item";
+			'import { GithubIcon } from "~/components/icons/data-tools-icons";\n',
+			`import { GithubIcon } from "~/components/icons/data-tools-icons";
 import {
 	CATALOG,
 	TemplatePicture,

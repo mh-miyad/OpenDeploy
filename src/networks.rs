@@ -284,8 +284,8 @@ fn addresses(text: &str) -> AppResult<Value> {
             && is_subnet(parts[0])
             && parts
                 .get(1)
-                .is_none_or(|g| g.parse::<std::net::IpAddr>().is_ok())
-            && parts.get(2).is_none_or(|r| is_subnet(r));
+                .is_none_or(|g| *g == "-" || g.parse::<std::net::IpAddr>().is_ok())
+            && parts.get(2).is_none_or(|r| *r == "-" || is_subnet(r));
         if !valid {
             return bad(format!(
                 "{line} is not valid. Write a subnet such as 10.50.0.0/16, then a gateway such as 10.50.0.1 if you want one."
@@ -293,7 +293,9 @@ fn addresses(text: &str) -> AppResult<Value> {
         }
         let mut config = json!({"subnet": parts[0]});
         for (key, value) in ["gateway", "ipRange"].iter().zip(&parts[1..]) {
-            config[key] = (*value).into();
+            if *value != "-" {
+                config[key] = (*value).into();
+            }
         }
         configs.push(config);
     }

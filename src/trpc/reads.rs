@@ -3,8 +3,8 @@
 use serde_json::{Map, Value, json};
 use sqlx::AssertSqlSafe;
 
-use super::{details, machine, overview};
 use super::shape::{self, SERVICES, Table, find, many, one, only, pick};
+use super::{details, environment as canvas, machine, overview};
 use crate::access::Actor;
 use crate::api::{self, Input};
 use crate::error::{AppError, AppResult, bad};
@@ -36,7 +36,9 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         ("project", "onboardingStatus") => onboarding(app, actor).await?,
         ("notification", "all") => {
             api::allow(actor, name, "", i)?;
-            crate::notify::for_interface(app, &actor.org_id).await?.into()
+            crate::notify::for_interface(app, &actor.org_id)
+                .await?
+                .into()
         }
         ("notification", "one") => {
             api::allow(actor, name, "", i)?;
@@ -48,9 +50,14 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         }
         ("gitea", "getGiteaUrl") => gitea_url(app, actor, &id("giteaId")).await?,
         ("environment", "one") => environment(app, actor, &id("environmentId")).await?,
-        ("environment", "byProjectId") => {
-            environments_of(app, actor, &id("projectId")).await?
+        ("environment", "connections") => {
+            canvas::connections(app, actor, &id("environmentId")).await?
         }
+        ("environment", "usage") => canvas::usage(app, actor, &id("environmentId")).await?,
+        ("environment", "volumeSizes") => {
+            canvas::volume_sizes(app, actor, &id("environmentId")).await?
+        }
+        ("environment", "byProjectId") => environments_of(app, actor, &id("projectId")).await?,
         ("sandbox", "templates" | "list" | "one" | "readFile" | "listFiles") => {
             crate::sandbox::read(app, actor, action, i).await?
         }
@@ -271,7 +278,9 @@ async fn environment(app: &App, actor: &Actor, id: &str) -> AppResult<Value> {
     one(app, &mut rows, "project", "projectId", &shape::PROJECT).await?;
     rows.retain(|e| e["project"]["organizationId"] == actor.org_id.as_str());
     fill(app, actor, &mut rows, DETAILS).await?;
-    only(rows)
+    let mut environment = only(rows)?;
+    canvas::add_details(app, &mut environment).await?;
+    Ok(environment)
 }
 
 async fn project_tree(app: &App, actor: &Actor) -> AppResult<Value> {
@@ -282,7 +291,13 @@ async fn project_tree(app: &App, actor: &Actor) -> AppResult<Value> {
         app,
         actor,
         &mut environments,
-        &["description", "appName", "createdAt", "serverId"],
+        &[
+            "description",
+            "appName",
+            "createdAt",
+            "serverId",
+            "assignedTo",
+        ],
     )
     .await?;
     shape::group(
@@ -376,7 +391,10 @@ async fn offer_rollback(app: &App, application: &str, rows: &mut [Value]) -> App
     .fetch_all(&app.pool)
     .await?;
     for row in rows {
-        if let Some(id) = row["deploymentId"].as_str().filter(|id| kept.iter().any(|k| k == id)) {
+        if let Some(id) = row["deploymentId"]
+            .as_str()
+            .filter(|id| kept.iter().any(|k| k == id))
+        {
             row["rollback"] = serde_json::json!({"rollbackId": id});
         }
     }
@@ -479,7 +497,15 @@ async fn compose(app: &App, actor: &Actor, id: &str) -> AppResult<Value> {
     let t = &shape::COMPOSE;
     let mut rows = service(app, actor, t, id).await?;
     many(app, &mut rows, "domains", t.id, &shape::DOMAIN, t.id).await?;
-    many(app, &mut rows, "deployments", t.id, &shape::DEPLOYMENT, t.id).await?;
+    many(
+        app,
+        &mut rows,
+        "deployments",
+        t.id,
+        &shape::DEPLOYMENT,
+        t.id,
+    )
+    .await?;
     add_git(app, &mut rows).await?;
     add_backups(app, &mut rows, t).await?;
     let mut row = only(rows)?;
@@ -536,7 +562,10 @@ async fn deployments(
             }
             rows.into()
         }
-        "allCentralized" => all_deployments(app, actor).await?,
+        "allCentralized" => {
+            let limit = i.number("limit", 1000)?.clamp(1, 1000);
+            all_deployments(app, actor, limit).await?
+        }
         "lastByEnvironment" => sqlx::query_scalar(
             r#"select coalesce(jsonb_agg(x), '[]') from (
                  select coalesce(d."applicationId", d."composeId") as "serviceId", max(d."createdAt") as "createdAt"
@@ -594,7 +623,9 @@ pub async fn check_owner(
     match owner {
         Some((table, id)) => swarm::load(app, actor, table, id).await.map(Some),
         None if actor.is_admin() && row.is_object() => match row["serverId"].as_str() {
-            Some(server) => crate::servers::reach(app, actor, server).await.map(|_| None),
+            Some(server) => crate::servers::reach(app, actor, server)
+                .await
+                .map(|_| None),
             None if row["organizationId"] == actor.org_id.as_str() || actor.local => Ok(None),
             None => Err(AppError::NotFound),
         },
@@ -602,17 +633,18 @@ pub async fn check_owner(
     }
 }
 
-async fn all_deployments(app: &App, actor: &Actor) -> AppResult<Value> {
+async fn all_deployments(app: &App, actor: &Actor, limit: i64) -> AppResult<Value> {
     let mut rows: Vec<Value> = sqlx::query_scalar(
         r#"select to_jsonb(d) from deployment d left join application a on a."applicationId" = d."applicationId"
              left join compose c on c."composeId" = d."composeId"
              join environment e on e."environmentId" = coalesce(a."environmentId", c."environmentId")
              join project p on p."projectId" = e."projectId"
            where p."organizationId" = $1 and ($2::text[] is null or coalesce(d."applicationId", d."composeId") = any($2))
-           order by d."createdAt" desc limit 1000"#,
+           order by d."createdAt" desc limit $3"#,
     )
     .bind(&actor.org_id)
     .bind(actor.services())
+    .bind(limit)
     .fetch_all(&app.pool)
     .await?;
     for row in &mut rows {
@@ -648,7 +680,11 @@ async fn all_deployments(app: &App, actor: &Actor) -> AppResult<Value> {
         &shape::SERVER,
     )
     .await?;
-    shape::trim(&mut rows, "buildServer", &["serverId", "name", "serverType"]);
+    shape::trim(
+        &mut rows,
+        "buildServer",
+        &["serverId", "name", "serverType"],
+    );
     Ok(rows.into())
 }
 
@@ -657,7 +693,11 @@ async fn queue(app: &App, actor: &Actor) -> AppResult<Value> {
     let logs: Vec<String> = running.iter().map(|id| format!("job:{id}")).collect();
     let waiting: Vec<String> = {
         let queues = app.builds.lock().unwrap();
-        queues.values().flat_map(|q| q.iter().skip(1)).cloned().collect()
+        queues
+            .values()
+            .flat_map(|q| q.iter().skip(1))
+            .cloned()
+            .collect()
     };
     let rows = find(app, &shape::DEPLOYMENT, "logPath", &logs).await?;
     let mut out = Vec::new();
@@ -669,7 +709,10 @@ async fn queue(app: &App, actor: &Actor) -> AppResult<Value> {
         let Ok(s) = swarm::load(app, actor, t.name, &id).await else {
             continue;
         };
-        let job = row["logPath"].as_str().unwrap_or("").trim_start_matches("job:");
+        let job = row["logPath"]
+            .as_str()
+            .unwrap_or("")
+            .trim_start_matches("job:");
         let time = |key: &str| {
             row[key]
                 .as_str()
@@ -685,7 +728,7 @@ async fn queue(app: &App, actor: &Actor) -> AppResult<Value> {
             "timestamp": time("createdAt"), "processedOn": time("startedAt"), "finishedOn": null,
             "state": if waiting.iter().any(|w| w == job) { "waiting" } else { "active" },
             "servicePath": {
-                "href": format!("/project/{}?environmentId={}&service={id}", s.project.id, s.environment.id),
+                "href": format!("/project/{}?environmentId={}&service={id}&tab=deployments", s.project.id, s.environment.id),
                 "label": if t.name == "compose" { "Compose" } else { "Application" },
             },
         }));
@@ -850,7 +893,8 @@ async fn servers(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult
         "getAgentContainerMetrics" if !i.text("serviceId").is_empty() => {
             let s = any_service(app, actor, &i.text("serviceId")).await?;
             let (name, range) = (i.text("appName"), i.text("range"));
-            history::container(app, s.server_id(), &name, &range, Some(s.app_name()?)).await?
+            let name = Some(name.as_str()).filter(|n| !n.is_empty());
+            history::container(app, s.server_id(), name, &range, Some(s.app_name()?)).await?
         }
         "getAgentMetrics"
         | "getAgentLatestContainers"
@@ -872,7 +916,7 @@ async fn servers(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult
                 }
                 "getAgentLatestContainers" => history::latest_containers(app, &server).await?,
                 "getAgentContainerMetrics" => {
-                    history::container(app, &server, &i.text("appName"), &range, None).await?
+                    history::container(app, &server, Some(&i.text("appName")), &range, None).await?
                 }
                 "getAgentSettings" => crate::monitor::limits(app, &server).await?,
                 _ => Value::Null,
@@ -921,7 +965,11 @@ async fn user(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult<Op
     Ok(Some(match action {
         "get" => {
             let mut row = only(members(app, actor, Some(&actor.id)).await?)?;
-            for list in ["accessedProjects", "accessedEnvironments", "accessedServices"] {
+            for list in [
+                "accessedProjects",
+                "accessedEnvironments",
+                "accessedServices",
+            ] {
                 row.as_object_mut().map(|r| r.remove(list));
             }
             let keys: Vec<Value> = sqlx::query_scalar(
@@ -933,7 +981,18 @@ async fn user(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult<Op
             .await?;
             row["user"]["apiKeys"] = keys
                 .into_iter()
-                .map(|key| shape::KEY.shape(key))
+                .map(|key| {
+                    let mut key = shape::KEY.shape(key)?;
+                    let details = key.as_object_mut().and_then(|k| k.remove("metadata"));
+                    let details: Value = details
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        .and_then(|text| serde_json::from_str(text).ok())
+                        .unwrap_or_default();
+                    let organization = details["organizationId"].as_str().unwrap_or("");
+                    key["hasOrganization"] = (!organization.is_empty()).into();
+                    AppResult::Ok(key)
+                })
                 .collect::<AppResult<Vec<_>>>()?
                 .into();
             for (key, value) in [
@@ -945,7 +1004,9 @@ async fn user(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult<Op
                 row["user"][key] = value;
             }
             row["isInstanceOwner"] = is_instance_owner(app, actor).await?.into();
-            row["signInBlock"] = Value::Null;
+            row["signInBlock"] = crate::sign_in::block(app, &actor.id, &actor.org_id, &actor.token)
+                .await?
+                .into();
             row
         }
         "all" => {
@@ -1037,8 +1098,16 @@ const RESOURCES: [(&str, &[&str], &[&str]); 35] = [
     ("api", &["read"], &[]),
     ("telemetryProvider", &["read", "create", "delete"], &[]),
     ("sandbox", &["read", "create", "delete"], &[]),
-    ("volume", &["read", "create", "delete"], &["read", "create", "delete"]),
-    ("deployment", &["read", "create", "cancel"], &["read", "create", "cancel"]),
+    (
+        "volume",
+        &["read", "create", "delete"],
+        &["read", "create", "delete"],
+    ),
+    (
+        "deployment",
+        &["read", "create", "cancel"],
+        &["read", "create", "cancel"],
+    ),
     ("envVars", &["read", "write"], &["read", "write"]),
     ("projectEnvVars", &["read", "write"], &["read", "write"]),
     ("environmentEnvVars", &["read", "write"], &["read", "write"]),
@@ -1060,13 +1129,21 @@ const RESOURCES: [(&str, &[&str], &[&str]); 35] = [
         &["read", "create", "update", "delete"],
         &["read", "create", "update", "delete"],
     ),
-    ("domain", &["read", "create", "delete"], &["read", "create", "delete"]),
+    (
+        "domain",
+        &["read", "create", "delete"],
+        &["read", "create", "delete"],
+    ),
     ("destination", &["read", "create", "delete"], &[]),
     ("notification", &["read", "create", "update", "delete"], &[]),
     ("tag", &["read", "create", "update", "delete"], &["read"]),
     ("logs", &["read"], &["read"]),
     ("monitoring", &["read"], &["read"]),
-    ("vaultProvider", &["read", "create", "update", "delete"], &["read"]),
+    (
+        "vaultProvider",
+        &["read", "create", "update", "delete"],
+        &["read"],
+    ),
     ("dnsProvider", &["read", "create", "update", "delete"], &[]),
     ("ai", &["read", "create", "update", "delete"], &[]),
 ];
@@ -1131,7 +1208,11 @@ async fn organization(
             )
             .await?;
             for row in &mut own {
-                for list in ["accessedProjects", "accessedEnvironments", "accessedServices"] {
+                for list in [
+                    "accessedProjects",
+                    "accessedEnvironments",
+                    "accessedServices",
+                ] {
                     row.as_object_mut().map(|r| r.remove(list));
                 }
             }
@@ -1156,7 +1237,9 @@ async fn organization(
         }
         "allInvitations" => {
             api::allow(actor, "organization.allInvitations", "", i)?;
-            of_organization(app, actor, &shape::INVITATION).await?.into()
+            of_organization(app, actor, &shape::INVITATION)
+                .await?
+                .into()
         }
         _ => return Ok(None),
     }))

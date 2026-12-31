@@ -86,9 +86,15 @@ fn strings(value: Option<&Value>) -> Option<Vec<String>> {
         .collect()
 }
 
-async fn setup_monitoring(app: &App, actor: &Actor, input: &Map<String, Value>) -> AppResult<Value> {
+async fn setup_monitoring(
+    app: &App,
+    actor: &Actor,
+    input: &Map<String, Value>,
+) -> AppResult<Value> {
     if input.get("agentConfig").is_some_and(|c| !c.is_null()) {
-        return bad("OpenDeploy measures without an agent, so it only takes CPU, memory and disk limits.");
+        return bad(
+            "OpenDeploy measures without an agent, so it only takes CPU, memory and disk limits.",
+        );
     }
     local(app, actor).await?;
     let mut limits = crate::monitor::limits(app, "local").await?;
@@ -99,7 +105,14 @@ async fn setup_monitoring(app: &App, actor: &Actor, input: &Map<String, Value>) 
     }
     limits["serverId"] = "local".into();
     let limits = limits.as_object().cloned().unwrap_or_default();
-    api::call(app.clone(), actor.clone(), "server.setupMonitoring", Input::new(limits), None).await?;
+    api::call(
+        app.clone(),
+        actor.clone(),
+        "server.setupMonitoring",
+        Input::new(limits),
+        None,
+    )
+    .await?;
     Ok(true.into())
 }
 
@@ -109,22 +122,33 @@ async fn reassign(app: &App, actor: &Actor, input: &Map<String, Value>) -> AppRe
     let projects = strings(input.get("projectIds")).ok_or_else(invalid)?;
     let environments = strings(input.get("environmentIds")).ok_or_else(invalid)?;
     let mut picked: Vec<(&str, Vec<String>)> = KINDS.iter().map(|k| (*k, Vec::new())).collect();
-    for service in input.get("services").and_then(Value::as_array).ok_or_else(invalid)? {
+    for service in input
+        .get("services")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?
+    {
         let kind = service["type"].as_str().unwrap_or("");
         let id = service["id"].as_str().ok_or_else(invalid)?;
-        let list = picked.iter_mut().find(|(k, _)| *k == kind).ok_or_else(invalid)?;
+        let list = picked
+            .iter_mut()
+            .find(|(k, _)| *k == kind)
+            .ok_or_else(invalid)?;
         list.1.push(id.into());
     }
 
     let mut tx = app.pool.begin().await?;
-    let (member, role): (String, String) =
-        sqlx::query_as("select id, role from member where user_id = $1 and organization_id = $2 for update")
-            .bind(user)
-            .bind(&actor.org_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| AppError::BadRequest("The selected user is not a member of this organization.".into()))?;
-    let foreign = || AppError::BadRequest("Some of the selected items are not in this organization.".into());
+    let (member, role): (String, String) = sqlx::query_as(
+        "select id, role from member where user_id = $1 and organization_id = $2 for update",
+    )
+    .bind(user)
+    .bind(&actor.org_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| {
+        AppError::BadRequest("The selected user is not a member of this organization.".into())
+    })?;
+    let foreign =
+        || AppError::BadRequest("Some of the selected items are not in this organization.".into());
     let known = |sql: &str| AssertSqlSafe(sql.to_string());
     let found: bool = sqlx::query_scalar(known(
         r#"select not exists(select 1 from unnest($2::text[]) x where not exists(
@@ -254,13 +278,17 @@ impl Served {
 
 fn normalize(host: &str) -> String {
     let host = host.trim();
-    ascii_host(host).unwrap_or_else(|| host.into()).to_lowercase()
+    ascii_host(host)
+        .unwrap_or_else(|| host.into())
+        .to_lowercase()
 }
 
 fn wildcard_matches(name: &str, host: &str) -> bool {
     let (name, host) = (name.to_lowercase(), host.to_lowercase());
     match name.strip_prefix("*.") {
-        Some(rest) => host.split_once('.').is_some_and(|(label, tail)| !label.is_empty() && tail == rest),
+        Some(rest) => host
+            .split_once('.')
+            .is_some_and(|(label, tail)| !label.is_empty() && tail == rest),
         None => name == host,
     }
 }
@@ -279,9 +307,11 @@ fn covers(chain: &str, key: &str, host: &str) -> bool {
         return false;
     };
     cert.validity().is_valid()
-        && alt.value.general_names.iter().any(|name| {
-            matches!(name, GeneralName::DNSName(n) if wildcard_matches(n, host))
-        })
+        && alt
+            .value
+            .general_names
+            .iter()
+            .any(|name| matches!(name, GeneralName::DNSName(n) if wildcard_matches(n, host)))
 }
 
 /// The names of each certificate that Let's Encrypt gave.
@@ -370,7 +400,12 @@ async fn read_acme(target: &Target) -> AppResult<String> {
         .ok()
 }
 
-async fn shadowed(app: &App, actor: &Actor, server: &str, target: &Target) -> AppResult<Vec<String>> {
+async fn shadowed(
+    app: &App,
+    actor: &Actor,
+    server: &str,
+    target: &Target,
+) -> AppResult<Vec<String>> {
     let id = Some(server).filter(|s| *s != "local");
     let rows = sqlx::query(
         r#"select d.host, d.https, d."certificateType"::text, coalesce(d."customCertResolver", ''), p."organizationId"
@@ -421,7 +456,12 @@ async fn shadowed(app: &App, actor: &Actor, server: &str, target: &Target) -> Ap
     .fetch_all(&app.pool)
     .await?;
     let acme = read_acme(target).await?;
-    Ok(shadowed_hosts(&served, &uploaded, &issued(&acme), &actor.org_id))
+    Ok(shadowed_hosts(
+        &served,
+        &uploaded,
+        &issued(&acme),
+        &actor.org_id,
+    ))
 }
 
 const RESTART: &str = "docker restart dokploy-traefik >/dev/null && sleep 3 && docker inspect --format '{{.State.Running}}' dokploy-traefik | grep -qx true";
@@ -461,7 +501,10 @@ async fn fix(app: &App, actor: &Actor, input: &Map<String, Value>) -> AppResult<
     let (_, target) = servers::open(app, actor, &server).await?;
     let found = shadowed(app, actor, &server, &target).await?;
     let original = read_acme(&target).await?;
-    let chosen = found.into_iter().filter(|h| confirmed.contains(h)).collect();
+    let chosen = found
+        .into_iter()
+        .filter(|h| confirmed.contains(h))
+        .collect();
     let hosts = removable(chosen, &issued(&original));
     let Some(updated) = without(&original, &hosts) else {
         return Ok(json!([]));

@@ -254,7 +254,7 @@ async fn tick(app: &App, from: DateTime<Utc>, to: DateTime<Utc>) -> anyhow::Resu
            union all
            select 'schedule', s."scheduleId", s."cronExpression", coalesce(s.timezone, ''),
              coalesce(svc."organizationId", r."organizationId", s."organizationId"), '' from schedule s
-             left join svc on svc.id = coalesce(s."applicationId", s."composeId")
+             left join svc on svc.id = coalesce(s."applicationId", s."composeId", s."postgresId", s."mysqlId", s."mariadbId", s."mongoId", s."redisId", s."libsqlId")
              left join server r on r."serverId" = s."serverId"
              where s.enabled and coalesce(svc."organizationId", r."organizationId", s."organizationId") is not null
            union all {}

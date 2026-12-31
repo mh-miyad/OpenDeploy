@@ -193,6 +193,17 @@ pub async fn run(pool: &PgPool) -> Result<()> {
              changed boolean not null
            );
            create index if not exists template_source_idx on opendeploy.template (source_id);
+           create table if not exists opendeploy.server_connect (
+             id text primary key,
+             secret_hash bytea not null,
+             ssh_key_id text not null references public."ssh-key"("sshKeyId") on delete cascade,
+             organization_id text not null references public.organization(id) on delete cascade,
+             user_id text not null references public."user"(id) on delete cascade,
+             server_type text not null,
+             cleanup boolean not null,
+             expires_at timestamptz not null,
+             used_at timestamptz
+           );
            create table if not exists opendeploy.made_for (
              database_id text primary key,
              kind text not null,
@@ -204,4 +215,26 @@ pub async fn run(pool: &PgPool) -> Result<()> {
     .await?;
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "needs an empty PostgreSQL database of the user opendeploy in MIGRATE_TEST_DB"]
+    async fn fills_an_empty_database_of_the_user_opendeploy() -> Result<()> {
+        let pool = PgPool::connect(&std::env::var("MIGRATE_TEST_DB")?).await?;
+        run(&pool).await?;
+        run(&pool).await?;
+        let (user, misplaced): (String, bool) = sqlx::query_as(
+            "select current_user::text, to_regclass('opendeploy.registry') is not null
+               or to_regclass('public.registry') is null",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(user, "opendeploy");
+        assert!(!misplaced);
+        Ok(())
+    }
 }

@@ -255,7 +255,9 @@ async fn save(
     if !replace && !bucket.taken(std::slice::from_ref(&path)).await?.is_empty() {
         return bad("Something with this name already exists.");
     }
-    let mut session = bucket.start(&format!("rclone rcat {}", bucket.at(&path))).await?;
+    let mut session = bucket
+        .start(&format!("rclone rcat {}", bucket.at(&path)))
+        .await?;
     let mut alive = true;
     let mut pieces = std::pin::pin!(pieces);
     while alive && let Some(piece) = pieces.next().await {
@@ -267,7 +269,10 @@ async fn save(
         match session.output.recv().await {
             Some(Event::Exit(0)) => return Ok(()),
             Some(Event::Exit(_)) | None => {
-                return Err(AppError::Remote(format!("The upload failed.\n{}", errors.trim())));
+                return Err(AppError::Remote(format!(
+                    "The upload failed.\n{}",
+                    errors.trim()
+                )));
             }
             Some(Event::Error(text)) if errors.len() < 4096 => {
                 errors += &String::from_utf8_lossy(&text);
@@ -679,9 +684,16 @@ pub async fn compress(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Val
         .collect();
     let archive = quote(&format!("./{}", base_name(&file)));
     let pack = if name.ends_with(".zip") {
-        with_zip(&folder, &format!("zip -q -r -y {archive} {}", quoted(&names)))
+        with_zip(
+            &folder,
+            &format!("zip -q -r -y {archive} {}", quoted(&names)),
+        )
     } else if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
-        format!("cd {} && tar -czf {archive} -- {}", quote(&folder), quoted(&names))
+        format!(
+            "cd {} && tar -czf {archive} -- {}",
+            quote(&folder),
+            quoted(&names)
+        )
     } else {
         return bad("The name must end in .zip or .tar.gz.");
     };
@@ -720,11 +732,16 @@ pub async fn extract(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Valu
     let root = Root::open(app, actor, &i.text("place"), &i.text("path")).await?;
     let path = root.path().to_string();
     let Some((stem, kind)) = unpack(base_name(&path)) else {
-        return bad("Only .zip, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst and .gz files can be extracted.");
+        return bad(
+            "Only .zip, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst and .gz files can be extracted.",
+        );
     };
     let folder = parent(&path).to_string();
     let target = join(&folder, stem);
-    if !taken(&root, std::slice::from_ref(&target)).await?.is_empty() {
+    if !taken(&root, std::slice::from_ref(&target))
+        .await?
+        .is_empty()
+    {
         return bad(format!("{stem} already exists. Rename or delete it first."));
     }
     let place = server_only(root)?;
@@ -732,7 +749,10 @@ pub async fn extract(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Valu
     let (t, inner) = (quote(&target), quote(&format!("./{stem}")));
     let script = match kind {
         "gz" => format!("gzip -dc {} >{t}", quote(&path)),
-        "zip" => with_zip(&folder, &format!("mkdir {inner} && unzip -q {archive} -d {inner}")),
+        "zip" => with_zip(
+            &folder,
+            &format!("mkdir {inner} && unzip -q {archive} -d {inner}"),
+        ),
         _ => format!("mkdir {t} && tar -C {t} -xf {}", quote(&path)),
     };
     let script = format!(
@@ -763,7 +783,13 @@ pub async fn rights(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Value
             value,
             deep: i.checked("deep").map(Into::into),
         };
-        let _ = act(State(app.clone()), actor.clone(), Path(id.clone()), Form(input)).await?;
+        let _ = act(
+            State(app.clone()),
+            actor.clone(),
+            Path(id.clone()),
+            Form(input),
+        )
+        .await?;
     }
     Ok(json!({"success": true}))
 }
@@ -821,7 +847,12 @@ pub async fn fetch(
         return bucket.download().await;
     }
     let fields = [("place", q.place), ("path", q.path)];
-    let input = api::Input::new(fields.map(|(name, v)| (name.into(), v.into())).into_iter().collect());
+    let input = api::Input::new(
+        fields
+            .map(|(name, v)| (name.into(), v.into()))
+            .into_iter()
+            .collect(),
+    );
     let found = link(&app, &actor, &input).await?;
     Ok(Redirect::to(found["url"].as_str().unwrap_or("/")).into_response())
 }
@@ -936,11 +967,12 @@ pub async fn save_backup(app: &App, actor: &Actor, i: &api::Input) -> AppResult<
 
 pub async fn remove_backup(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Value> {
     admin_only(actor)?;
-    let done = sqlx::query("delete from opendeploy.folder_backup where id = $1 and organization_id = $2")
-        .bind(i.text("id"))
-        .bind(&actor.org_id)
-        .execute(&app.pool)
-        .await?;
+    let done =
+        sqlx::query("delete from opendeploy.folder_backup where id = $1 and organization_id = $2")
+            .bind(i.text("id"))
+            .bind(&actor.org_id)
+            .execute(&app.pool)
+            .await?;
     if done.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
@@ -962,7 +994,10 @@ pub async fn run_backup(app: &App, actor: &Actor, id: &str) -> AppResult<String>
     // Two folders of the same name must not remove each other's backups.
     let folder = format!("folders/{server}{path}/");
     let name = base_name(&path).to_string();
-    let file = format!("{name}-{}.tar.gz", chrono::Utc::now().format("%Y-%m-%dT%H-%M-%SZ"));
+    let file = format!(
+        "{name}-{}.tar.gz",
+        chrono::Utc::now().format("%Y-%m-%dT%H-%M-%SZ")
+    );
     let to = quote(&storage.path(&format!("{folder}{file}")));
     let script = format!(
         "set -e

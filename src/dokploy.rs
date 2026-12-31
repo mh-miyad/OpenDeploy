@@ -159,20 +159,30 @@ pub async fn take_over(app: &App, actor: &Actor) -> AppResult<Value> {
     let lock = swarm::lock(app, LOCK)?;
     let db = Database::new(app).await?;
     let (inner, mover) = (app.clone(), actor.clone());
-    let url = jobs::spawn(app, actor, "Move everything from Dokploy".into(), move |job| async move {
-        let _lock = lock;
-        let result = carry(&inner, &mover, &target, &found, &db, &job).await;
-        let scratch = scratch(&db);
-        if let Ok(mut admin) = db.connect("postgres").await {
-            let drop = format!("drop database if exists {} with (force)", identifier(&scratch));
-            let _ = execute(&mut admin, drop).await;
-        }
-        if result.is_err() {
-            job.line("\nNothing was moved. Dokploy starts again as it was.");
-            let _ = target.root("docker service scale -d dokploy=1 >/dev/null").await;
-        }
-        result
-    })
+    let url = jobs::spawn(
+        app,
+        actor,
+        "Move everything from Dokploy".into(),
+        move |job| async move {
+            let _lock = lock;
+            let result = carry(&inner, &mover, &target, &found, &db, &job).await;
+            let scratch = scratch(&db);
+            if let Ok(mut admin) = db.connect("postgres").await {
+                let drop = format!(
+                    "drop database if exists {} with (force)",
+                    identifier(&scratch)
+                );
+                let _ = execute(&mut admin, drop).await;
+            }
+            if result.is_err() {
+                job.line("\nNothing was moved. Dokploy starts again as it was.");
+                let _ = target
+                    .root("docker service scale -d dokploy=1 >/dev/null")
+                    .await;
+            }
+            result
+        },
+    )
     .await?;
     Ok(json!({"success": true, "jobId": url.strip_prefix("/jobs/")}))
 }
@@ -223,7 +233,10 @@ mv {file}.part {file}",
         )
         .await?;
     let mut admin = db.connect("postgres").await?;
-    for sql in ["drop database if exists {}", "create database {} template template0"] {
+    for sql in [
+        "drop database if exists {}",
+        "create database {} template template0",
+    ] {
         execute(&mut admin, sql.replace("{}", &identifier(&scratch))).await?;
     }
     target
@@ -246,7 +259,9 @@ mv {file}.part {file}",
     }
     let (applied, known) = (latest(&from).await?, latest(&app.pool).await?);
     if applied > known {
-        job.line("This Dokploy is newer than OpenDeploy. Settings that only it knows are left out.");
+        job.line(
+            "This Dokploy is newer than OpenDeploy. Settings that only it knows are left out.",
+        );
     }
 
     job.line("Moving projects, services, domains, people and settings.");
@@ -267,7 +282,10 @@ mv {file}.part {file}",
         ));
     }
     if let Err(e) = traefik::take_panel_over(app, target, moved.host.as_deref(), job).await {
-        job.line(&format!("The domain of Dokploy still has to be set in OpenDeploy: {}", jobs::describe(e)));
+        job.line(&format!(
+            "The domain of Dokploy still has to be set in OpenDeploy: {}",
+            jobs::describe(e)
+        ));
     }
     job.line(&format!(
         "
@@ -311,7 +329,12 @@ async fn columns(db: impl sqlx::PgExecutor<'_>) -> AppResult<BTreeMap<String, Ve
 
 /// Changes the texts in a row: ids of what is known here under another id, and saved secrets,
 /// which are encrypted with another key here.
-fn translate(value: &mut Value, ids: &HashMap<String, String>, foreign: &Foreign, unreadable: &mut usize) {
+fn translate(
+    value: &mut Value,
+    ids: &HashMap<String, String>,
+    foreign: &Foreign,
+    unreadable: &mut usize,
+) {
     match value {
         Value::String(text) => {
             if let Some(id) = ids.get(text) {
@@ -410,12 +433,18 @@ async fn copy(
             moved.joined = Some((main, ours));
         }
     }
-    let joined = moved.joined.as_ref().map_or("", |(_, ours)| ours).to_string();
+    let joined = moved
+        .joined
+        .as_ref()
+        .map_or("", |(_, ours)| ours)
+        .to_string();
 
     // Rows may arrive before those they refer to. `check_references` looks at them afterwards.
     let free = "set local session_replication_role = replica";
     if sqlx::raw_sql(free).execute(&mut *tx).await.is_err() {
-        return bad("The database user of OpenDeploy needs to be a superuser to take over the data.");
+        return bad(
+            "The database user of OpenDeploy needs to be a superuser to take over the data.",
+        );
     }
     let (theirs, ours) = (columns(from).await?, columns(&mut *tx).await?);
     for (table, known) in &ours {
@@ -435,7 +464,9 @@ async fn copy(
             .into_iter()
             .filter(|row| {
                 let person = if table == "user" { "id" } else { "user_id" };
-                let known = row[person].as_str().is_some_and(|id| people.contains_key(id));
+                let known = row[person]
+                    .as_str()
+                    .is_some_and(|id| people.contains_key(id));
                 !(known && OF_ACCOUNT.contains(&table.as_str()))
             })
             .collect();
@@ -451,11 +482,18 @@ async fn copy(
                     }
                 }
                 "organization" if row["id"] != joined.as_str() => {
-                    if organizations.iter().any(|(_, slug)| slug.as_deref() == row["slug"].as_str()) {
+                    if organizations
+                        .iter()
+                        .any(|(_, slug)| slug.as_deref() == row["slug"].as_str())
+                    {
                         row["slug"] = Value::Null;
                     }
-                    if organizations.iter().any(|(name, _)| row["name"] == name.as_str()) {
-                        row["name"] = format!("{} (Dokploy)", row["name"].as_str().unwrap_or("")).into();
+                    if organizations
+                        .iter()
+                        .any(|(name, _)| row["name"] == name.as_str())
+                    {
+                        row["name"] =
+                            format!("{} (Dokploy)", row["name"].as_str().unwrap_or("")).into();
                     }
                 }
                 // A key keeps its organization in a text of its own.
@@ -598,11 +636,13 @@ async fn claim(
             .bind(&actor.id)
             .execute(&mut *tx)
             .await?;
-            sqlx::query("update member set role = 'owner' where organization_id = $1 and user_id = $2")
-                .bind(id)
-                .bind(&actor.id)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "update member set role = 'owner' where organization_id = $1 and user_id = $2",
+            )
+            .bind(id)
+            .bind(&actor.id)
+            .execute(&mut *tx)
+            .await?;
         }
         sqlx::query(
             "insert into member (id, organization_id, user_id, role, created_at, is_default)
@@ -657,13 +697,23 @@ mod tests {
         translate(&mut row, &people, &foreign, &mut unreadable);
         assert_eq!(row["userId"], "new");
         assert_eq!(row["list"], json!(["new", "other"]));
-        assert_eq!(crate::crypto::decrypt(row["env"].as_str().unwrap()).unwrap(), "A=1");
+        assert_eq!(
+            crate::crypto::decrypt(row["env"].as_str().unwrap()).unwrap(),
+            "A=1"
+        );
         assert_eq!((row["bad"].as_str(), unreadable), (Some("enc:v1:AAAA"), 1));
     }
 
     #[test]
     fn the_script_is_valid_shell() {
-        let out = std::process::Command::new("sh").args(["-n", "-c", LOOK]).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let out = std::process::Command::new("sh")
+            .args(["-n", "-c", LOOK])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }

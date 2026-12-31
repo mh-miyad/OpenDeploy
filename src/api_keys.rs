@@ -209,10 +209,16 @@ pub async fn make(app: &App, actor: &Actor, i: &KeyInput, more: &Input) -> AppRe
     if let Some(access) = &access
         && !matches!(access["type"].as_str(), Some("readOnly" | "custom"))
     {
-        return bad("A key can be read-only or have chosen permissions. Custom roles are not supported.");
+        return bad(
+            "A key can be read-only or have chosen permissions. Custom roles are not supported.",
+        );
     }
     let prefix = more.text("prefix");
-    if prefix.len() > 32 || !prefix.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)) {
+    if prefix.len() > 32
+        || !prefix
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
+    {
         return bad("The prefix may have up to 32 letters, digits, _ and -.");
     }
     let amount = |name: &str| -> AppResult<Option<i32>> {

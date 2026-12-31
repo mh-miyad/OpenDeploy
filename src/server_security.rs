@@ -101,8 +101,11 @@ fn jail(text: &str) -> AppResult<&str> {
 }
 
 fn terminal(text: &str) -> AppResult<&str> {
-    let number = text.strip_prefix("pts/").or_else(|| text.strip_prefix("tty"));
-    if !number.is_some_and(|n| !n.is_empty() && n.len() <= 5 && n.bytes().all(|b| b.is_ascii_digit()))
+    let number = text
+        .strip_prefix("pts/")
+        .or_else(|| text.strip_prefix("tty"));
+    if !number
+        .is_some_and(|n| !n.is_empty() && n.len() <= 5 && n.bytes().all(|b| b.is_ascii_digit()))
     {
         return bad("That is not a terminal of an SSH session.");
     }
@@ -121,7 +124,11 @@ fn fingerprint(text: &str) -> AppResult<&str> {
     Ok(text)
 }
 
-fn integer(input: &Map<String, Value>, field: &str, range: std::ops::RangeInclusive<i64>) -> AppResult<i64> {
+fn integer(
+    input: &Map<String, Value>,
+    field: &str,
+    range: std::ops::RangeInclusive<i64>,
+) -> AppResult<i64> {
     match input.get(field).and_then(Value::as_i64) {
         Some(n) if range.contains(&n) => Ok(n),
         _ => bad(format!(
@@ -210,10 +217,10 @@ fn may_ban(address: IpAddr, panel: &[String]) -> AppResult<()> {
     if address.is_loopback() || address.is_unspecified() {
         return bad("The server's own address cannot be banned.");
     }
-    if panel
-        .iter()
-        .any(|p| p.parse::<IpAddr>().is_ok_and(|p| p.to_canonical() == address))
-    {
+    if panel.iter().any(|p| {
+        p.parse::<IpAddr>()
+            .is_ok_and(|p| p.to_canonical() == address)
+    }) {
         return bad(
             "This is the IP of the OpenDeploy panel. Banning it would cut OpenDeploy off from the server",
         );
@@ -731,7 +738,13 @@ async fn ssh_security(m: &Machine) -> AppResult<Value> {
 }
 
 /// Refuses settings after which nobody could sign in any more.
-fn may_apply(username: &str, password: bool, root_login: &str, pubkey: bool, keys: usize) -> AppResult<()> {
+fn may_apply(
+    username: &str,
+    password: bool,
+    root_login: &str,
+    pubkey: bool,
+    keys: usize,
+) -> AppResult<()> {
     if username == "root" && root_login == "no" {
         return bad(
             "OpenDeploy connects to this server as root. Use 'prohibit-password' instead of disabling root login, or connect with a sudo user first",
@@ -757,7 +770,13 @@ async fn update_ssh(m: &Machine, input: &Map<String, Value>) -> AppResult<()> {
     };
     let tries = integer(input, "maxAuthTries", 1..=10)?;
     let ssh = read_ssh(m).await?;
-    may_apply(&m.username, password, root_login, ssh.pubkey, ssh.keys.len())?;
+    may_apply(
+        &m.username,
+        password,
+        root_login,
+        ssh.pubkey,
+        ssh.keys.len(),
+    )?;
 
     let yes_no = if password { "yes" } else { "no" };
     let dropin = STANDARD.encode(format!(
@@ -836,9 +855,13 @@ $SUDO {reload_first} 2>/dev/null || $SUDO systemctl reload sshd || fail "The SSH
     // Only a new connection shows that the settings still let OpenDeploy in.
     for _ in 0..5 {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        if run(&m.target, &format!("set -e\n$SUDO touch {confirm}\n{cleanup}"), QUICK)
-            .await
-            .is_ok()
+        if run(
+            &m.target,
+            &format!("set -e\n$SUDO touch {confirm}\n{cleanup}"),
+            QUICK,
+        )
+        .await
+        .is_ok()
         {
             return Ok(());
         }
@@ -851,11 +874,15 @@ $SUDO {reload_first} 2>/dev/null || $SUDO systemctl reload sshd || fail "The SSH
 async fn remove_key(m: &Machine, print: &str) -> AppResult<()> {
     let print = fingerprint(print)?;
     if m.own.iter().any(|o| o == print) {
-        return bad("This is the key OpenDeploy uses to connect to the server and can't be removed");
+        return bad(
+            "This is the key OpenDeploy uses to connect to the server and can't be removed",
+        );
     }
     let ssh = read_ssh(m).await?;
     if !ssh.password && ssh.keys.iter().all(|k| k["fingerprint"] == print) {
-        return bad("This is the last key and password sign-in is off, so nobody could sign in any more.");
+        return bad(
+            "This is the last key and password sign-in is off, so nobody could sign in any more.",
+        );
     }
     run(
         &m.target,
@@ -954,7 +981,9 @@ echo "$SOURCE""#,
         })
         .collect();
     let summary = lines("failedSummary").next().map_or("", String::as_str);
-    let mut summary = summary.split_whitespace().map(|n| n.parse::<u64>().unwrap_or(0));
+    let mut summary = summary
+        .split_whitespace()
+        .map(|n| n.parse::<u64>().unwrap_or(0));
     let file = lines("failedSource").next().is_some_and(|s| s == "file");
     Ok(json!({
         "activeSessions": sessions,
@@ -978,8 +1007,16 @@ fn field<'a>(input: &'a Map<String, Value>, name: &str) -> &'a str {
     input.get(name).and_then(Value::as_str).unwrap_or("")
 }
 
-pub async fn read(app: &App, actor: &Actor, action: &str, server: &str) -> AppResult<Option<Value>> {
-    if !matches!(action, "fail2banStatus" | "exposedPorts" | "sshSecurity" | "pendingUpdates" | "activity") {
+pub async fn read(
+    app: &App,
+    actor: &Actor,
+    action: &str,
+    server: &str,
+) -> AppResult<Option<Value>> {
+    if !matches!(
+        action,
+        "fail2banStatus" | "exposedPorts" | "sshSecurity" | "pendingUpdates" | "activity"
+    ) {
         return Ok(None);
     }
     allowed(actor)?;
@@ -993,7 +1030,12 @@ pub async fn read(app: &App, actor: &Actor, action: &str, server: &str) -> AppRe
     }))
 }
 
-pub async fn write(app: &App, actor: &Actor, action: &str, input: &Map<String, Value>) -> AppResult<Value> {
+pub async fn write(
+    app: &App,
+    actor: &Actor,
+    action: &str,
+    input: &Map<String, Value>,
+) -> AppResult<Value> {
     allowed(actor)?;
     let m = machine(app, actor, field(input, "serverId"), true).await?;
     match action {
@@ -1003,7 +1045,12 @@ pub async fn write(app: &App, actor: &Actor, action: &str, input: &Map<String, V
                 return bad("Say whether fail2ban should run.");
             };
             let verb = if enabled { "enable" } else { "disable" };
-            run(&m.target, &format!("$SUDO systemctl {verb} --now fail2ban"), QUICK).await?;
+            run(
+                &m.target,
+                &format!("$SUDO systemctl {verb} --now fail2ban"),
+                QUICK,
+            )
+            .await?;
         }
         "banIp" => ban(&m, field(input, "ip")).await?,
         "unbanIp" => {
@@ -1042,10 +1089,23 @@ mod tests {
     fn nothing_but_addresses_and_names_reaches_the_shell() {
         assert_eq!(network("10.0.0.0/8").unwrap(), "10.0.0.0/8");
         assert_eq!(network("2001:db8::1").unwrap(), "2001:db8::1");
-        for bad in ["1.2.3.4; reboot", "$(id)", "10.0.0.0/33", "10.0.0.0/+8", "1.2.3.4 5.6.7.8", "fe80::1%eth0", ""] {
+        for bad in [
+            "1.2.3.4; reboot",
+            "$(id)",
+            "10.0.0.0/33",
+            "10.0.0.0/+8",
+            "1.2.3.4 5.6.7.8",
+            "fe80::1%eth0",
+            "",
+        ] {
             assert!(network(bad).is_err(), "{bad}");
         }
-        assert!(jail("sshd").is_ok() && jail("-x").is_err() && jail("a b").is_err() && jail("a;b").is_err());
+        assert!(
+            jail("sshd").is_ok()
+                && jail("-x").is_err()
+                && jail("a b").is_err()
+                && jail("a;b").is_err()
+        );
         assert!(terminal("pts/3").is_ok() && terminal("tty1").is_ok());
         for bad in ["pts/", "pts/1;id", "../1", "tty", "-t"] {
             assert!(terminal(bad).is_err(), "{bad}");
@@ -1074,10 +1134,24 @@ mod tests {
 
     #[test]
     fn outputs_of_the_server_are_read() {
-        let ban = parse_ban("sshd", "1.2.3.4 \t2026-01-01 10:00:00 + -1 = 9999-12-31 23:59:59").unwrap();
-        assert_eq!((ban["permanent"].as_bool(), ban["expiresAt"].is_null()), (Some(true), true));
-        let key = parse_key("2|256 SHA256:abc my laptop (ED25519)", &["SHA256:abc".into()]).unwrap();
-        assert_eq!((key["comment"].as_str(), key["usedByDokploy"].as_bool()), (Some("my laptop"), Some(true)));
+        let ban = parse_ban(
+            "sshd",
+            "1.2.3.4 \t2026-01-01 10:00:00 + -1 = 9999-12-31 23:59:59",
+        )
+        .unwrap();
+        assert_eq!(
+            (ban["permanent"].as_bool(), ban["expiresAt"].is_null()),
+            (Some(true), true)
+        );
+        let key = parse_key(
+            "2|256 SHA256:abc my laptop (ED25519)",
+            &["SHA256:abc".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            (key["comment"].as_str(), key["usedByDokploy"].as_bool()),
+            (Some("my laptop"), Some(true))
+        );
         let sockets = vec![
             "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))".to_string(),
             "tcp LISTEN 0 128 [::]:22 [::]:*".to_string(),
@@ -1086,10 +1160,14 @@ mod tests {
         let ports = parse_ports(&sockets, &HashMap::new());
         assert_eq!(ports.len(), 1);
         assert_eq!(ports[0]["addresses"], json!(["0.0.0.0", "::"]));
-        let config: Vec<String> = jail_config(-1, 600, 5, &["127.0.0.1/8".into(), "9.9.9.9".into()])
-            .lines()
-            .map(Into::into)
-            .collect();
-        assert_eq!(parse_config(&config).unwrap()["ignoreip"], json!(["9.9.9.9"]));
+        let config: Vec<String> =
+            jail_config(-1, 600, 5, &["127.0.0.1/8".into(), "9.9.9.9".into()])
+                .lines()
+                .map(Into::into)
+                .collect();
+        assert_eq!(
+            parse_config(&config).unwrap()["ignoreip"],
+            json!(["9.9.9.9"])
+        );
     }
 }

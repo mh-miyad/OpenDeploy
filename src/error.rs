@@ -60,7 +60,7 @@ impl IntoResponse for AppError {
         let message = match self {
             Self::LoginRequired => return Redirect::to("/login").into_response(),
             Self::Forbidden(m) => m.to_string(),
-            Self::NotFound => "Not found.".into(),
+            Self::NotFound => "This does not exist any more, or you have no access to it.".into(),
             Self::BadRequest(m) | Self::Remote(m) => m,
             Self::Internal(e) => {
                 tracing::error!("{e:#}");

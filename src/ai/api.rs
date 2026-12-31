@@ -15,13 +15,13 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "ai.create",
         "/ai",
-        "name! apiUrl! apiKey model! isEnabled",
+        "name! apiUrl! apiKey model! isEnabled providerType",
         "Add an assistant",
     ),
     post(
         "ai.update",
         "/ai",
-        "aiId! name apiUrl apiKey model isEnabled",
+        "aiId! name apiUrl apiKey model isEnabled providerType",
         "Change an assistant. The key stays if it is left out",
     ),
     post("ai.delete", "/ai", "aiId!", "Delete an assistant"),

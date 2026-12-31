@@ -18,11 +18,11 @@ use crate::error::{AppError, AppResult, bad};
 use crate::orgs::clean_name;
 use crate::runs::{SERVICES, table as service_table};
 use crate::swarm::{self, Service};
-use crate::util::quote;
+use crate::util::{in_words, quote};
 use crate::{
     App, ai, api_files, api_more, api_people, api_servers, api_services, api_update, apps, backups,
-    build, compose, crypto, databases, dns, domains, files, git, jobs, notify, patches, projects,
-    schedules, servers, telemetry, ui, update, vaults, volumes, web_files, webhook,
+    build, compose, crypto, databases, dns, domains, files, git, icons, jobs, notify, patches,
+    projects, schedules, servers, telemetry, ui, update, vaults, volumes, web_files, webhook,
 };
 
 /// Room for an icon of the largest size.
@@ -81,13 +81,13 @@ const OPERATIONS: &[Operation] = &[
     post(
         "project.create",
         "/projects",
-        "name! description env",
+        "name! description icon env",
         "Create a project",
     ),
     post(
         "project.update",
         "/projects/{id}/env",
-        "projectId! name description env",
+        "projectId! name description icon env",
         "Change a project",
     ),
     post(
@@ -436,7 +436,10 @@ pub fn describe(name: &str) -> Option<(bool, &'static str, Vec<(String, bool)>)>
     let (operation, table) = find(name)?;
     let fields = operation.fields.split_whitespace().map(|f| {
         let plain = f.trim_end_matches('!');
-        (plain.replacen("DBId", &format!("{table}Id"), 1), f.ends_with('!'))
+        (
+            plain.replacen("DBId", &format!("{table}Id"), 1),
+            f.ends_with('!'),
+        )
     });
     Some((operation.reads, operation.text, fields.collect()))
 }
@@ -693,7 +696,10 @@ fn check_fields(o: &Operation, table: &str, input: &Input) -> AppResult<String> 
         .collect();
     for (name, required) in &fields {
         if *required && input.text(name).trim().is_empty() {
-            return bad(format!("{name} is required."));
+            return bad(format!(
+                "Fill in the {} first. (Field: {name})",
+                in_words(name)
+            ));
         }
     }
     let empty = |v: &Value| {
@@ -707,7 +713,8 @@ fn check_fields(o: &Operation, table: &str, input: &Input) -> AppResult<String> 
         .find(|(name, value)| !empty(value) && !fields.iter().any(|(f, _)| f == *name));
     if let Some((name, _)) = unknown {
         return bad(format!(
-            "This version does not support the field {name} here."
+            "OpenDeploy does not know the setting \"{}\" here. (Field: {name})",
+            in_words(name)
         ));
     }
     Ok(fields
@@ -867,18 +874,27 @@ async fn run(
         ("project", "create") => {
             let input =
                 form(json!({"name": i.text("name"), "description": i.text("description")}))?;
+            let icon = icons::link_from_api(&i.text("icon"))?;
             let to = projects::create(State(app.clone()), actor.clone(), input).await?;
             let id = last_part(&to);
+            if icon.is_some() {
+                set_project_icon(&app, &id, icon).await?;
+            }
             if i.has("env") {
                 let env = form(json!({"environment": "", "env": i.text("env")}))?;
                 let _ =
                     projects::save_env(State(app.clone()), actor.clone(), Path(id.clone()), env)
                         .await?;
             }
-            one(projects_json(&app, &fresh(&app, actor).await?, Some(&id)).await?)
+            let found = one(projects_json(&app, &fresh(&app, actor).await?, Some(&id)).await?)?;
+            Ok(with_parts(found))
         }
         ("project", "update") => {
+            let icon = icons::link_from_api(&i.text("icon"))?;
             rename(&app, &actor, "project", &id, &i).await?;
+            if i.has("icon") {
+                set_project_icon(&app, &id, icon).await?;
+            }
             if i.has("env") {
                 let env = form(json!({"environment": "", "env": i.text("env")}))?;
                 let _ =
@@ -1088,6 +1104,14 @@ pub fn one(mut list: Value) -> AppResult<Value> {
     list.get_mut(0).map(Value::take).ok_or(AppError::NotFound)
 }
 
+/// Dokploy answers a new project as `{project, environment}`, which the interface opens next.
+fn with_parts(mut project: Value) -> Value {
+    let environment = project["environments"][0].clone();
+    project["project"] = project.clone();
+    project["environment"] = environment;
+    project
+}
+
 fn environment(project: Value, id: &str) -> AppResult<Value> {
     project["environments"]
         .as_array()
@@ -1104,6 +1128,15 @@ pub async fn fresh(app: &App, actor: Actor) -> AppResult<Actor> {
 }
 
 /// Changes the name and description of a row whose access was checked before. `table` is a constant.
+async fn set_project_icon(app: &App, id: &str, icon: Option<String>) -> AppResult<()> {
+    sqlx::query(r#"update project set icon = $1 where "projectId" = $2"#)
+        .bind(icon)
+        .bind(id)
+        .execute(&app.pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn rename(
     app: &App,
     actor: &Actor,
