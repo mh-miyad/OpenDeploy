@@ -8,7 +8,7 @@ use futures_util::future::join_all;
 use serde_json::{Map, Value, json};
 
 use super::machine::{list, public, text};
-use super::reads::{add_owners, check_owner, of_organization};
+use super::reads::{add_owners, check_owner, of_organization, place_in_project};
 use super::shape::{self, Table, find, only, pick};
 use crate::access::Actor;
 use crate::api::{self, Input};
@@ -83,7 +83,19 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
                 .map(|r| pick(r, &["bitbucketId", "gitProvider"]))
                 .collect()
         }
-        "azureDevops.azureDevopsProviders" => json!([]),
+        "github.one" | "gitlab.one" | "gitea.one" | "bitbucket.one" => {
+            let (table, key) = match name {
+                "github.one" => (&shape::GITHUB, "githubId"),
+                "gitlab.one" => (&shape::GITLAB, "gitlabId"),
+                "gitea.one" => (&shape::GITEA, "giteaId"),
+                _ => (&shape::BITBUCKET, "bitbucketId"),
+            };
+            // Refuses providers the caller may not see.
+            public(app, actor, name, i, &[key]).await?;
+            let mut rows = find(app, table, key, &[i.text(key)]).await?;
+            shape::one(app, &mut rows, "gitProvider", "gitProviderId", &shape::GIT_PROVIDER).await?;
+            only(rows)?
+        }
         "telemetryProvider.availableTypes" => {
             let kinds = public(app, actor, name, i, &[]).await?;
             list(&kinds, |k| {
@@ -114,7 +126,22 @@ async fn one_of(app: &App, actor: &Actor, t: &'static Table, id: &str) -> AppRes
     if t.name == "schedule" {
         shape::one(app, &mut rows, "server", "serverId", &shape::SERVER).await?;
     }
-    only(rows)
+    let mut row = only(rows)?;
+    for (_, service, _) in &shape::SERVICES {
+        let Some(owner) = row.get_mut(service.name).filter(|o| o.is_object()) else {
+            continue;
+        };
+        let environment: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            r#"select "environmentId" from "{}" where "{}" = $1"#,
+            service.name, service.id
+        )))
+        .bind(owner[service.id].as_str())
+        .fetch_one(&app.pool)
+        .await?;
+        owner["environmentId"] = environment.into();
+        place_in_project(app, std::slice::from_mut(owner)).await?;
+    }
+    Ok(row)
 }
 
 /// What a file mount holds on the server now. People also change such files there by hand.

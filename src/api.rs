@@ -232,7 +232,7 @@ const OPERATIONS: &[Operation] = &[
     post(
         "compose.update",
         "/compose/{id}/env",
-        "composeId! name description icon env autoDeploy watchPaths sourceType composeFile composePath customGitUrl customGitBranch customGitSSHKeyId enableSubmodules command suffix randomize isolatedDeployment isolatedDeploymentsVolume createEnvFile pullImages triggerType githubId owner repository branch gitlabId gitlabOwner gitlabRepository gitlabBranch gitlabProjectId gitlabPathNamespace giteaId giteaOwner giteaRepository giteaBranch bitbucketId bitbucketOwner bitbucketRepository bitbucketRepositorySlug bitbucketBranch triggerTags serviceNetworks",
+        "composeId! name description icon env autoDeploy watchPaths sourceType composeFile composePath customGitUrl customGitBranch customGitSSHKeyId enableSubmodules command suffix randomize isolatedDeployment isolatedDeploymentsVolume createEnvFile pullImages triggerType githubId owner repository branch gitlabId gitlabOwner gitlabRepository gitlabBranch gitlabProjectId gitlabPathNamespace giteaId giteaOwner giteaRepository giteaBranch bitbucketId bitbucketOwner bitbucketRepository bitbucketRepositorySlug bitbucketBranch azureDevopsId azureDevopsProject azureDevopsRepository azureDevopsBranch triggerTags serviceNetworks composeStatus",
         "Change a Compose service",
     ),
     post(

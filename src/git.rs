@@ -4,6 +4,7 @@
 
 pub mod api;
 mod catalog;
+pub mod azure;
 use catalog::allowed;
 pub use catalog::{catalog, connected, source_options};
 
@@ -56,7 +57,7 @@ pub struct Kind {
     account: &'static str,
 }
 
-const KINDS: [Kind; 4] = [
+const KINDS: [Kind; 5] = [
     Kind {
         id: "github",
         name: "GitHub",
@@ -92,6 +93,15 @@ const KINDS: [Kind; 4] = [
         branch: "bitbucketBranch",
         folder: "bitbucketBuildPath",
         account: "bitbucketId",
+    },
+    Kind {
+        id: azure::ID,
+        name: "Azure DevOps",
+        owner: "azureDevopsProject",
+        repository: "azureDevopsRepository",
+        branch: "azureDevopsBranch",
+        folder: "azureDevopsBuildPath",
+        account: "azureDevopsId",
     },
 ];
 
@@ -132,6 +142,7 @@ impl Account {
         match self.kind.id {
             "github" => self.has(&["githubPrivateKey", "githubInstallationId"]),
             "bitbucket" => self.has(&["apiToken"]) || self.has(&["appPassword"]),
+            azure::ID => self.has(&["personalAccessToken"]),
             _ => self.has(&["access_token"]),
         }
     }
@@ -146,6 +157,7 @@ impl Account {
             "github" => self.text("githubUrl"),
             "gitlab" => self.text("gitlabUrl"),
             "gitea" => self.text("giteaUrl"),
+            azure::ID => self.text("organizationUrl"),
             _ => "https://bitbucket.org",
         }
         .trim_end_matches('/')
@@ -338,6 +350,9 @@ async fn token(app: &App, account: &Account) -> AppResult<String> {
             None => Err(AppError::Remote("GitHub sent no access token.".into())),
         };
     }
+    if account.kind.id == azure::ID {
+        return azure::token_of(account);
+    }
     // A refresh token works once, so others wait here for the new one instead of using it again.
     let mut tx = app.pool.begin().await?;
     let table = account.kind.id;
@@ -475,21 +490,11 @@ impl<'a> Client<'a> {
         }
     }
 
-    async fn repositories(&self) -> AppResult<Vec<String>> {
+    /// The repositories as the service describes them.
+    async fn listed(&self) -> AppResult<Vec<Value>> {
         let (path, field) = self.listing();
-        let mut list: Vec<String> = self
-            .all(&path, field)
-            .await?
-            .iter()
-            .filter(|r| allowed(self.account, r))
-            .filter_map(|r| {
-                r["path_with_namespace"]
-                    .as_str()
-                    .or(r["full_name"].as_str())
-                    .map(str::to_string)
-            })
-            .collect();
-        list.sort_by_key(|p| p.to_lowercase());
+        let mut list = self.all(&path, field).await?;
+        list.retain(|r| allowed(self.account, r));
         Ok(list)
     }
 
@@ -504,6 +509,9 @@ impl<'a> Client<'a> {
 
     /// Asks the service, which also proves that this account may read the repository.
     async fn repository(&self, path: &str) -> AppResult<Repository> {
+        if self.account.kind.id == azure::ID {
+            return bad("Choose an Azure DevOps repository in the source settings of the service.");
+        }
         let r = self
             .get(&format!(
                 "{}{}",
@@ -541,19 +549,14 @@ impl<'a> Client<'a> {
         })
     }
 
-    async fn branches(&self, path: &str) -> AppResult<Vec<String>> {
+    /// The branches of the repository at this API path, as the service describes them.
+    async fn branch_list(&self, repository: &str) -> AppResult<Vec<Value>> {
         let end = match self.account.kind.id {
             "gitlab" => "/repository/branches",
             "bitbucket" => "/refs/branches",
             _ => "/branches",
         };
-        let path = format!("{}{end}", self.repository_path(path)?);
-        Ok(self
-            .all(&path, "")
-            .await?
-            .iter()
-            .filter_map(|b| b["name"].as_str().map(str::to_string))
-            .collect())
+        self.all(&format!("{repository}{end}"), "").await
     }
 
     fn access(&self) -> Access {
@@ -598,11 +601,12 @@ fn check_path(path: &str) -> AppResult<()> {
 }
 
 const ACCOUNTS: &str = r#"select g."gitProviderId", g.name, g."userId", g."sharedWithOrganization", g."providerType"::text,
-         coalesce(to_jsonb(a), to_jsonb(b), to_jsonb(c), to_jsonb(d))
+         coalesce(to_jsonb(a), to_jsonb(b), to_jsonb(c), to_jsonb(d), to_jsonb(e))
        from git_provider g left join github a on a."gitProviderId" = g."gitProviderId"
        left join gitlab b on b."gitProviderId" = g."gitProviderId"
        left join gitea c on c."gitProviderId" = g."gitProviderId"
        left join bitbucket d on d."gitProviderId" = g."gitProviderId"
+       left join azure_devops e on e."gitProviderId" = g."gitProviderId"
        where g."organizationId" = $1"#;
 
 /// Accounts of the organization. Members see their own and shared ones.
@@ -671,7 +675,10 @@ pub async fn source(app: &App, actor: &Actor, s: &Service) -> AppResult<Source> 
     let (account, kind) = service_account(app, s).await?;
     let client = Client::new(app, &account).await?;
     Ok(Source {
-        url: format!("{}/{}.git", account.base(), service_path(s, kind)?),
+        url: match kind.id {
+            azure::ID => format!("{}/{}", account.base(), azure::path_of(s)?),
+            _ => format!("{}/{}.git", account.base(), service_path(s, kind)?),
+        },
         branch: s.text(kind.branch).into(),
         folder: s.text(kind.folder).into(),
         submodules,
@@ -684,7 +691,7 @@ async fn service_account(app: &App, s: &Service) -> AppResult<(Account, &'static
         return bad("This source type is not supported by this version yet.");
     };
     let row = sqlx::query(AssertSqlSafe(format!(
-        r#"{ACCOUNTS} and coalesce(a."githubId", b."gitlabId", c."giteaId", d."bitbucketId") = $2"#
+        r#"{ACCOUNTS} and coalesce(a."githubId", b."gitlabId", c."giteaId", d."bitbucketId", e."azureDevopsId") = $2"#
     )))
     .bind(&s.organization_id)
     .bind(s.text(kind.account))
@@ -1168,6 +1175,9 @@ pub async fn create(
 }
 
 pub async fn edit(State(app): State<App>, actor: Actor, Path(id): Path<String>) -> AppResult<Html> {
+    if find(&app, &actor, &id).await?.kind.id == azure::ID {
+        return bad("Change this account under Settings, Git.");
+    }
     let a = editable(&app, &actor, &id).await?;
     Ok(ui::page(
         &actor,

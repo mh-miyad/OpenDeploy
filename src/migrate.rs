@@ -31,10 +31,23 @@ pub async fn run(pool: &PgPool) -> Result<()> {
     sqlx::query("select pg_advisory_xact_lock(724001)")
         .execute(&mut *tx)
         .await?;
+    // Postgres looks in a schema named like the database user first, and that user is often called
+    // "opendeploy" too. The tables of drizzle would then end up there.
+    sqlx::query("set local search_path to public")
+        .execute(&mut *tx)
+        .await?;
+    // OpenDeploy's own tables stay out of "public" so drizzle never sees tables it does not know
+    // about. The schema comes first because migrations of ours use it too.
     sqlx::raw_sql(
         r#"create schema if not exists drizzle;
            create table if not exists drizzle.__drizzle_migrations
-             (id serial primary key, hash text not null, created_at bigint);"#,
+             (id serial primary key, hash text not null, created_at bigint);
+           do $$ begin
+             if to_regnamespace('dokploy_rs') is not null and to_regnamespace('opendeploy') is null then
+               alter schema dokploy_rs rename to opendeploy;
+             end if;
+           end $$;
+           create schema if not exists opendeploy;"#,
     )
     .execute(&mut *tx)
     .await?;
@@ -68,15 +81,8 @@ pub async fn run(pool: &PgPool) -> Result<()> {
             .await?;
     }
 
-    // Kept out of "public" so drizzle never sees tables it does not know about.
     sqlx::raw_sql(
-        r#"do $$ begin
-             if to_regnamespace('dokploy_rs') is not null and to_regnamespace('opendeploy') is null then
-               alter schema dokploy_rs rename to opendeploy;
-             end if;
-           end $$;
-           create schema if not exists opendeploy;
-           create table if not exists opendeploy.host_key (
+        r#"create table if not exists opendeploy.host_key (
              server_id text primary key references public.server("serverId") on delete cascade,
              fingerprint text not null
            );

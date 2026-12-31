@@ -93,6 +93,17 @@ pub async fn run(
             storage::test_typed(app, actor, &Input::new(input)).await?;
             true.into()
         }
+        ("projectExportImport", _) => {
+            crate::project_bundle::run(app, actor, action, &Input::new(input)).await?
+        }
+        ("application", "setHighAvailability" | "rebalanceHighAvailability") => {
+            crate::high_availability::write(app, actor, action, &Input::new(input)).await?
+        }
+        ("project", "duplicate") => crate::copies::duplicate(app, actor, &input).await?,
+        ("postgres" | "mysql" | "mariadb" | "mongo" | "redis" | "libsql", "saveEnvironment") => {
+            super::forms::save_database_environment(app, actor, name, area, &input).await?
+        }
+        ("sandbox", _) => crate::sandbox::write(app, actor, action, &Input::new(input)).await?,
         ("sshKey", "generate") => actions::generate_key(actor, &Input::new(input)).await?,
         ("rollback", "rollback") => actions::rollback(app, actor, &Input::new(input)).await?,
         ("previewDeployment", "create") => {
@@ -116,6 +127,7 @@ pub async fn run(
         ("project", "completeOnboarding" | "saveOnboardingStep") => json!({"success": true}),
         _ => {
             clean(area, &mut input);
+            super::forms::adapt(app, actor, name, area, &mut input).await?;
             return Ok(Outcome::Pass(input));
         }
     };

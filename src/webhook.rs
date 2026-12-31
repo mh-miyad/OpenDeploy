@@ -244,6 +244,25 @@ fn judge(s: &Service, headers: &HeaderMap, body: &Value) -> Verdict {
             skip(format!("The push was not to the branch {wanted}."))
         };
     }
+    // Azure DevOps names the branches inside its own envelope and sends no changed files.
+    if let Some(event) = body["eventType"].as_str() {
+        let reference = format!("refs/heads/{wanted}");
+        let updates = body["resource"]["refUpdates"].as_array();
+        let pushed = updates.is_some_and(|u| {
+            u.iter().any(|u| {
+                u["name"] == reference.as_str()
+                    && u["newObjectId"]
+                        .as_str()
+                        .is_none_or(|id| id.bytes().any(|b| b != b'0'))
+            })
+        });
+        return if event == "git.push" && pushed {
+            let comment = body["resource"]["commits"][0]["comment"].as_str();
+            Verdict::Deploy(comment.map(str::to_string))
+        } else {
+            skip(format!("This was not a push to the branch {wanted}."))
+        };
+    }
     match body["ref"].as_str() {
         Some(r) => {
             if r.strip_prefix("refs/heads/").unwrap_or(r) != wanted {

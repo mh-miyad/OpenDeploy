@@ -76,10 +76,17 @@ docker info >/dev/null 2>&1 || systemctl enable -q --now docker
 docker info >/dev/null
 "#;
 
-const SWARM: &str = r#"command -v git >/dev/null || {
-  if command -v apt-get >/dev/null; then refresh; apt install -y --no-install-recommends git
-  elif command -v dnf >/dev/null; then dnf install -y -q git
-  else echo "Install git, or applications cannot be fetched."; fi; }
+const SWARM: &str = r#"ssh_package=openssh-client
+command -v apt-get >/dev/null || ssh_package=openssh-clients
+missing=
+command -v git >/dev/null || missing="$missing git"
+command -v curl >/dev/null || missing="$missing curl ca-certificates"
+command -v ssh >/dev/null || missing="$missing $ssh_package"
+if [ -n "$missing" ]; then
+  if command -v apt-get >/dev/null; then refresh; apt install -y --no-install-recommends $missing
+  elif command -v dnf >/dev/null; then dnf install -y -q $missing
+  else echo "Install these, or applications cannot be fetched and built:$missing."; fi
+fi
 state=$(docker info --format '{{.Swarm.LocalNodeState}}')
 if [ "$state" = active ]; then echo "Swarm mode is already on."
 else
@@ -182,17 +189,29 @@ pub fn may_change_this_machine() -> bool {
 }
 
 /// Everything for a server on which nothing ran before.
-pub async fn fresh(target: &Target, email: &str, web: bool, job: &Job) -> AppResult<()> {
+pub async fn fresh(
+    target: &Target,
+    script: &str,
+    email: &str,
+    web: bool,
+    job: &Job,
+) -> AppResult<()> {
     target.root_job(SMALL, None, job).await?;
-    missing(target, email, web, job).await?;
+    missing(target, script, email, web, job).await?;
     protect(target, job).await?;
     job.line("\nThe server is ready.");
     Ok(())
 }
 
 /// Adds what deployments need and leaves the rest alone.
-pub async fn missing(target: &Target, email: &str, web: bool, job: &Job) -> AppResult<()> {
-    target.root_job(&prepare_script(), None, job).await?;
+pub async fn missing(
+    target: &Target,
+    script: &str,
+    email: &str,
+    web: bool,
+    job: &Job,
+) -> AppResult<()> {
+    target.root_job(script, None, job).await?;
     if !web {
         return Ok(());
     }
@@ -218,7 +237,7 @@ pub async fn first_steps(app: App, actor: Actor) {
             &actor,
             "Set up this machine".into(),
             |job| async move {
-                missing(&target, &email, true, &job).await?;
+                missing(&target, &prepare_script(), &email, true, &job).await?;
                 traefik::learn_address(&inner, &target, &job).await?;
                 if crate::dokploy::is_on(&target).await? {
                     job.line("Dokploy runs on this machine too. OpenDeploy uses the same web server and changes nothing else, so both keep working.");

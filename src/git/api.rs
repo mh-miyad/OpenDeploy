@@ -37,7 +37,7 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "github.update",
         "/git-accounts/{id}",
-        "githubId! name!",
+        "githubId! name! gitProviderId",
         "Change a GitHub account. Secrets that are left out stay",
     ),
     get(
@@ -85,7 +85,7 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "gitlab.update",
         "/git-accounts/{id}",
-        "gitlabId! name gitlabUrl applicationId secret groupName gitlabInternalUrl",
+        "gitlabId! name gitlabUrl applicationId secret groupName gitlabInternalUrl gitProviderId",
         "Change a GitLab account. Secrets that are left out stay",
     ),
     get(
@@ -97,13 +97,13 @@ pub const OPERATIONS: &[Operation] = &[
     get(
         "gitlab.getGitlabBranches",
         "/git-accounts",
-        "gitlabId! owner! repo!",
+        "gitlabId! owner! repo! id",
         "Branches of a repository",
     ),
     post(
         "gitlab.testConnection",
         "/git-accounts/{id}",
-        "gitlabId!",
+        "gitlabId! groupName",
         "Try the account and count its repositories",
     ),
     post(
@@ -133,7 +133,7 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "gitea.update",
         "/git-accounts/{id}",
-        "giteaId! name giteaUrl clientId clientSecret giteaInternalUrl",
+        "giteaId! name giteaUrl clientId clientSecret giteaInternalUrl gitProviderId",
         "Change a Gitea account. Secrets that are left out stay",
     ),
     get(
@@ -181,7 +181,7 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "bitbucket.update",
         "/git-accounts/{id}",
-        "bitbucketId! name bitbucketUsername bitbucketEmail apiToken bitbucketWorkspaceName",
+        "bitbucketId! name bitbucketUsername bitbucketEmail apiToken bitbucketWorkspaceName gitProviderId",
         "Change a Bitbucket account. Secrets that are left out stay",
     ),
     get(
@@ -199,7 +199,7 @@ pub const OPERATIONS: &[Operation] = &[
     post(
         "bitbucket.testConnection",
         "/git-accounts/{id}",
-        "bitbucketId!",
+        "bitbucketId! bitbucketUsername bitbucketEmail workspaceName apiToken appPassword",
         "Try the account and count its repositories",
     ),
     post(
@@ -207,6 +207,54 @@ pub const OPERATIONS: &[Operation] = &[
         "/applications/{id}/repository",
         "applicationId! bitbucketId! bitbucketOwner! bitbucketRepository! bitbucketBranch! bitbucketBuildPath enableSubmodules watchPaths bitbucketRepositorySlug",
         "Use a repository of a Bitbucket account",
+    ),
+    post(
+        "azureDevops.create",
+        "/git-accounts",
+        "name! organizationUrl! personalAccessToken!",
+        "Add an Azure DevOps account",
+    ),
+    get(
+        "azureDevops.azureDevopsProviders",
+        "/git-accounts",
+        "",
+        "Azure DevOps accounts you may use",
+    ),
+    get(
+        "azureDevops.one",
+        "/git-accounts",
+        "azureDevopsId!",
+        "One Azure DevOps account, without its token",
+    ),
+    post(
+        "azureDevops.update",
+        "/git-accounts/{id}",
+        "azureDevopsId! name! organizationUrl! personalAccessToken",
+        "Change an Azure DevOps account. A token that is left out stays",
+    ),
+    post(
+        "azureDevops.testConnection",
+        "/git-accounts",
+        "organizationUrl! personalAccessToken azureDevopsId",
+        "Try an address and a token and count the repositories",
+    ),
+    get(
+        "azureDevops.getRepositories",
+        "/git-accounts",
+        "azureDevopsId!",
+        "Repositories that the account can read",
+    ),
+    get(
+        "azureDevops.getBranches",
+        "/git-accounts",
+        "project! repository! azureDevopsId",
+        "Branches of a repository",
+    ),
+    post(
+        "application.saveAzureDevopsProvider",
+        "/applications/{id}/repository",
+        "applicationId! azureDevopsId! azureDevopsProject! azureDevopsRepository! azureDevopsBranch! azureDevopsBuildPath enableSubmodules watchPaths",
+        "Use a repository of an Azure DevOps account",
     ),
     post(
         "application.disconnectGitProvider",
@@ -352,6 +400,9 @@ pub async fn run(
     i: Input,
 ) -> AppResult<Value> {
     let state = State(app.clone());
+    if area == "azureDevops" {
+        return azure::run(&app, &actor, action, &i).await;
+    }
     let Some(kind) = kind(area) else {
         let accounts = accounts(&app, &actor).await?;
         if action == "getAll" {
@@ -389,7 +440,7 @@ pub async fn run(
         }
         return Ok(out);
     }
-    let account = find(&app, &actor, &id).await?;
+    let mut account = find(&app, &actor, &id).await?;
     if account.kind.id != kind.id {
         return Err(AppError::NotFound);
     }
@@ -401,29 +452,63 @@ pub async fn run(
         let _ = save(state, actor.clone(), Path(id.clone()), Form(input)).await?;
         return Ok(shown(&find(&app, &actor, &id).await?));
     }
+    // The edit form tries a group or workspace before it is saved.
+    let typed = match (action, kind.id) {
+        ("testConnection", "gitlab") => Some(("groupName", "group_name")),
+        ("testConnection", "bitbucket") => Some(("workspaceName", "bitbucketWorkspaceName")),
+        _ => None,
+    };
+    if let Some((field, column)) = typed
+        && i.has(field)
+    {
+        account.row[column] = i.text(field).into();
+    }
     let client = Client::new(&app, &account).await?;
     if action.ends_with("Branches") {
         let name = match i.text("repo") {
             name if name.is_empty() => i.text("repositoryName"),
             name => name,
         };
-        let path = format!("{}/{name}", i.text("owner"));
-        let branches = client.branches(&path).await?;
-        return Ok(branches.iter().map(|b| json!({"name": b})).collect());
+        // GitLab's owner is only the last group, so its number finds the repository.
+        let number = i.text("id");
+        let path = match number.parse::<u64>() {
+            Ok(n) if kind.id == "gitlab" && n > 0 => format!("/projects/{n}"),
+            _ => client.repository_path(&format!("{}/{name}", i.text("owner")))?,
+        };
+        let branches = client.branch_list(&path).await?;
+        return Ok(branches.iter().map(|b| branch_row(kind, b)).collect());
     }
-    let list = client.repositories().await?;
+    let list = client.listed().await?;
     if action == "testConnection" {
-        return Ok(
-            json!({"success": true, "message": format!("Found {} repositories", list.len())}),
-        );
+        return Ok(format!("Found {} repositories", list.len()).into());
     }
-    Ok(list
-        .iter()
-        .map(|path| {
-            let (owner, name) = path.rsplit_once('/').unwrap_or(("", path));
-            json!({"name": name, "full_name": path, "owner": {"login": owner, "username": owner}})
-        })
-        .collect())
+    Ok(list.iter().map(|r| repository_row(kind, r)).collect())
+}
+
+/// One repository with the names that the forms of a service read.
+fn repository_row(kind: &Kind, r: &Value) -> Value {
+    match kind.id {
+        "github" => r.clone(),
+        "gitlab" => json!({
+            "id": r["id"], "name": r["name"], "url": r["path_with_namespace"],
+            "full_name": r["path_with_namespace"], "owner": {"username": r["namespace"]["path"]},
+        }),
+        "bitbucket" => json!({
+            "uuid": r["uuid"], "name": r["name"], "slug": r["slug"], "url": r["links"]["html"]["href"],
+            "full_name": r["full_name"], "owner": {"username": r["workspace"]["slug"]},
+        }),
+        _ => json!({
+            "id": r["id"], "name": r["name"], "url": r["full_name"], "full_name": r["full_name"],
+            "owner": {"username": r["owner"]["login"]},
+        }),
+    }
+}
+
+fn branch_row(kind: &Kind, b: &Value) -> Value {
+    match kind.id {
+        "bitbucket" => json!({"name": b["name"], "commit": {"sha": b["target"]["hash"]}}),
+        _ => b.clone(),
+    }
 }
 
 /// `saveGithubProvider` and its siblings, and `disconnectGitProvider`.
@@ -437,6 +522,11 @@ pub async fn service(
 ) -> AppResult<Value> {
     if action == "disconnectGitProvider" {
         return disconnect(app, actor, table, id).await;
+    }
+    if action == "saveAzureDevopsProvider" {
+        let folder = i.text("azureDevopsBuildPath");
+        azure::choose(app, actor, table, id, i, folder).await?;
+        return Ok(done());
     }
     let name = action
         .strip_prefix("save")

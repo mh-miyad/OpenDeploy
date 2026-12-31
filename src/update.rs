@@ -1,6 +1,8 @@
 //! Updates of OpenDeploy itself from the releases of its repository.
 
 use std::cmp::Reverse;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use axum::Form;
@@ -171,15 +173,29 @@ pub async fn page(State(_): State<App>, actor: Actor) -> AppResult<Html> {
     ))
 }
 
-pub async fn data(actor: &Actor) -> AppResult<Value> {
+/// The interface asks on every page and GitHub allows few requests an hour.
+static LAST: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+const KEEP: Duration = Duration::from_secs(3600);
+
+/// Only a check that a person asked for says what went wrong.
+pub async fn data(actor: &Actor, manual: bool) -> AppResult<Value> {
     owner_only(actor)?;
-    // The interface asks on every page. A program that was built from source has no releases.
+    let answer = |latest: Option<String>| json!({"latestVersion": latest, "updateAvailable": latest.is_some()});
+    // A program that was built from source has no releases.
     if address().is_err() {
-        return Ok(json!({"latestVersion": null, "updateAvailable": false}));
+        return Ok(answer(None));
     }
-    let found = releases().await?;
-    let latest = found.first().map(Release::version);
-    Ok(json!({"latestVersion": latest, "updateAvailable": latest.is_some()}))
+    let last = LAST.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if let Some((_, latest)) = last.filter(|(at, _)| !manual && at.elapsed() < KEEP) {
+        return Ok(answer(latest));
+    }
+    let latest = match releases().await {
+        Ok(found) => found.first().map(|r| r.version().to_string()),
+        Err(e) if manual => return Err(e),
+        Err(_) => None,
+    };
+    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), latest.clone()));
+    Ok(answer(latest))
 }
 
 #[derive(Deserialize)]

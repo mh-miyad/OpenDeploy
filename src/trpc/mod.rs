@@ -5,10 +5,11 @@
 mod actions;
 pub mod auth;
 pub(crate) mod details;
+mod forms;
 mod machine;
 mod overview;
 mod reads;
-mod shape;
+pub(crate) mod shape;
 pub mod sockets;
 mod writes;
 
@@ -37,6 +38,8 @@ const SENSITIVE: &[&str] = &[
     "application.delete",
     "backup.remove",
     "backup.restoreBackupWithLogs",
+    "azureDevops.create",
+    "azureDevops.update",
     "bitbucket.create",
     "bitbucket.update",
     "cluster.removeWorker",
@@ -193,6 +196,13 @@ async fn call(
         return Ok(value);
     }
     if writes {
+        let input = match name {
+            "server.update" => match crate::server_script::update(app, &actor, input).await? {
+                Some(rest) => rest,
+                None => return Ok(true.into()),
+            },
+            _ => input,
+        };
         let input = match writes::run(app, &actor, name, input).await? {
             writes::Outcome::Done(value) => return Ok(value),
             writes::Outcome::Pass(input) => input,

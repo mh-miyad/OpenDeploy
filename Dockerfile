@@ -15,7 +15,8 @@ COPY --from=web /app/dist ./web/dist
 RUN --mount=type=cache,target=/root/.cargo/registry --mount=type=cache,target=/source/target cargo build --release --locked --offline && cp target/release/opendeploy /usr/local/bin/opendeploy
 
 FROM debian:bookworm-slim
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+# OpenDeploy reads repositories itself, over HTTPS and SSH.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/opendeploy /usr/local/bin/opendeploy
 ENV OPENDEPLOY_IN_CONTAINER=yes
 EXPOSE 3000

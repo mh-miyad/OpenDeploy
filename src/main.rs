@@ -3,6 +3,9 @@ mod account;
 mod ai;
 mod api;
 mod api_files;
+mod high_availability;
+mod project_bundle;
+mod sandbox;
 mod api_keys;
 mod api_more;
 mod api_people;
@@ -66,6 +69,7 @@ mod runs;
 mod schedules;
 mod server_admin;
 mod server_connect;
+mod server_script;
 mod search;
 mod self_backup;
 mod server_security;
@@ -160,6 +164,7 @@ async fn main() -> Result<()> {
     };
     jobs::mark_interrupted(&app).await?;
     tokio::spawn(runs::scheduler(app.clone()));
+    tokio::spawn(sandbox::reap(app.clone()));
     tokio::spawn(monitor::watch(app.clone()));
 
     if exec::has_machine()
@@ -1036,6 +1041,7 @@ fn router(app: App) -> Router {
         )
         .route("/drawer-logs", get(trpc::sockets::subscriptions))
         .route("/listen-deployment", get(trpc::sockets::deployment))
+        .route("/sandbox-exec", get(trpc::sockets::sandbox_exec))
         .route(
             "/docker-container-logs",
             get(trpc::sockets::container_logs),

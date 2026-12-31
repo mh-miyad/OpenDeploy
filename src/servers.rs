@@ -802,10 +802,11 @@ async fn start_prepare(app: &App, actor: &Actor, id: &str) -> AppResult<Redirect
     let fresh = quick_connect::mode(app, actor, id).await?.as_deref() == Some("fresh");
     let email = actor.email.clone();
     let title = format!("Prepare {}", view.name);
+    let script = crate::server_script::of(app, id).await?;
     let url = jobs::spawn(app, actor, title, |job| async move {
         match fresh {
-            true => setup::fresh(&target, &email, web, &job).await,
-            false => setup::missing(&target, &email, web, &job).await,
+            true => setup::fresh(&target, &script, &email, web, &job).await,
+            false => setup::missing(&target, &script, &email, web, &job).await,
         }
     })
     .await?;

@@ -63,6 +63,7 @@ const BRAND: [RegExp, string][] = [
 	[/https:\/\/dokploy\.com\/contact/g, "https://github.com/mh-miyad/OpenDeploy/issues"],
 	[/https:\/\/discord\.(?:com\/invite|gg)\/2tBnJ3jDJc/g, "https://github.com/mh-miyad/OpenDeploy/issues"],
 	[/of your dokploy server/g, "of your OpenDeploy server"],
+	[/https:\/\/docs\.dokploy\.com[^"'`\s)]*/g, "https://github.com/mh-miyad/OpenDeploy#readme"],
 ];
 
 /** The product is OpenDeploy. Names that are part of the server's interface (`dokploy-network`) stay. */
@@ -80,6 +81,79 @@ const brand = (): Plugin => ({
 });
 
 const PATCHES: Record<string, [string, string][]> = {
+	// The server offers the dashboard only on a domain with a password.
+	"src/components/dashboard/settings/servers/actions/show-traefik-actions.tsx": [
+		[
+			'import { toast } from "sonner";\n',
+			`import { useState } from "react";
+import { toast } from "sonner";
+import { Input } from "~/components/ui/input";
+`,
+		],
+		[
+			`	const { mutateAsync: toggleDashboard, isPending: toggleDashboardIsLoading } =
+`,
+			`	const [access, setAccess] = useState({ host: "", username: "", password: "" });
+	const { mutateAsync: toggleDashboard, isPending: toggleDashboardIsLoading } =
+`,
+		],
+		[
+			`									Traefik dashboard?
+								</p>
+`,
+			`									Traefik dashboard?
+								</p>
+								{!haveTraefikDashboardPortEnabled &&
+									(
+										[
+											["host", "Domain, such as traefik.example.com", "text"],
+											["username", "User name", "text"],
+											["password", "Password", "password"],
+										] as const
+									).map(([key, label, type]) => (
+										<Input
+											key={key}
+											type={type}
+											aria-label={label}
+											placeholder={label}
+											autoComplete={type === "password" ? "new-password" : "off"}
+											value={access[key]}
+											onChange={(e) => setAccess({ ...access, [key]: e.target.value })}
+										/>
+									))}
+`,
+		],
+		[
+			"										serverId: serverId,\n									}),",
+			"										serverId: serverId,\n										...access,\n									}),",
+		],
+	],
+	// Dokploy's list of hosting companies holds its referral links.
+	"src/components/dashboard/settings/servers/handle-servers.tsx": [
+		["{!isCloudServer && !serverId && (", "{false && ("],
+	],
+	// Members cannot be limited to single Git providers or servers.
+	"src/components/dashboard/settings/users/add-permissions.tsx": [
+		['	{ id: "git", label: "Git providers" },\n', ""],
+		['	{ id: "servers", label: "Servers" },\n', ""],
+	],
+	"src/components/dashboard/settings/sections/users-section.tsx": [
+		['		{ id: "roles", label: "Roles", visible: isOwnerOrAdmin },\n', ""],
+	],
+	// Tells the server that a person asked, so that it says why the check failed.
+	"src/components/dashboard/settings/web-server/update-server.tsx": [
+		[
+			"const updateData = await getUpdateData();",
+			"const updateData = await getUpdateData({ manual: true } as never);",
+		],
+	],
+	// The server never sends the secret back, and keeps the saved one when the field is empty.
+	"src/components/dashboard/settings/git/gitea/edit-gitea-provider.tsx": [
+		[
+			'clientSecret: z.string().min(1, "Client Secret is required"),',
+			"clientSecret: z.string(),",
+		],
+	],
 	// The server fills in the saved secrets, which the form only has masked.
 	"src/components/dashboard/settings/notifications/handle-notifications.tsx": [
 		"Slack",

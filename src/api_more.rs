@@ -743,7 +743,7 @@ pub const OPERATIONS: &[Operation] = &[
     get(
         "settings.getUpdateData",
         "/opendeploy-update",
-        "",
+        "manual",
         "Whether there is a newer version",
     ),
     post(
@@ -993,7 +993,7 @@ pub async fn run(
         "telemetryProvider" => Box::pin(telemetry::api::run(app, actor, action, id, i)).await,
         "ai" => Box::pin(ai::api::run(app, actor, action, id, i)).await,
         "patch" => Box::pin(patches::api::run(app, actor, action, id, i)).await,
-        "gitProvider" | "github" | "gitlab" | "gitea" | "bitbucket" => {
+        "gitProvider" | "github" | "gitlab" | "gitea" | "bitbucket" | "azureDevops" => {
             Box::pin(git::api::run(app, actor, area, action, id, i)).await
         }
         "docker" | "dockerVolume" if action.ends_with("File") || action.ends_with("Files") => {
@@ -1669,7 +1669,7 @@ async fn machine(
             Ok(ip.flatten().unwrap_or_default().into())
         }
         ("settings", "getDokployVersion") => Ok(update::VERSION.into()),
-        ("settings", "getUpdateData") => update::data(&actor).await,
+        ("settings", "getUpdateData") => update::data(&actor, i.flag("manual")).await,
         ("settings", "updateServer") => {
             let version = Some(id).filter(|v| !v.is_empty());
             let version = version.as_deref();

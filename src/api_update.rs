@@ -219,6 +219,14 @@ pub async fn compose(app: &App, actor: &Actor, s: &Service, i: &Input) -> AppRes
         let list = networks::of_compose(app, s, i.object("serviceNetworks")).await?;
         swarm::update(app, "compose", &s.id, &json!({"serviceNetworks": list})).await?;
     }
+    // The forms that save a source send it along.
+    if i.text("composeStatus") == "idle" {
+        swarm::update(app, "compose", &s.id, &json!({"composeStatus": "idle"})).await?;
+    }
+    if i.has("azureDevopsId") {
+        let folder = text(i, s, "composePath");
+        return git::azure::choose(app, actor, "compose", &s.id, i, folder).await;
+    }
     if let Some(kind) = git::api::KINDS_WITH_ACCOUNT.iter().find(|(_, a)| i.has(a)) {
         let kind = git::kind(kind.0).expect("the list holds known kinds");
         let choice = git::api::choice(i, kind, text(i, s, "composePath"))?;

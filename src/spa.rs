@@ -12,7 +12,9 @@ static DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
 const PAGES: &[&str] = &[
     "/",
     "/accept-invitation",
+    "/accept-invitation/",
     "/dashboard/",
+    "/files",
     "/infrastructure",
     "/infrastructure/",
     "/invitation",

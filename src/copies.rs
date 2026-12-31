@@ -561,6 +561,129 @@ pub async fn copy_project(
     Ok(Redirect::to(&format!("/projects/{project}")))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Duplicate {
+    source_environment_id: String,
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    include_services: bool,
+    #[serde(default)]
+    selected_services: Vec<Selected>,
+    #[serde(default)]
+    duplicate_in_same_project: bool,
+}
+
+#[derive(Deserialize)]
+struct Selected {
+    id: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+/// Dokploy's duplication of chosen services, into their own environment or into a new project.
+pub async fn duplicate(
+    app: &App,
+    actor: &Actor,
+    input: &serde_json::Map<String, Value>,
+) -> AppResult<Value> {
+    let i: Duplicate = serde_json::from_value(Value::Object(input.clone()))
+        .map_err(|_| AppError::BadRequest("Choose what to duplicate.".into()))?;
+    let mut project: Value = sqlx::query_scalar(
+        r#"select to_jsonb(p) from project p join environment e using ("projectId")
+           where e."environmentId" = $1 and p."organizationId" = $2"#,
+    )
+    .bind(&i.source_environment_id)
+    .bind(&actor.org_id)
+    .fetch_one(&app.pool)
+    .await?;
+    let source = project["projectId"].as_str().unwrap_or("").to_string();
+    let mut environment = environments(app, actor, &source)
+        .await?
+        .into_iter()
+        .find(|e| e["environmentId"] == i.source_environment_id.as_str())
+        .ok_or(AppError::NotFound)?;
+    if !i.duplicate_in_same_project && !actor.may("create_projects") {
+        return Err(AppError::Forbidden("You may not create projects."));
+    }
+    let selected = if i.include_services {
+        i.selected_services.as_slice()
+    } else {
+        &[]
+    };
+    if !selected.is_empty() && !actor.may("create_services") {
+        return Err(AppError::Forbidden(
+            "You may not create services, so you cannot copy them either.",
+        ));
+    }
+    let (id, to) = match i.duplicate_in_same_project {
+        true => (source, i.source_environment_id.clone()),
+        false => (random(21), random(21)),
+    };
+    let mut copies = Vec::new();
+    for chosen in selected {
+        let table = table(&chosen.kind)?;
+        let service = swarm::load(app, actor, table, &chosen.id).await?;
+        if service.environment.id != i.source_environment_id {
+            return Err(AppError::NotFound);
+        }
+        let name = match i.duplicate_in_same_project {
+            true => format!("{} (copy)", service.name()),
+            false => service.name().to_string(),
+        };
+        copies.push(Copied::new(table, service, &name, &to));
+    }
+    let names: Vec<_> = copies.iter().map(Copied::names).collect();
+    let mut tx = app.pool.begin().await?;
+    if !i.duplicate_in_same_project {
+        project["projectId"] = id.as_str().into();
+        project["name"] = clean_name(&i.name)?.into();
+        project["description"] = i.description.clone().unwrap_or_default().into();
+        project["createdAt"] = now_iso().into();
+        project["env"] = "".into();
+        insert(&mut tx, "project", &project).await?;
+        environment["env"] = "".into();
+        environment["description"] = "".into();
+        environment["isDefault"] = true.into();
+        insert_environment(&mut tx, &environment, &to, "production", &id, &[]).await?;
+    }
+    for copy in &copies {
+        copy.insert(&mut tx, &names).await?;
+        let owner = format!("{}Id", copy.table);
+        if matches!(copy.table, "application" | "compose") {
+            let domains: Vec<Value> = sqlx::query_scalar(AssertSqlSafe(format!(
+                r#"select to_jsonb(d) - 'uniqueConfigKey' from domain d where "{owner}" = $1"#
+            )))
+            .bind(&copy.source.id)
+            .fetch_all(&mut *tx)
+            .await?;
+            for mut domain in domains {
+                domain["domainId"] = random(21).into();
+                domain[&owner] = copy.id.as_str().into();
+                // Two services must not answer for one address.
+                domain["enabled"] = false.into();
+                sqlx::query(
+                    r#"insert into domain select * from jsonb_populate_record(null::domain,
+                         $1 || jsonb_build_object('uniqueConfigKey', nextval(pg_get_serial_sequence('domain', 'uniqueConfigKey'))))"#,
+                )
+                .bind(domain)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+    }
+    tx.commit().await?;
+    if i.duplicate_in_same_project {
+        finish(app, actor, &copies, &[]).await?;
+    } else {
+        actor.created(app, Created::Project, &id).await?;
+        finish(app, actor, &copies, std::slice::from_ref(&to)).await?;
+    }
+    Ok(json!({"projectId": id, "environmentId": to}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -23,6 +23,8 @@ pub struct Table {
     /// Secrets of which only `MASK` is shown, so that a form knows that there is one.
     masked: &'static [&'static str],
     encrypted: &'static [&'static str],
+    /// Empty texts in Dokploy, which its forms cannot take as null.
+    blank: &'static [&'static str],
 }
 
 const fn table(name: &'static str, id: &'static str, order: &'static str) -> Table {
@@ -35,6 +37,7 @@ const fn table(name: &'static str, id: &'static str, order: &'static str) -> Tab
         hidden: &[],
         masked: &[],
         encrypted: &[],
+        blank: &[],
     }
 }
 
@@ -94,15 +97,24 @@ static LIBSQL: Table = Table {
     ..table("libsql", "libsqlId", OLDEST)
 };
 pub static DOMAIN: Table = table("domain", "domainId", OLDEST);
-pub static DEPLOYMENT: Table = table("deployment", "deploymentId", NEWEST);
+pub static DEPLOYMENT: Table = Table {
+    blank: &["description"],
+    ..table("deployment", "deploymentId", NEWEST)
+};
 pub static PREVIEW: Table = table("preview_deployments", "previewDeploymentId", NEWEST);
 pub static MOUNT: Table = table("mount", "mountId", r#""mountPath""#);
 pub static PORT: Table = table("port", "portId", r#""publishedPort""#);
 pub static REDIRECT: Table = table("redirect", "redirectId", OLDEST);
 pub static SECURITY: Table = table("security", "securityId", OLDEST);
 pub static BACKUP: Table = table("backup", "backupId", r#""backupId""#);
-pub static VOLUME_BACKUP: Table = table("volume_backup", "volumeBackupId", NEWEST);
-pub static SCHEDULE: Table = table("schedule", "scheduleId", OLDEST);
+pub static VOLUME_BACKUP: Table = Table {
+    blank: &["serviceName"],
+    ..table("volume_backup", "volumeBackupId", NEWEST)
+};
+pub static SCHEDULE: Table = Table {
+    blank: &["serviceName", "script"],
+    ..table("schedule", "scheduleId", OLDEST)
+};
 pub static DESTINATION: Table = Table {
     hidden: &["accessKey", "secretAccessKey", "encryptionKey"],
     ..table("destination", "destinationId", NEWEST)
@@ -259,6 +271,8 @@ impl Table {
                 }
             } else if self.encrypted.contains(&key.as_str()) && value.is_string() {
                 swarm::decrypt(value.as_str())?.into()
+            } else if value.is_null() && self.blank.contains(&key.as_str()) {
+                "".into()
             } else {
                 with_zone(&key, value)
             };

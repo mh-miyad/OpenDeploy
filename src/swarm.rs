@@ -548,7 +548,7 @@ pub async fn deploy(
             );
         }
         job.line("This machine is not set up yet, so that comes first.");
-        setup::missing(target, "", true, job).await?;
+        setup::missing(target, &setup::prepare_script(), "", true, job).await?;
     }
     avoid_shared_address(target, &mut spec, job).await?;
     let path = format!("/services/{name}");

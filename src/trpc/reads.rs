@@ -51,7 +51,13 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         ("environment", "byProjectId") => {
             environments_of(app, actor, &id("projectId")).await?
         }
+        ("sandbox", "templates" | "list" | "one" | "readFile" | "listFiles") => {
+            crate::sandbox::read(app, actor, action, i).await?
+        }
         ("application", "one") => application(app, actor, &id("applicationId")).await?,
+        ("application", "highAvailabilityStatus" | "highAvailabilityReplicas") => {
+            crate::high_availability::read(app, actor, action, i).await?
+        }
         ("compose", "one") => compose(app, actor, &id("composeId")).await?,
         ("postgres" | "mysql" | "mariadb" | "mongo" | "redis" | "libsql", "one") => {
             let table = shape::service(area).ok_or(AppError::NotFound)?;
@@ -313,7 +319,7 @@ async fn onboarding(app: &App, actor: &Actor) -> AppResult<Value> {
 }
 
 /// The environment of a service, with its project.
-async fn place_in_project(app: &App, rows: &mut [Value]) -> AppResult<()> {
+pub async fn place_in_project(app: &App, rows: &mut [Value]) -> AppResult<()> {
     let ids = shape::ids(rows, "environmentId");
     let mut environments = find(app, &shape::ENVIRONMENT, "environmentId", &ids).await?;
     one(
@@ -609,6 +615,9 @@ async fn all_deployments(app: &App, actor: &Actor) -> AppResult<Value> {
     .bind(actor.services())
     .fetch_all(&app.pool)
     .await?;
+    for row in &mut rows {
+        *row = shape::DEPLOYMENT.shape(row.take())?;
+    }
     for (name, t) in [
         ("application", &shape::APPLICATION),
         ("compose", &shape::COMPOSE),
@@ -618,6 +627,9 @@ async fn all_deployments(app: &App, actor: &Actor) -> AppResult<Value> {
         one(app, &mut services, "server", "serverId", &shape::SERVER).await?;
         for s in &mut services {
             let mut short = pick(s, &["name", "appName", t.id]);
+            if t.name == "compose" {
+                short["icon"] = s["icon"].clone();
+            }
             short["environment"] = pick(&s["environment"], &["environmentId", "name"]);
             short["environment"]["project"] =
                 pick(&s["environment"]["project"], &["projectId", "name"]);

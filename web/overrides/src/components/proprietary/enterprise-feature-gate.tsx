@@ -6,18 +6,10 @@ interface LockedProps {
 	compact?: boolean;
 }
 
-export const EnterpriseFeatureLocked = ({ title, compact }: LockedProps) => (
-	<div className={compact ? "py-3" : "rounded-lg border border-border p-6"}>
-		<p className="text-sm font-medium">{title}</p>
-		<p className="text-sm text-muted-foreground">
-			OpenDeploy does not have this feature yet.
-		</p>
-	</div>
-);
+// There is nothing to buy, so no place offers an upgrade.
+export const EnterpriseFeatureLocked = (_: LockedProps) => null;
 
-export const EnterpriseFeatureGate = ({
-	lockedProps,
-}: {
+export const EnterpriseFeatureGate = (_: {
 	lockedProps: LockedProps;
 	children?: ReactNode;
-}) => <EnterpriseFeatureLocked {...lockedProps} />;
+}) => null;

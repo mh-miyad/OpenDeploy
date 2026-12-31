@@ -65,6 +65,71 @@ where
     })
 }
 
+pub async fn sandbox_exec(
+    State(app): State<App>,
+    headers: HeaderMap,
+    uri: Uri,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let ready = async {
+        let actor = visitor(&app, &headers).await?.actor?;
+        let query: HashMap<String, String> =
+            serde_urlencoded::from_str(uri.query().unwrap_or("")).unwrap_or_default();
+        let id = query.get("sandboxId").cloned().unwrap_or_default();
+        crate::sandbox::for_console(&app, &actor, &id).await?;
+        Ok(move |socket| sandbox_console(app, headers, id, socket))
+    }
+    .await;
+    open(upgrade, ready)
+}
+
+async fn sandbox_console(app: App, headers: HeaderMap, id: String, mut socket: WebSocket) {
+    let send = |message: serde_json::Value| Message::Text(message.to_string().into());
+    let ready = serde_json::json!({"type": "ready", "sandboxId": id});
+    if socket.send(send(ready)).await.is_err() {
+        return;
+    }
+    while let Some(Ok(message)) = socket.recv().await {
+        let Message::Text(message) = message else {
+            continue;
+        };
+        let (live, mut output) = tokio::sync::mpsc::channel(16);
+        let work = async {
+            // Moves the sender in, so that the output ends with the command.
+            let live = live;
+            let mut input: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(message.as_str())
+                    .map_err(|_| crate::error::AppError::BadRequest("Invalid message".into()))?;
+            if input.remove("type").is_none_or(|t| t != "exec") {
+                return bad("Invalid message");
+            }
+            let request = crate::sandbox::ExecRequest::of(&crate::api::Input::new(input))?;
+            // The session or the rights may have ended since the console was opened.
+            let actor = visitor(&app, &headers).await?.actor?;
+            let row = crate::sandbox::for_console(&app, &actor, &id).await?;
+            crate::sandbox::run(&app, &actor, &row, request, Some(&live)).await
+        };
+        let forward = async {
+            while let Some((error, data)) = output.recv().await {
+                let kind = if error { "stderr" } else { "stdout" };
+                let piece = serde_json::json!({"type": kind, "data": data});
+                if socket.send(send(piece)).await.is_err() {
+                    break;
+                }
+            }
+            drop(output);
+        };
+        let (done, ()) = tokio::join!(work, forward);
+        let end = match done {
+            Ok(out) => serde_json::json!({"type": "exit", "exitCode": out.exit_code, "timedOut": out.timed_out}),
+            Err(e) => serde_json::json!({"type": "error", "message": jobs::describe(e)}),
+        };
+        if socket.send(send(end)).await.is_err() {
+            return;
+        }
+    }
+}
+
 /// `Uri` instead of `Query`, because the interface does not encode the path of the log.
 pub async fn deployment(
     State(app): State<App>,

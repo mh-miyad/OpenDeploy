@@ -520,7 +520,7 @@ async fn provision(
         let title = format!("Set up {}", input.name.trim());
         return jobs::spawn(app, actor, title, |job| async move {
             target.root_job(EMPTY, None, &job).await?;
-            setup::fresh(&target, &email, web, &job).await
+            setup::fresh(&target, &setup::prepare_script(), &email, web, &job).await
         })
         .await;
     }
