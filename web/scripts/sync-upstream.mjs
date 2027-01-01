@@ -29,9 +29,9 @@ const walk = (dir) =>
     return statSync(path).isDirectory() ? walk(path) : [path];
   });
 const file = (base) =>
-  [base + ".ts", base + ".tsx", join(base, "index.ts")].find((path) => existsSync(path));
+  [`${base}.ts`, `${base}.tsx`, join(base, "index.ts")].find((path) => existsSync(path));
 
-const bases = { "@dokploy/server/": server + "/", "@/server/": join(app, "server") + "/" };
+const bases = { "@dokploy/server/": `${server}/`, "@/server/": `${join(app, "server")}/` };
 const targets = { "@dokploy/server/": "server", "@/server/": "app-server" };
 const copied = new Set();
 const missing = new Set();

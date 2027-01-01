@@ -1,16 +1,44 @@
 name: Release
 
+# Every change on main is checked. When the version in Cargo.toml has no release yet, the checked
+# program is published, and every OpenDeploy shows the update within an hour.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.look.outputs.version }}
+      new: ${{ steps.look.outputs.new }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then new=no; else new=yes; fi
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  interface:
+    uses: ./.github/workflows/ui.yml
+
   build:
-    if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
+    needs: [version, tests, interface]
+    if: needs.version.outputs.new == 'yes'
     strategy:
       matrix:
         include:
@@ -32,10 +60,8 @@ jobs:
       - name: Test and build
         env:
           OPENDEPLOY_REPOSITORY: ${{ github.repository }}
+          OPENDEPLOY_VERSION: ${{ needs.version.outputs.version }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then OPENDEPLOY_VERSION=${GITHUB_REF_NAME#v}
-          else OPENDEPLOY_VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1); fi
-          export OPENDEPLOY_VERSION
           rustup toolchain install stable --profile minimal --no-self-update
           cargo +stable test --release --locked
           cargo +stable build --release --locked
@@ -63,10 +89,6 @@ jobs:
           sha256sum opendeploy-*-linux > SHA256SUMS
           chmod +x opendeploy-x86_64-linux
           version=$(./opendeploy-x86_64-linux version)
-          if gh release view "v$version" >/dev/null 2>&1; then
-            gh release upload "v$version" opendeploy-*-linux SHA256SUMS --clobber
-          else
-            gh release create "v$version" --target "$GITHUB_SHA" --title "OpenDeploy $version" \
-              --notes "Install or update: https://github.com/$GH_REPO#install" --generate-notes \
-              opendeploy-*-linux SHA256SUMS
-          fi
+          gh release create "v$version" --target "$GITHUB_SHA" --title "OpenDeploy $version" \
+            --notes "Install or update: https://github.com/$GH_REPO#install" --generate-notes \
+            opendeploy-*-linux SHA256SUMS

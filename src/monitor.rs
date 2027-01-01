@@ -369,7 +369,7 @@ pub async fn watch(app: App) {
     let counts = Counts::default();
     let mut timer = tokio::time::interval(EVERY);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    for round in 0u64.. {
+    for round in 0..=u64::MAX {
         timer.tick().await;
         // A measurement ends within the interval because short commands are cut off before that.
         match plans(&app).await {

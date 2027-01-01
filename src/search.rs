@@ -162,34 +162,33 @@ pub async fn commands(
             format!("/projects?tag={}", r.get::<&str, _>(0)),
         ));
     }
-    if actor.may("create_services") {
-        if let Ok(Ok(entries)) = tokio::time::timeout(
+    if actor.may("create_services")
+        && let Ok(Ok(entries)) = tokio::time::timeout(
             std::time::Duration::from_secs(2),
             crate::templates::entries(&app, &actor, ""),
         )
         .await
-        {
-            // Catalog fields are private to templates.rs; read id and name from the serialized entries.
-            let mut found: Vec<(String, String)> = serde_json::to_value(entries)
-                .ok()
-                .and_then(|v| v.as_array().cloned())
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|e| {
-                    let name = e.get("name")?.as_str()?;
-                    let id = e.get("id")?.as_str()?;
-                    (crate::util::is_docker_name(id) && name.to_lowercase().contains(&q))
-                        .then(|| (name.to_string(), id.to_string()))
-                })
-                .collect();
-            found.sort_by(|a, b| {
-                a.0.to_lowercase()
-                    .cmp(&b.0.to_lowercase())
-                    .then_with(|| a.1.cmp(&b.1))
-            });
-            for (name, id) in found.into_iter().take(8) {
-                results.push(("Templates".into(), name, format!("/templates/{id}")));
-            }
+    {
+        // Catalog fields are private to templates.rs; read id and name from the serialized entries.
+        let mut found: Vec<(String, String)> = serde_json::to_value(entries)
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|e| {
+                let name = e.get("name")?.as_str()?;
+                let id = e.get("id")?.as_str()?;
+                (crate::util::is_docker_name(id) && name.to_lowercase().contains(&q))
+                    .then(|| (name.to_string(), id.to_string()))
+            })
+            .collect();
+        found.sort_by(|a, b| {
+            a.0.to_lowercase()
+                .cmp(&b.0.to_lowercase())
+                .then_with(|| a.1.cmp(&b.1))
+        });
+        for (name, id) in found.into_iter().take(8) {
+            results.push(("Templates".into(), name, format!("/templates/{id}")));
         }
     }
     Ok(axum::Json(results))

@@ -76,6 +76,7 @@ const WallBlock = ({ className }: { className: string }) => (
 const WallColumn = ({ blocks }: { blocks: string[] }) => (
 	<div className="flex flex-col justify-center gap-4">
 		{blocks.map((height, index) => (
+			// biome-ignore lint/suspicious/noArrayIndexKey: a fixed decoration
 			<WallBlock key={index} className={height} />
 		))}
 	</div>

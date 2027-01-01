@@ -712,7 +712,7 @@ pub async fn set_panel_domain(
 
 async fn save_panel_host(app: &App, host: Option<&str>) -> AppResult<()> {
     let saved = sqlx::query(r#"update "webServerSettings" set host = $1, https = $2, "certificateType" = $3::"certificateType""#)
-        .bind(&host)
+        .bind(host)
         .bind(host.is_some())
         .bind(if host.is_some() { "letsencrypt" } else { "none" })
         .execute(&app.pool)
@@ -720,7 +720,7 @@ async fn save_panel_host(app: &App, host: Option<&str>) -> AppResult<()> {
     if saved.rows_affected() == 0 {
         sqlx::query(r#"insert into "webServerSettings" (id, host, https, "certificateType") values ($1, $2, $3, $4::"certificateType")"#)
             .bind(crate::util::random(21))
-            .bind(&host)
+            .bind(host)
             .bind(host.is_some())
             .bind(if host.is_some() { "letsencrypt" } else { "none" })
             .execute(&app.pool)

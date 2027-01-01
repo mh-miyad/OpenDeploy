@@ -374,7 +374,6 @@ export const ExplorerPane = ({
 	};
 
 	return (
-		// biome-ignore lint/a11y/noStaticElementInteractions: shortcuts for the whole pane
 		<section
 			aria-label={`${placeName}: ${at.path}`}
 			className={cn(
@@ -554,6 +553,7 @@ export const ExplorerPane = ({
 			<ContextMenu>
 				<ContextMenuTrigger asChild>
 					{/* biome-ignore lint/a11y/noStaticElementInteractions: takes files from the desktop */}
+					{/* biome-ignore lint/a11y/useKeyWithClickEvents: the pane has its own shortcut for this */}
 					<div
 						ref={(node) => {
 							setNodeRef(node);

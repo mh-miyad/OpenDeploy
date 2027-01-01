@@ -394,7 +394,7 @@ fn failure(e: AppError, name: &str) -> (StatusCode, Value) {
     (status, json!({"json": error}))
 }
 
-fn text<'a>(headers: &'a HeaderMap, name: header::HeaderName) -> &'a str {
+fn text(headers: &HeaderMap, name: header::HeaderName) -> &str {
     headers
         .get(name)
         .and_then(|v| v.to_str().ok())

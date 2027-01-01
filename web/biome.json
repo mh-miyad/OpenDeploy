@@ -1,0 +1,54 @@
+{
+	"$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+	"files": {
+		"includes": [
+			"overrides/**",
+			"src/**",
+			"scripts/**",
+			"vite.config.ts",
+			"!src/routeTree.gen.ts"
+		]
+	},
+	"formatter": {
+		"enabled": false
+	},
+	"assist": {
+		"enabled": false
+	},
+	"css": {
+		"parser": {
+			"tailwindDirectives": true
+		}
+	},
+	"linter": {
+		"rules": {
+			"recommended": true,
+			"correctness": {
+				"noComponentHookFactories": "off"
+			},
+			"style": {
+				"noDescendingSpecificity": "off"
+			},
+			"suspicious": {
+				"noTemplateCurlyInString": "off"
+			}
+		},
+		"domains": {
+			"react": "recommended"
+		}
+	},
+	"overrides": [
+		{
+			"includes": [
+				"overrides/src/routes/swagger.tsx"
+			],
+			"linter": {
+				"rules": {
+					"suspicious": {
+						"noExplicitAny": "off"
+					}
+				}
+			}
+		}
+	]
+}

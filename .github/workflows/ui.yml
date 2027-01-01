@@ -1,14 +1,15 @@
 name: Interface
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: ["feature/**"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 concurrency:
   group: ui-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   browser:
     runs-on: ubuntu-24.04
