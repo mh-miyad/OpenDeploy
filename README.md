@@ -2,7 +2,7 @@
   <a href="https://opendeploy.xiomtech.net">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.webp">
-      <img src="docs/images/banner-light.webp" alt="OpenDeploy. AI models, apps and databases on your own server.">
+      <img src="docs/images/banner-light.webp" alt="OpenDeploy. A whole cloud in 17 MB: websites, AI models, files and security on your own server.">
     </picture>
   </a>
 </p>
@@ -22,9 +22,9 @@
   <img src="https://img.shields.io/badge/written_in-Rust-3b5bff" alt="Written in Rust">
 </p>
 
-OpenDeploy turns a Linux server into your own cloud. Press one button, and an AI model, a website or a database runs
-there, with a domain and HTTPS. You look after the server itself on the same page. It is one small program written in
-Rust, free and open source.
+**A whole cloud in 17 MB.** OpenDeploy puts websites and AI models online on your own server with one click, manages its
+files and keeps it safe. It is fast, written in Rust, and needs so little memory that a small 1 GB server is enough. Free
+and open source.
 
 <a href="https://opendeploy.xiomtech.net/clips/opendeploy.mp4">
   <picture>
