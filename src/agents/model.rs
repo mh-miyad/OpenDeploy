@@ -37,10 +37,26 @@ pub struct Model {
 
 pub const CATALOG: &[Model] = &[
     Model {
+        id: Cow::Borrowed("gemma-4-e2b"),
+        name: Cow::Borrowed("Gemma 4 E2B"),
+        about: Cow::Borrowed(
+            "Answers well in Bangla and English. The best choice for a website agent.",
+        ),
+        engine: Engine::LlamaCpp,
+        url: Cow::Borrowed(
+            "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/gemma-4-E2B-it-Q4_K_M.gguf",
+        ),
+        bytes: 3_106_738_272,
+        sha256: Cow::Borrowed("740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8"),
+        memory: 4200,
+        license: None,
+        downloads: None,
+    },
+    Model {
         id: Cow::Borrowed("bonsai-2-2b"),
         name: Cow::Borrowed("Bonsai 2 2B"),
         about: Cow::Borrowed(
-            "Small and fast. Needs an x86 server with AVX2, which nearly all rented servers have.",
+            "Very fast and small, for English only. Needs an x86 server with AVX2, which nearly all rented servers have.",
         ),
         engine: Engine::Openset,
         url: Cow::Borrowed(
@@ -55,7 +71,9 @@ pub const CATALOG: &[Model] = &[
     Model {
         id: Cow::Borrowed("qwen-3.5-0.8b"),
         name: Cow::Borrowed("Qwen 3.5 0.8B"),
-        about: Cow::Borrowed("Simpler answers. Runs on every server, also on ARM."),
+        about: Cow::Borrowed(
+            "Short, simple answers in English. Runs on small servers, also on ARM.",
+        ),
         engine: Engine::LlamaCpp,
         url: Cow::Borrowed(
             "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf",
@@ -163,8 +181,9 @@ fn voice_image() -> String {
         ),
     ];
     let mut image = String::from(
-        "FROM python:3.13-slim\nRUN pip install --no-cache-dir \"piper-tts[http]==1.9.3\"\n",
+        "FROM python:3.13-slim\nRUN pip install --no-cache-dir \"piper-tts[http]==1.9.3\" && mkdir /voices\n",
     );
+    // ADD gives a folder that it has to create the mode of the files, and then nobody can enter it.
     for (path, sha) in files {
         image += &format!("ADD --checksum=sha256:{sha} --chmod=644 {VOICES}/{path} /voices/\n");
     }
@@ -217,20 +236,27 @@ pub fn compose_file(model: &Model, voice: bool) -> String {
     serde_yaml_ng::to_string(&file).expect("plain values always become YAML")
 }
 
-fn container(app: &str) -> String {
+fn container(app: &str, service: &str) -> String {
     format!(
-        "llm=$(docker ps -q --filter label={} --filter label=com.docker.compose.service=llm | head -n1)\n",
+        "{service}=$(docker ps -q --filter label={} --filter label=com.docker.compose.service={service} | head -n1)\n",
         quote(&format!("com.docker.compose.project={app}"))
     )
 }
 
-pub async fn state(target: &Target, app: &str, bytes: i64) -> AppResult<Value> {
+pub async fn state(target: &Target, app: &str, bytes: i64, voice: bool) -> AppResult<Value> {
     let script = format!(
         "{}[ -n \"$llm\" ] || {{ echo state=stopped; exit 0; }}
 if docker exec \"$llm\" curl -fsS -m 3 http://127.0.0.1:8080/health >/dev/null 2>&1; then echo state=ready
 elif [ \"$(docker inspect -f '{{{{.RestartCount}}}}' \"$llm\")\" -ge 3 ]; then echo state=failed
-else echo state=loading; echo \"bytes=$(docker exec \"$llm\" stat -c %s {PARTIAL} 2>/dev/null || echo 0)\"; fi",
-        container(app)
+else echo state=loading; echo \"bytes=$(docker exec \"$llm\" stat -c %s {PARTIAL} 2>/dev/null || echo 0)\"; fi{}",
+        container(app, "llm"),
+        match voice {
+            true => format!(
+                "\n{}[ -z \"$voice\" ] || echo \"voice=$(docker inspect -f '{{{{if .State.Restarting}}}}{{{{.RestartCount}}}}{{{{end}}}}' \"$voice\")\"",
+                container(app, "voice")
+            ),
+            false => String::new(),
+        }
     );
     let text = target.root(&script).await?.ok()?;
     let value = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).unwrap_or("");
@@ -238,6 +264,7 @@ else echo state=loading; echo \"bytes=$(docker exec \"$llm\" stat -c %s {PARTIAL
         "state": value("state="),
         "downloaded": value("bytes=").trim().parse::<u64>().unwrap_or(0),
         "bytes": bytes,
+        "voiceFailed": value("voice=").trim().parse::<u32>().unwrap_or(0) >= 3,
     }))
 }
 
@@ -247,7 +274,7 @@ pub fn ask(app: &str, url: &str, seconds: u32) -> String {
         "{}[ -n \"$llm\" ] || {{ echo 'The model does not run.' >&2; exit 1; }}
 exec docker exec -i \"$llm\" sh -c 'exec curl -sSN --fail-with-body --max-time {seconds} \
 -H \"Content-Type: application/json\" -H \"Authorization: Bearer ${KEY}\" --data-binary @- {url}'",
-        container(app)
+        container(app, "llm")
     )
 }
 
@@ -286,6 +313,7 @@ mod tests {
             .as_str()
             .unwrap();
         assert_eq!(image.matches("--checksum=sha256:").count(), 4);
+        assert!(image.find("mkdir /voices").unwrap() < image.find("ADD ").unwrap());
         for voice in [BANGLA, ENGLISH] {
             assert!(image.contains(&format!("{voice}.onnx ")));
         }

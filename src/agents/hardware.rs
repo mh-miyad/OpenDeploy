@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn a_model_is_only_offered_where_it_fits() {
-        let (fast, simple) = (&CATALOG[0], &CATALOG[1]);
+        let (fast, simple) = (&CATALOG[1], &CATALOG[2]);
         let level = |f: &Facts, m, voice| f.fit(m, voice).0;
         assert_eq!(level(&facts(8000, 6000), fast, true), Level::Good);
         assert_eq!(level(&facts(8000, fast.memory), fast, false), Level::Good);

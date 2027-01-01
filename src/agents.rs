@@ -72,7 +72,13 @@ pub async fn read(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResul
             let server: Option<String> = row.get("server");
             let (_, target) =
                 servers::reach(app, actor, server.as_deref().unwrap_or("local")).await?;
-            model::state(&target, row.get("app_name"), row.get("bytes")).await
+            model::state(
+                &target,
+                row.get("app_name"),
+                row.get("bytes"),
+                row.get("voice"),
+            )
+            .await
         }
         _ => Err(AppError::NotFound),
     }

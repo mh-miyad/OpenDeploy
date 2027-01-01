@@ -99,13 +99,19 @@ const ModelRow = ({
 			) : data ? (
 				<Badge
 					variant={
-						loading ? "yellow" : data.state === "ready" ? "green" : "red"
+						loading
+							? "yellow"
+							: data.state === "ready" && !data.voiceFailed
+								? "green"
+								: "red"
 					}
 				>
 					{loading
 						? "Starting"
 						: data.state === "ready"
-							? "Ready"
+							? data.voiceFailed
+								? "Ready, but its voice cannot start"
+								: "Ready"
 							: data.state === "failed"
 								? "Cannot start, see its log"
 								: "Not running"}

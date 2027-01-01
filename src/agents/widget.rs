@@ -268,10 +268,10 @@ fn request(agent: &Agent, messages: &[Message]) -> Result<Value, &'static str> {
             .iter()
             .map(|m| json!({"role": m.role, "content": m.content})),
     );
-    // The values that the makers of both models recommend for answers without thinking.
+    // Small models leave the facts when they are pushed to vary their words, above all in Bangla.
     Ok(json!({
         "messages": all, "stream": true, "max_tokens": 400,
-        "temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5,
+        "temperature": 0.2, "top_p": 0.9, "top_k": 20,
         "chat_template_kwargs": {"enable_thinking": false},
     }))
 }
