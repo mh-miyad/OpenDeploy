@@ -1,0 +1,262 @@
+//! Chat assistants for websites. They answer with a language model on one of the servers, which runs
+//! as an ordinary Compose service, so its log, limits and removal are where they always are.
+
+mod hardware;
+mod model;
+pub mod widget;
+
+use serde_json::{Value, json};
+use sqlx::Row;
+
+use crate::access::Actor;
+use crate::api::{self, Input};
+use crate::compose::{self, check_place};
+use crate::error::{AppError, AppResult, bad};
+use crate::orgs::clean_name;
+use crate::templates::{Filled, NewService, add_service};
+use crate::util::{app_name, random};
+use crate::{App, databases, notify, servers};
+use hardware::Level;
+
+const MAX_INSTRUCTIONS: usize = 6000;
+const MAX_GREETING: usize = 300;
+const MAX_SITES: usize = 20;
+
+fn admin_only(actor: &Actor) -> AppResult<()> {
+    match actor.is_admin() {
+        true => Ok(()),
+        false => Err(AppError::Forbidden(
+            "Only owners and admins can use AI assistants.",
+        )),
+    }
+}
+
+pub async fn read(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult<Value> {
+    admin_only(actor)?;
+    match action {
+        "overview" => overview(app, actor).await,
+        "hardware" => {
+            let (_, target) = servers::reach(app, actor, &i.server()).await?;
+            let facts = hardware::look(&target).await?;
+            let fits: Vec<Value> = model::CATALOG
+                .iter()
+                .map(|m| {
+                    let (level, text) = facts.fit(m);
+                    json!({"model": m.id, "level": level.name(), "text": text})
+                })
+                .collect();
+            Ok(json!({"facts": facts.json(), "fits": fits}))
+        }
+        "state" => {
+            let row = installed(app, actor, &i.text("composeId")).await?;
+            let server: Option<String> = row.get("server");
+            let (_, target) =
+                servers::reach(app, actor, server.as_deref().unwrap_or("local")).await?;
+            model::state(&target, row.get("app_name"), row.get("model")).await
+        }
+        _ => Err(AppError::NotFound),
+    }
+}
+
+pub async fn write(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResult<Value> {
+    admin_only(actor)?;
+    match action {
+        "install" => install(app, actor, i).await,
+        "save" => save(app, actor, i).await,
+        "remove" => {
+            let gone =
+                sqlx::query("delete from opendeploy.assistant where id = $1 and organization_id = $2")
+                    .bind(i.text("assistantId"))
+                    .bind(&actor.org_id)
+                    .execute(&app.pool)
+                    .await?;
+            match gone.rows_affected() {
+                0 => Err(AppError::NotFound),
+                _ => Ok(api::done()),
+            }
+        }
+        _ => Err(AppError::NotFound),
+    }
+}
+
+async fn overview(app: &App, actor: &Actor) -> AppResult<Value> {
+    let installed: Vec<Value> = sqlx::query_scalar(
+        r#"select jsonb_build_object('composeId', c."composeId", 'name', c.name, 'model', m.model,
+             'status', c."composeStatus", 'server', coalesce(s.name, 'This server'),
+             'projectId', e."projectId", 'environmentId', e."environmentId")
+           from opendeploy.local_model m join compose c on c."composeId" = m.compose_id
+           join environment e on e."environmentId" = c."environmentId"
+           join project p on p."projectId" = e."projectId"
+           left join server s on s."serverId" = c."serverId"
+           where p."organizationId" = $1 order by c."createdAt""#,
+    )
+    .bind(&actor.org_id)
+    .fetch_all(&app.pool)
+    .await?;
+    let assistants: Vec<Value> = sqlx::query_scalar(
+        "select jsonb_build_object('assistantId', id, 'composeId', compose_id, 'name', name,
+           'instructions', instructions, 'greeting', greeting, 'color', color, 'sites', sites,
+           'speech', speech, 'enabled', enabled)
+         from opendeploy.assistant where organization_id = $1 order by created_at",
+    )
+    .bind(&actor.org_id)
+    .fetch_all(&app.pool)
+    .await?;
+    let pair = |(id, name): (String, String)| json!({"id": id, "name": name});
+    Ok(json!({
+        "models": model::CATALOG.iter().map(model::Model::json).collect::<Vec<_>>(),
+        "servers": servers::options(app, actor).await?.into_iter().map(pair).collect::<Vec<_>>(),
+        "environments": databases::environments(app, actor).await?.into_iter().map(pair).collect::<Vec<_>>(),
+        "installed": installed,
+        "assistants": assistants,
+        "panelUrl": notify::panel_url(app).await?,
+    }))
+}
+
+async fn installed(app: &App, actor: &Actor, compose: &str) -> AppResult<sqlx::postgres::PgRow> {
+    Ok(sqlx::query(
+        r#"select m.model, c."appName" as app_name, c."serverId" as server
+           from opendeploy.local_model m join compose c on c."composeId" = m.compose_id
+           join environment e on e."environmentId" = c."environmentId"
+           join project p on p."projectId" = e."projectId"
+           where m.compose_id = $1 and p."organizationId" = $2"#,
+    )
+    .bind(compose)
+    .bind(&actor.org_id)
+    .fetch_one(&app.pool)
+    .await?)
+}
+
+async fn install(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
+    let model = model::find(&i.text("model"))?;
+    let (server, environment) = (i.server(), i.text("environmentId"));
+    let place = check_place(app, actor, &server, &environment).await?;
+    let (_, target) = servers::open(app, actor, &server).await?;
+    if let (Level::No, reason) = hardware::look(&target).await?.fit(model) {
+        return bad(reason);
+    }
+    let new = NewService {
+        name: &format!("Local AI ({})", model.name),
+        app_name: &app_name("local-ai"),
+        environment: &environment,
+        server: place,
+        file: &model::compose_file(model),
+    };
+    let nothing = Filled {
+        env: String::new(),
+        files: Vec::new(),
+        domains: Vec::new(),
+    };
+    let compose = api::last_part(&add_service(app, actor, new, &nothing).await?);
+    sqlx::query("insert into opendeploy.local_model (compose_id, model) values ($1, $2)")
+        .bind(&compose)
+        .bind(model.id)
+        .execute(&app.pool)
+        .await?;
+    let job = compose::start_deploy(app, actor, &compose, Some("Install the local AI")).await?;
+    let mut answer = api::job(Some(job));
+    answer["composeId"] = compose.into();
+    Ok(answer)
+}
+
+/// The address of a website the way browsers send it: scheme, name and port, nothing else.
+fn origin(site: &str) -> Option<String> {
+    let site = site.trim();
+    let full = match site.contains("://") {
+        true => site.to_string(),
+        false => format!("https://{site}"),
+    };
+    let url = reqwest::Url::parse(&full).ok()?;
+    let origin = url.origin();
+    (matches!(url.scheme(), "http" | "https") && url.username().is_empty())
+        .then(|| origin.ascii_serialization())
+}
+
+async fn save(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
+    let name = i.text("name");
+    let name = clean_name(&name)?;
+    let (instructions, greeting) = (i.text("instructions"), i.text("greeting"));
+    if instructions.chars().count() > MAX_INSTRUCTIONS {
+        return bad(format!(
+            "The knowledge can have up to {MAX_INSTRUCTIONS} characters. A small model forgets the rest."
+        ));
+    }
+    if greeting.chars().count() > MAX_GREETING {
+        return bad(format!(
+            "The greeting can have up to {MAX_GREETING} characters."
+        ));
+    }
+    let color = i.text("color").to_ascii_lowercase();
+    let digits = color.strip_prefix('#').unwrap_or("");
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return bad("Choose a color such as #2563eb.");
+    }
+    let mut sites = Vec::new();
+    for site in i.list("sites")?.iter().filter(|s| !s.trim().is_empty()) {
+        let Some(site) = origin(site) else {
+            return bad(format!(
+                "{site} is not the address of a website. Enter it like https://example.com."
+            ));
+        };
+        if !sites.contains(&site) {
+            sites.push(site);
+        }
+    }
+    if sites.len() > MAX_SITES {
+        return bad(format!("Up to {MAX_SITES} websites are possible."));
+    }
+    let compose = i.text("composeId");
+    installed(app, actor, &compose).await.map_err(|e| match e {
+        AppError::NotFound => AppError::BadRequest("Choose one of the installed models.".into()),
+        e => e,
+    })?;
+    let id = match i.text("assistantId") {
+        id if id.is_empty() => random(21),
+        id => id,
+    };
+    let saved = sqlx::query(
+        "insert into opendeploy.assistant
+           (id, organization_id, compose_id, name, instructions, greeting, color, sites, speech, enabled)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         on conflict (id) do update set compose_id = excluded.compose_id, name = excluded.name,
+           instructions = excluded.instructions, greeting = excluded.greeting, color = excluded.color,
+           sites = excluded.sites, speech = excluded.speech, enabled = excluded.enabled
+         where opendeploy.assistant.organization_id = excluded.organization_id",
+    )
+    .bind(&id)
+    .bind(&actor.org_id)
+    .bind(&compose)
+    .bind(name)
+    .bind(instructions.trim())
+    .bind(greeting.trim())
+    .bind(&color)
+    .bind(&sites)
+    .bind(i.flag("speech"))
+    .bind(i.flag("enabled"))
+    .execute(&app.pool)
+    .await?;
+    match saved.rows_affected() {
+        0 => Err(AppError::NotFound),
+        _ => Ok(json!({"assistantId": id})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn websites_become_origins() {
+        for (typed, wanted) in [
+            ("example.com", Some("https://example.com")),
+            (" https://Shop.Example.com/a?b ", Some("https://shop.example.com")),
+            ("http://localhost:5173", Some("http://localhost:5173")),
+            ("https://example.com:443", Some("https://example.com")),
+            ("ftp://example.com", None),
+            ("https://me:pw@example.com", None),
+            ("not a site", None),
+        ] {
+            assert_eq!(origin(typed).as_deref(), wanted, "{typed}");
+        }
+    }
+}
