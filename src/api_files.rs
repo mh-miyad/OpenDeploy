@@ -13,7 +13,7 @@ use crate::api::{self, Operation, post};
 use crate::error::{AppError, AppResult, bad};
 use crate::uploads::{self, Received};
 use crate::util::in_words;
-use crate::{App, files};
+use crate::{App, drops, files};
 
 pub const OPERATIONS: &[Operation] = &[
     post(
@@ -21,6 +21,12 @@ pub const OPERATIONS: &[Operation] = &[
         "/applications/{id}/upload",
         "applicationId! zip! dropBuildPath",
         "Deploy the code in a zip file",
+    ),
+    post(
+        "application.drop",
+        "",
+        "zip files name environmentId serverId host",
+        "Make an application from a zip file, or from the files of a folder that each come in a field named files, and deploy it with an address. Without an environment it gets a project of its own",
     ),
     post(
         "docker.uploadFileToContainer",
@@ -33,14 +39,14 @@ pub const OPERATIONS: &[Operation] = &[
 /// The field with the file, if an operation takes one.
 pub fn file_field(operation: &str) -> Option<&'static str> {
     match operation {
-        "application.dropDeployment" => Some("zip"),
+        "application.dropDeployment" | "application.drop" => Some("zip"),
         "docker.uploadFileToContainer" => Some("file"),
         _ => None,
     }
 }
 
 async fn collect(form: &mut Multipart, field: &str, known: &[&str]) -> AppResult<Received> {
-    let received = uploads::collect(form, field).await?;
+    let received = uploads::collect(form, field, field == "zip").await?;
     let mut names = received.fields.keys();
     if let Some(name) = names.find(|n| !known.contains(&n.as_str())) {
         return bad(format!(
@@ -77,6 +83,7 @@ pub async fn receive(app: App, actor: Actor, name: &str, request: Request) -> Ap
         .map_err(|e| AppError::BadRequest(e.body_text()))?;
     let result = match name {
         "application.dropDeployment" => deploy_form(&app, &actor, &mut form).await,
+        "application.drop" => drop_form(&app, &actor, &mut form).await,
         "docker.uploadFileToContainer" => container_form(&app, &actor, &mut form).await,
         _ => Err(AppError::NotFound),
     };
@@ -94,6 +101,23 @@ async fn deploy_form(app: &App, actor: &Actor, form: &mut Multipart) -> AppResul
     let folder = form.fields.remove("dropBuildPath").unwrap_or_default();
     let job = uploads::deploy(app, actor, &id, &folder, form.file).await?;
     Ok(api::job(Some(job)))
+}
+
+async fn drop_form(app: &App, actor: &Actor, form: &mut Multipart) -> AppResult<Value> {
+    drops::allowed(actor)?;
+    let known = ["name", "environmentId", "serverId", "host"];
+    let mut form = collect(form, "zip", &known).await?;
+    let mut field = |name: &str| form.fields.remove(name).unwrap_or_default();
+    let new = drops::New {
+        name: field("name"),
+        environment: field("environmentId"),
+        server: field("serverId"),
+        host: field("host"),
+    };
+    let Some(zip) = form.file else {
+        return bad("Choose what to deploy.");
+    };
+    drops::create(app, actor, new, zip).await
 }
 
 async fn container_form(app: &App, actor: &Actor, form: &mut Multipart) -> AppResult<Value> {
@@ -125,6 +149,15 @@ pub async fn deploy(State(app): State<App>, headers: HeaderMap, mut form: Multip
         Err(answer) => return answer,
     };
     let result = deploy_form(&app, &actor, &mut form).await;
+    answer(result, form).await
+}
+
+pub async fn drop(State(app): State<App>, headers: HeaderMap, mut form: Multipart) -> Response {
+    let actor = match api::actor(&app, &headers).await {
+        Ok(actor) => actor,
+        Err(answer) => return answer,
+    };
+    let result = drop_form(&app, &actor, &mut form).await;
     answer(result, form).await
 }
 

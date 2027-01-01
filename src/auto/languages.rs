@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use serde_json::Value;
 
-use super::{DIR, PORT, Recipe, Repo, USER, first, json, run_with_env, words};
+use super::{DIR, Files, PORT, Recipe, Repo, USER, first, json, run_with_env, words};
 use crate::util::quote;
 
 fn number(text: &str) -> Option<u32> {
@@ -980,22 +980,85 @@ pub(super) fn html(repo: &Repo) -> Option<Recipe> {
         "" => f.has("index.html"),
         d => f.has(&format!("{d}/index.html")),
     });
-    let folder = folder.or_else(|| {
-        // Pages without a start page are still worth showing.
-        f.names
-            .iter()
-            .any(|n| !n.contains('/') && n.ends_with(".html"))
-            .then_some("")
-    })?;
+    let pages: Vec<&String> = f
+        .ending(".html")
+        .filter(|n| !n.contains('/') && super::is_plain_path(n))
+        .collect();
+    // Pages without a start page are still worth showing.
+    let folder = folder.or_else(|| (!pages.is_empty()).then_some(""))?;
     let from: Vec<&str> = [repo.folder, folder]
         .into_iter()
         .filter(|p| !p.is_empty())
         .collect();
     let from = format!("{}/", from.join("/"));
     let from = if from == "/" { "./".into() } else { from };
-    let build = format!(
+    let mut build = format!(
         "FROM alpine:3 AS build\nCOPY [{}, \"/site/\"]\nRUN rm -rf /site/{DIR} /site/.env /site/node_modules\n",
         json(&from)
     );
-    Some(repo.site("Static files", &build, false))
+    let site = f.within(folder);
+    let mut notes = Vec::new();
+    if let ([page], false) = (&pages[..], site.has("index.html")) {
+        let from = quote(&format!("/site/{page}"));
+        _ = writeln!(build, "RUN cp {from} /site/index.html");
+        notes.push(format!("{page} is the only page, so it is the start page."));
+    }
+    let spa = is_single_page(&site);
+    if spa {
+        notes.push("This looks like a single-page app, so unknown addresses show its page.".into());
+    }
+    let mut recipe = repo.site("Static files", &build, spa);
+    recipe.notes.extend(notes);
+    Some(recipe)
+}
+
+/// Whether the finished files are an app whose only page draws every address by itself.
+fn is_single_page(site: &Files) -> bool {
+    site.ending(".html").eq(["index.html"])
+        && (site.ending(".js").next().is_some() || site.ending(".mjs").next().is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Choices, Found, detect};
+    use super::*;
+
+    fn static_site(names: &[&str]) -> Recipe {
+        let files: Vec<_> = names.iter().map(|n| (*n, "")).collect();
+        match detect(&Files::of(&files), &Choices::default()) {
+            Found::Recipe(recipe) => *recipe,
+            _ => panic!("{names:?} is not recognised"),
+        }
+    }
+
+    #[test]
+    fn finished_files_need_no_settings() {
+        let falls_back = |r: &Recipe| r.files[0].1.contains("$uri/index.html /index.html;");
+
+        let app = static_site(&["index.html", "assets/index-1a2b.js", "assets/index.css"]);
+        assert_eq!(app.name, "Static files");
+        assert!(falls_back(&app));
+        let built = static_site(&["README.md", "dist/index.html", "dist/main.js"]);
+        assert!(falls_back(&built));
+        assert!(built.dockerfile.contains("COPY [\"dist/\", \"/site/\"]"));
+
+        for names in [
+            &["index.html", "about.html", "app.js"][..],
+            &["index.html", "404.html", "app.js"],
+            &["index.html", "style.css"],
+        ] {
+            assert!(!falls_back(&static_site(names)), "{names:?}");
+        }
+    }
+
+    #[test]
+    fn the_only_page_is_the_start_page() {
+        let one = static_site(&["my shop.html", "photo.jpg"]);
+        assert!(
+            one.dockerfile
+                .contains("RUN cp '/site/my shop.html' /site/index.html")
+        );
+        let two = static_site(&["a.html", "b.html"]);
+        assert!(!two.dockerfile.contains("RUN cp"));
+    }
 }

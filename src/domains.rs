@@ -547,6 +547,25 @@ async fn finish(
     back(&s.id)
 }
 
+/// Gives an application a domain of one's own, with a certificate.
+pub async fn add_own(app: &App, actor: &Actor, id: &str, host: &str) -> AppResult<()> {
+    let port = crate::auto::known(app, id).await?.port;
+    let input = DomainInput {
+        service: String::new(),
+        host: host.into(),
+        port: u16::try_from(port).unwrap_or(crate::auto::PORT),
+        https: "letsencrypt".into(),
+        path: String::new(),
+        strip: None,
+        internal: String::new(),
+        resolver: None,
+        entrypoint: None,
+        middlewares: None,
+    };
+    _ = save(app.clone(), actor.clone(), id.into(), None, input).await?;
+    Ok(())
+}
+
 /// Gives an application an address that needs no domain of one's own.
 pub async fn add_free(app: &App, actor: &Actor, id: &str) -> AppResult<()> {
     let (s, _lock) = open(app, actor, id).await?;

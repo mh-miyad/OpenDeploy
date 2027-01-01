@@ -30,6 +30,7 @@ mod dns;
 mod docker;
 mod dokploy;
 mod domains;
+mod drops;
 mod envs;
 mod error;
 mod exec;
@@ -357,6 +358,10 @@ fn router(app: App) -> Router {
         .route(
             "/api/application.dropDeployment",
             post(api_files::deploy).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/api/application.drop",
+            post(api_files::drop).layer(DefaultBodyLimit::disable()),
         )
         .route(
             "/api/docker.uploadFileToContainer",

@@ -234,7 +234,9 @@ const collect = async (
 	entry: FileSystemEntry,
 	folder: string,
 	into: Upload[],
+	skip: (name: string) => boolean,
 ): Promise<void> => {
+	if (skip(entry.name)) return;
 	if (entry.isFile) {
 		const file = await new Promise<File>((resolve, reject) =>
 			(entry as FileSystemFileEntry).file(resolve, reject),
@@ -248,17 +250,20 @@ const collect = async (
 		const entries = await readEntries(reader);
 		if (entries.length === 0) return;
 		for (const child of entries) {
-			await collect(child, `${folder}${entry.name}/`, into);
+			await collect(child, `${folder}${entry.name}/`, into, skip);
 		}
 	}
 };
 
 /** The files that were dragged in from the desktop, with everything in dropped folders. */
-export const droppedFiles = async (data: DataTransfer): Promise<Upload[]> => {
+export const droppedFiles = async (
+	data: DataTransfer,
+	skip: (name: string) => boolean = () => false,
+): Promise<Upload[]> => {
 	const entries = [...data.items]
 		.map((item) => item.webkitGetAsEntry())
 		.filter((entry) => entry !== null);
 	const files: Upload[] = [];
-	for (const entry of entries) await collect(entry, "", files);
+	for (const entry of entries) await collect(entry, "", files, skip);
 	return files;
 };

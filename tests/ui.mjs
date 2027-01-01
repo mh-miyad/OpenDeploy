@@ -5,9 +5,13 @@
 //   OPENDEPLOY_SETUP_TOKEN                creates the owner, on a server that has none
 //   OWNER_EMAIL, OWNER_PASSWORD           signs in instead, on a server that has one
 //   HEADED=1                              shows the browser
+//   DOCKER                                how to reach the Docker of the server, if not with "docker"
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium } from "playwright";
 
 const baseURL = process.env.BASE_URL || "http://localhost:3081";
@@ -92,6 +96,40 @@ try {
 	await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
 	await page.getByText(name).first().waitFor();
 	await shot("project");
+
+	const temporary = mkdtempSync(join(tmpdir(), "drop-"));
+	try {
+		const site = join(temporary, "dist");
+		const title = `Drop ${mark}`;
+		const write = (text) =>
+			writeFileSync(join(site, "index.html"), `<title>${title}</title><p>${text}</p><script src="/assets/app.js"></script>`);
+		mkdirSync(join(site, "assets"), { recursive: true });
+		writeFileSync(join(site, "assets", "app.js"), "");
+		const [command, ...first] = (process.env.DOCKER || "docker").split(" ");
+		const docker = (...args) => execFileSync(command, [...first, ...args], { encoding: "utf8" }).trim();
+		const serves = (path) => {
+			const [container] = docker("ps", "-q", "--filter", `name=drop-${mark}`).split("\n");
+			return docker("exec", container, "wget", "-qO-", `http://127.0.0.1:3000${path}`);
+		};
+		const live = () => page.getByText(`${title} is live`).waitFor({ timeout: 150000 });
+
+		write("one");
+		await page.goto("/home");
+		await page.getByLabel("Folder to deploy").setInputFiles(site);
+		await live();
+		await page.getByText("Recognised as: Static files").waitFor();
+		await shot("drop");
+		assert.match(serves("/an/address/of/the/app"), /<p>one</);
+
+		write("two");
+		await page.getByRole("button", { name: "Drop something else" }).click();
+		await page.getByLabel("Folder to deploy").setInputFiles(site);
+		await page.getByRole("button", { name: `Update ${title}` }).click();
+		await live();
+		assert.match(serves("/"), /<p>two</);
+	} finally {
+		rmSync(temporary, { recursive: true });
+	}
 
 	await page.goto("/settings/profile");
 	await page.getByRole("button", { name: "Manage passkeys" }).click();

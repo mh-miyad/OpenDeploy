@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -12,7 +13,9 @@ use maud::{Html, html};
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
-use zip::ZipArchive;
+use tokio::task::JoinHandle;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::access::Actor;
 use crate::apps::{build_server, load, start_deploy};
@@ -29,6 +32,8 @@ const MAX_TEXT: usize = 64 * 1024;
 const MAX_FIELDS: usize = 20;
 const MAX_FILES: usize = 300_000;
 const COMPLETE: &str = ".opendeploy-complete";
+/// The field that may come many times, once for each file of a folder.
+const LOOSE: &str = "files";
 
 pub fn form(s: &Service, base: &str) -> Html {
     html! {
@@ -44,10 +49,83 @@ pub fn form(s: &Service, base: &str) -> Html {
 /// A file of this machine that disappears with the value.
 pub struct Temporary(pub PathBuf);
 
+impl Temporary {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!("opendeploy-upload-{}", random(20))))
+    }
+}
+
 impl Drop for Temporary {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
+}
+
+/// The files of a folder on their way into a zip file, so that one check covers both kinds of upload.
+struct Bundle {
+    pieces: mpsc::Sender<(Option<String>, Bytes)>,
+    work: JoinHandle<AppResult<()>>,
+    file: Temporary,
+}
+
+impl Bundle {
+    fn new() -> Self {
+        let file = Temporary::new();
+        let (pieces, input) = mpsc::channel(16);
+        let path = file.0.clone();
+        let work = tokio::task::spawn_blocking(move || {
+            let mut options = std::fs::OpenOptions::new();
+            let out = options
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)?;
+            bundle(input, io::BufWriter::new(out))
+        });
+        Self { pieces, work, file }
+    }
+
+    /// Returns false when the archive could not take it. `finish` says why.
+    async fn add(&self, name: Option<String>, data: Bytes) -> bool {
+        self.pieces.send((name, data)).await.is_ok()
+    }
+
+    async fn finish(self) -> AppResult<Temporary> {
+        drop(self.pieces);
+        self.work.await.map_err(anyhow::Error::from)??;
+        Ok(self.file)
+    }
+}
+
+/// Every piece with a name begins a file.
+fn bundle(
+    mut pieces: mpsc::Receiver<(Option<String>, Bytes)>,
+    out: impl Write + Seek,
+) -> AppResult<()> {
+    let refused = |e| AppError::BadRequest(format!("The files cannot be packed: {e}."));
+    let mut zip = ZipWriter::new(out);
+    let mut files = 0;
+    while let Some((name, data)) = pieces.blocking_recv() {
+        if let Some(name) = name {
+            files += 1;
+            if files > MAX_FILES {
+                return bad(format!("The folder has more than {MAX_FILES} files."));
+            }
+            // Browsers do not tell which files can be run, but scripts such as gradlew must be.
+            let mode = if data.starts_with(b"#!") {
+                0o755
+            } else {
+                0o644
+            };
+            let options = SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Stored)
+                .unix_permissions(mode);
+            zip.start_file(name, options).map_err(refused)?;
+        }
+        zip.write_all(&data)?;
+    }
+    zip.finish().map_err(refused)?.flush()?;
+    Ok(())
 }
 
 pub async fn upload(
@@ -73,20 +151,41 @@ pub struct Received {
 }
 
 /// Keeps the file on disk first, because the fields that say where it belongs may come after it.
-pub async fn collect(form: &mut Multipart, file_field: &str) -> AppResult<Received> {
+/// With `loose`, the files of a folder may come one by one instead.
+pub async fn collect(form: &mut Multipart, file_field: &str, loose: bool) -> AppResult<Received> {
     let lost = |_| AppError::BadRequest("The upload was interrupted.".into());
     let mut received = Received {
         fields: HashMap::new(),
         file_name: String::new(),
         file: None,
     };
-    let mut count = 0usize;
+    let (mut count, mut together) = (0usize, 0);
+    let mut folder: Option<Bundle> = None;
     while let Some(mut field) = form.next_field().await.map_err(lost)? {
+        let name = field.name().unwrap_or("").to_string();
+        if loose && name == LOOSE {
+            let to = folder.get_or_insert_with(Bundle::new);
+            let mut name = Some(field.file_name().unwrap_or("").to_string());
+            let mut taken = true;
+            while let Some(piece) = field.chunk().await.map_err(lost)? {
+                together += piece.len() as u64;
+                if together > MAX_UPLOAD {
+                    return bad("The files are larger than 2 GB together.");
+                }
+                taken = taken && to.add(name.take(), piece).await;
+            }
+            if name.is_some() {
+                taken = taken && to.add(name, Bytes::new()).await;
+            }
+            if !taken {
+                break;
+            }
+            continue;
+        }
         count += 1;
         if count > MAX_FIELDS {
             return bad("The form has too many fields.");
         }
-        let name = field.name().unwrap_or("").to_string();
         if name != file_field {
             let mut text = Vec::new();
             while let Some(piece) = field.chunk().await.map_err(lost)? {
@@ -100,11 +199,10 @@ pub async fn collect(form: &mut Multipart, file_field: &str) -> AppResult<Receiv
             continue;
         }
         received.file_name = field.file_name().unwrap_or("").to_string();
-        let path = std::env::temp_dir().join(format!("opendeploy-upload-{}", random(20)));
+        let temporary = Temporary::new();
         let mut options = tokio::fs::OpenOptions::new();
         options.write(true).create_new(true).mode(0o600);
-        let mut file = options.open(&path).await?;
-        let temporary = Temporary(path);
+        let mut file = options.open(&temporary.0).await?;
         let mut size = 0;
         while let Some(piece) = field.chunk().await.map_err(lost)? {
             size += piece.len() as u64;
@@ -116,13 +214,24 @@ pub async fn collect(form: &mut Multipart, file_field: &str) -> AppResult<Receiv
         file.flush().await?;
         received.file = Some(temporary);
     }
+    if let Some(folder) = folder {
+        received.file = Some(folder.finish().await?);
+    }
     Ok(received)
+}
+
+/// Reads the whole archive, so that nothing is made for one that cannot be deployed.
+pub async fn check(zip: &Temporary) -> AppResult<()> {
+    let path = zip.0.clone();
+    tokio::task::spawn_blocking(move || repack(std::fs::File::open(path)?, io::sink()))
+        .await
+        .map_err(anyhow::Error::from)?
 }
 
 async fn receive(app: &App, actor: &Actor, id: &str, form: &mut Multipart) -> AppResult<Redirect> {
     let s = load(app, actor, id).await?;
     servers::open(app, actor, build_server(&s)).await?;
-    let mut form = collect(form, "zip").await?;
+    let mut form = collect(form, "zip", false).await?;
     let folder = form.fields.remove("folder").unwrap_or_default();
     Ok(Redirect::to(
         &deploy(app, actor, id, &folder, form.file).await?,
@@ -244,6 +353,8 @@ fn repack(zip: impl Read + Seek, out: impl Write) -> AppResult<()> {
     let root = common_folder(&names)?;
     let mut tar = tar::Builder::new(io::BufWriter::with_capacity(64 * 1024, out));
     let (mut left, mut files) = (MAX_UNPACKED, 0);
+    // Docker takes a file with the same size and time for the same file and would build the old one.
+    let now = chrono::Utc::now().timestamp().max(0) as u64;
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(broken)?;
         let name = entry.name().map_err(broken)?.into_owned();
@@ -265,7 +376,7 @@ fn repack(zip: impl Read + Seek, out: impl Write) -> AppResult<()> {
         }
         let path = path.join("/");
         let mut header = tar::Header::new_gnu();
-        header.set_mtime(0);
+        header.set_mtime(now);
         if entry.is_dir() {
             header.set_entry_type(tar::EntryType::Directory);
             header.set_mode(0o755);
@@ -334,7 +445,6 @@ fn common_folder(names: &[String]) -> AppResult<Option<String>> {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    use zip::write::{SimpleFileOptions, ZipWriter};
 
     fn pack(files: &[(&str, &str, u32)]) -> io::Cursor<Vec<u8>> {
         let mut zip = ZipWriter::new(io::Cursor::new(Vec::new()));
@@ -351,8 +461,12 @@ mod tests {
     }
 
     fn unpack(files: &[(&str, &str, u32)]) -> AppResult<BTreeMap<String, (String, u32)>> {
+        contents(pack(files))
+    }
+
+    fn contents(zip: impl Read + Seek) -> AppResult<BTreeMap<String, (String, u32)>> {
         let mut out = Vec::new();
-        repack(pack(files), &mut out)?;
+        repack(zip, &mut out)?;
         let mut tar = tar::Archive::new(&out[..]);
         Ok(tar
             .entries()
@@ -399,6 +513,32 @@ mod tests {
         assert_eq!(parts("a\\b/./c").unwrap(), ["a", "b", "c"]);
         assert!(repack(io::Cursor::new(b"not a zip".to_vec()), io::sink()).is_err());
         assert!(unpack(&[("a/", "", 0o755)]).is_err());
+    }
+
+    #[test]
+    fn loose_files_become_an_archive() {
+        let pack = |files: &[(Option<&str>, &'static str)]| {
+            let (pieces, input) = mpsc::channel(8);
+            for (name, data) in files {
+                let piece = (name.map(str::to_string), Bytes::from(*data));
+                pieces.try_send(piece).unwrap();
+            }
+            drop(pieces);
+            let mut zip = io::Cursor::new(Vec::new());
+            bundle(input, &mut zip).map(|()| zip)
+        };
+        let zip = pack(&[
+            (Some("dist/index.html"), "<p>"),
+            (None, "hi"),
+            (Some("dist/run.sh"), "#!/bin/sh"),
+            (Some("dist/empty"), ""),
+        ]);
+        let files = contents(zip.unwrap()).unwrap();
+        assert_eq!(files["index.html"], ("<p>hi".into(), 0o644));
+        assert_eq!(files["run.sh"].1, 0o755);
+        assert_eq!(files["empty"].0, "");
+        assert!(contents(pack(&[(Some("../x"), "")]).unwrap()).is_err());
+        assert!(pack(&[(Some("x"), ""), (Some("x"), "")]).is_err());
     }
 
     #[test]

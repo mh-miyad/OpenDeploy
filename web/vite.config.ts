@@ -349,6 +349,57 @@ import { Input } from "~/components/ui/input";
 	return items.filter((item) => item.allowed);`,
 		],
 	],
+	"src/components/dashboard/projects/dashboard-home.tsx": [
+		[
+			'import { api } from "~/utils/api";\n',
+			'import { DropCard } from "~/components/dashboard/drop/drop-card";\nimport { api } from "~/utils/api";\n',
+		],
+		[
+			"			<ProjectsStats rows={rows} />\n",
+			"			<DropCard />\n\n			<ProjectsStats rows={rows} />\n",
+		],
+	],
+	"src/components/dashboard/project/create-service-dialog.tsx": [
+		["	FileDown,\n", "	FileDown,\n	FolderUp,\n"],
+		[
+			'import { AddApplication } from "~/components/dashboard/project/add-application";\n',
+			`import { DropDialog } from "~/components/dashboard/drop/drop-deploy";
+import { AddApplication } from "~/components/dashboard/project/add-application";
+`,
+		],
+		[
+			'	{\n		label: "Database",\n',
+			`	{
+		label: "Drop files",
+		description: "A folder or zip from your computer, without any settings",
+		icon: FolderUp,
+		keywords: ["static", "dist", "html", "upload", "zip", "netlify"],
+		Form: DropDialog,
+	},
+	{
+		label: "Database",
+`,
+		],
+	],
+	"src/components/dashboard/project/empty-canvas.tsx": [
+		["	FileInput,\n", "	FileInput,\n	FolderUp,\n"],
+		[
+			'import { forwardRef } from "react";\n',
+			`import { forwardRef } from "react";
+import { DropDialog } from "~/components/dashboard/drop/drop-deploy";
+`,
+		],
+		['<div className="grid gap-3 sm:grid-cols-2">', '<div className="grid gap-3 sm:grid-cols-3">'],
+		[
+			"							<AddTemplate\n",
+			`							<DropDialog
+								environmentId={environmentId}
+								trigger={<ServiceRow icon={FolderUp} title="Drop files" />}
+							/>
+							<AddTemplate
+`,
+		],
+	],
 	"src/components/dashboard/project/add-template.tsx": [
 		[
 			'import { GithubIcon } from "~/components/icons/data-tools-icons";\n',
