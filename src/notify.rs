@@ -904,6 +904,8 @@ fn read_headers(text: &str) -> AppResult<Value> {
 /// The settings row for the table of the channel, from the form and what was saved before.
 fn read(c: &Channel, input: &Input, saved: Option<&Value>) -> AppResult<Value> {
     let mut row = saved.cloned().unwrap_or_else(|| json!({}));
+    let mut moved = false;
+    let mut kept_secret = false;
     for (key, label, kind) in c.fields {
         let raw = input.get(*key).map_or("", String::as_str);
         let value = raw.trim();
@@ -918,7 +920,12 @@ fn read(c: &Channel, input: &Input, saved: Option<&Value>) -> AppResult<Value> {
         }
         row[*key] = match kind {
             Secret | OptionalSecret if raw.is_empty() => match saved {
-                Some(_) => continue,
+                Some(saved) => {
+                    if saved[*key].as_str().is_some_and(|s| !s.is_empty()) {
+                        kept_secret = true;
+                    }
+                    continue;
+                }
                 None => "".into(),
             },
             // These are sent as HTTP headers, except the SMTP password, which may hold anything.
@@ -952,6 +959,21 @@ fn read(c: &Channel, input: &Input, saved: Option<&Value>) -> AppResult<Value> {
             }
             Headers => read_headers(value)?,
         };
+        if let Some(saved) = saved
+            && (*kind == Url || matches!(*key, "smtpServer" | "smtpPort"))
+        {
+            let changed = match (row[*key].as_str(), saved[*key].as_str()) {
+                (Some(a), Some(b)) => a != b.trim(),
+                _ => row[*key] != saved[*key],
+            };
+            if changed {
+                moved = true;
+            }
+        }
+    }
+    if moved && kept_secret {
+        // Otherwise a new address would receive the secret that was saved for the old one.
+        return bad("Enter the secret again, because the address has changed.");
     }
     if c.fields.iter().any(|(key, _, _)| *key == "fromAddress")
         && row["fromAddress"]
@@ -1061,6 +1083,12 @@ pub async fn api_input(
         false => text(&saved["name"]),
     };
     input.insert("name".into(), name);
+    let address_changed = id.is_some()
+        && c.fields.iter().any(|(field, _, kind)| {
+            (*kind == Url || matches!(*field, "smtpServer" | "smtpPort"))
+                && i.has(field)
+                && i.lines(field).trim() != text(&saved["settings"][*field]).trim()
+        });
     for (field, _, kind) in c.fields {
         let from = if *kind == Mails { "toAddresses" } else { field };
         if *kind == Flag {
@@ -1078,6 +1106,15 @@ pub async fn api_input(
             true => i.lines(from),
             // An empty field keeps the stored secret.
             false if matches!(kind, Secret | OptionalSecret) => String::new(),
+            false
+                if *kind == Headers
+                    && address_changed
+                    && saved["settings"][*field]
+                        .as_object()
+                        .is_some_and(|h| !h.is_empty()) =>
+            {
+                return bad("Enter the headers again, because the address has changed.");
+            }
             false => text(&saved["settings"][*field]),
         };
         input.insert((*field).into(), value);
@@ -1308,17 +1345,94 @@ mod tests {
         let kept = read(
             gotify,
             &input(&[
-                ("serverUrl", "https://h"),
+                ("serverUrl", "https://g"),
                 ("appToken", ""),
+                ("priority", "8"),
+            ]),
+            Some(&saved),
+        )
+        .unwrap();
+        assert_eq!(
+            (kept["appToken"].as_str(), kept["priority"].as_i64()),
+            (Some("t"), Some(8))
+        );
+        assert!(
+            read(
+                gotify,
+                &input(&[
+                    ("serverUrl", "https://h"),
+                    ("appToken", ""),
+                    ("priority", "5"),
+                ]),
+                Some(&saved),
+            )
+            .is_err()
+        );
+        let moved = read(
+            gotify,
+            &input(&[
+                ("serverUrl", "https://h"),
+                ("appToken", "t2"),
                 ("priority", "5"),
             ]),
             Some(&saved),
         )
         .unwrap();
         assert_eq!(
-            (kept["appToken"].as_str(), kept["serverUrl"].as_str()),
-            (Some("t"), Some("https://h"))
+            (moved["appToken"].as_str(), moved["serverUrl"].as_str()),
+            (Some("t2"), Some("https://h"))
         );
+
+        let ntfy = channel("ntfy").unwrap();
+        let ntfy_saved = read(
+            ntfy,
+            &input(&[
+                ("serverUrl", "https://ntfy.a"),
+                ("topic", "ops"),
+                ("accessToken", "tok"),
+                ("priority", "3"),
+            ]),
+            None,
+        )
+        .unwrap();
+        assert!(
+            read(
+                ntfy,
+                &input(&[
+                    ("serverUrl", "https://ntfy.b"),
+                    ("topic", "ops"),
+                    ("accessToken", ""),
+                    ("priority", "3"),
+                ]),
+                Some(&ntfy_saved),
+            )
+            .is_err()
+        );
+        let ntfy_open = read(
+            ntfy,
+            &input(&[
+                ("serverUrl", "https://ntfy.a"),
+                ("topic", "ops"),
+                ("accessToken", ""),
+                ("priority", "3"),
+            ]),
+            None,
+        )
+        .unwrap();
+        assert!(
+            read(
+                ntfy,
+                &input(&[
+                    ("serverUrl", "https://ntfy.b"),
+                    ("topic", "ops"),
+                    ("accessToken", ""),
+                    ("priority", "3"),
+                ]),
+                Some(&ntfy_open),
+            )
+            .is_ok()
+        );
+
         for (key, value) in [
             ("serverUrl", "ftp://g"),
             ("appToken", ""),
@@ -1342,6 +1456,16 @@ mod tests {
             read(mail, &form, None).unwrap()["toAddress"],
             json!(["x@y.z", "q@y.z"])
         );
+        form.insert("password".into(), "pw".into());
+        let mail_saved = read(mail, &form, None).unwrap();
+        form.insert("password".into(), "".into());
+        assert!(read(mail, &form, Some(&mail_saved)).is_ok());
+        let mut mail_moved = form.clone();
+        mail_moved.insert("smtpServer".into(), "evil".into());
+        assert!(read(mail, &mail_moved, Some(&mail_saved)).is_err());
+        let mut mail_port = form.clone();
+        mail_port.insert("smtpPort".into(), "587".into());
+        assert!(read(mail, &mail_port, Some(&mail_saved)).is_err());
         form.insert("toAddress".into(), "nobody".into());
         assert!(read(mail, &form, None).is_err());
     }

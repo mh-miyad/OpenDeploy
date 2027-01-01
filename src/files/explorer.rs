@@ -1,5 +1,7 @@
 //! The file manager: folders of servers and S3 buckets side by side.
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::body::Body;
 use serde_json::{Value, json};
@@ -656,8 +658,8 @@ fn server_only(root: Root) -> AppResult<Place> {
 fn with_zip(folder: &str, command: &str) -> String {
     let folder = quote(folder);
     format!(
-        "if command -v zip >/dev/null && command -v unzip >/dev/null; then cd {folder} && {command}
-else docker run --rm -i -v {folder}:/data -w /data alpine:3 sh -c {}; fi",
+        "if command -v zip >/dev/null && unzip -v >/dev/null 2>&1; then cd {folder} && {command}
+else docker image inspect alpine:3 >/dev/null 2>&1 || docker pull -q alpine:3 >/dev/null; docker run --rm -i -v {folder}:/data -w /data alpine:3 sh -c {}; fi",
         quote(&format!(
             "apk add -q --no-progress zip unzip >/dev/null && {command}"
         ))
@@ -713,19 +715,231 @@ pub async fn compress(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Val
 /// The folder an archive is extracted to, and how. `None` if it is not an archive.
 fn unpack(name: &str) -> Option<(&str, &'static str)> {
     let lower = name.to_ascii_lowercase();
-    let cut = |end: &str| &name[..name.len() - end.len()];
+    let cut = |end: &str| {
+        let stem = &name[..name.len() - end.len()];
+        (!matches!(stem, "" | "." | "..")).then_some(stem)
+    };
     for end in [".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tar"] {
         if lower.ends_with(end) && name.len() > end.len() {
-            return Some((cut(end), "tar"));
+            return cut(end).map(|stem| (stem, "tar"));
         }
     }
     if lower.ends_with(".zip") && name.len() > 4 {
-        return Some((cut(".zip"), "zip"));
+        return cut(".zip").map(|stem| (stem, "zip"));
     }
     if lower.ends_with(".gz") && name.len() > 3 {
-        return Some((cut(".gz"), "gz"));
+        return cut(".gz").map(|stem| (stem, "gz"));
     }
     None
+}
+
+fn check_archive_path(path: &str, windows_sep: bool) -> AppResult<Vec<&str>> {
+    if path.is_empty()
+        || path.contains('\0')
+        || path.starts_with('/')
+        || (windows_sep && path.starts_with('\\'))
+    {
+        return bad("The archive contains an unsafe path and cannot be extracted.");
+    }
+    let mut parts = Vec::new();
+    let segments: Vec<&str> = if windows_sep {
+        path.split(['/', '\\']).collect()
+    } else {
+        path.split('/').collect()
+    };
+    for part in segments {
+        match part {
+            "" | "." => {}
+            ".." => {
+                return bad("The archive contains an unsafe path and cannot be extracted.");
+            }
+            part => parts.push(part),
+        }
+    }
+    Ok(parts)
+}
+
+fn check_zip_listing(output: &str) -> AppResult<()> {
+    let Some((names, details)) = output.split_once('\x1d') else {
+        return bad("The archive contents could not be inspected.");
+    };
+    let mut count = 0usize;
+    for line in names.lines() {
+        if line.is_empty() {
+            return bad("The archive contains an unsafe path and cannot be extracted.");
+        }
+        check_archive_path(line, true)?;
+        count += 1;
+    }
+    let mut detail_count = 0usize;
+    for line in details.lines() {
+        if line.is_empty()
+            || line.starts_with("Archive:")
+            || line.starts_with("Zip file size:")
+            || line.contains("bytes uncompressed,")
+        {
+            continue;
+        }
+        let Some(mode) = line.split_whitespace().next() else {
+            continue;
+        };
+        let valid_mode = mode.len() >= 7
+            && mode.as_bytes()[1..].iter().all(|b| {
+                matches!(
+                    b,
+                    b'r' | b'w' | b'x' | b's' | b't' | b'S' | b'T' | b'a' | b'h' | b'-'
+                )
+            });
+        if !valid_mode {
+            return bad("The archive contents could not be inspected.");
+        }
+        if mode.starts_with('l') {
+            return bad("The archive contains symbolic links and cannot be extracted.");
+        }
+        if !mode.starts_with(['-', 'd']) {
+            return bad("The archive contains unsupported special files and cannot be extracted.");
+        }
+        detail_count += 1;
+    }
+    if detail_count != count {
+        return bad("The archive contents could not be inspected.");
+    }
+    Ok(())
+}
+
+fn tar_fields(line: &str) -> AppResult<(&str, &str)> {
+    let mut rest = line;
+    let mut cols = [""; 5];
+    for col in &mut cols {
+        rest = rest.trim_start_matches([' ', '\t']);
+        let Some(end) = rest.find([' ', '\t']) else {
+            return bad("The archive contents could not be inspected.");
+        };
+        *col = &rest[..end];
+        rest = &rest[end..];
+    }
+    let mode = cols[0];
+    if mode.len() < 10
+        || !mode.as_bytes()[1..10]
+            .iter()
+            .all(|b| matches!(b, b'r' | b'w' | b'x' | b's' | b't' | b'S' | b'T' | b'-'))
+    {
+        return bad("The archive contents could not be inspected.");
+    }
+    if !matches!(mode.as_bytes()[0], b'-' | b'd' | b'l' | b'h') {
+        return bad("The archive contains unsupported special files and cannot be extracted.");
+    }
+    let Some(name) = rest.strip_prefix(' ') else {
+        return bad("The archive contents could not be inspected.");
+    };
+    if cols[2].is_empty()
+        || !cols[2].bytes().all(|b| b.is_ascii_digit())
+        || !cols[3].contains('-')
+        || !cols[4].contains(':')
+    {
+        return bad("The archive contents could not be inspected.");
+    }
+    Ok((mode, name))
+}
+
+fn check_tar_symlink_target(parent_depth: usize, target: &str) -> AppResult<()> {
+    if target.is_empty() || target.contains('\0') || target.starts_with('/') {
+        return bad("The archive contains a symbolic link pointing outside the target folder.");
+    }
+    let mut depth = parent_depth;
+    let mut descended = false;
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                // Rejecting `..` after any downward segment prevents chaining through a symlink
+                // that resolves shallower than its lexical depth.
+                if descended || depth == 0 {
+                    return bad(
+                        "The archive contains a symbolic link pointing outside the target folder.",
+                    );
+                }
+                depth -= 1;
+            }
+            _ => {
+                descended = true;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_tar_listing(output: &str) -> AppResult<()> {
+    let mut paths: Vec<Vec<String>> = Vec::new();
+    let mut symlinks: HashSet<String> = HashSet::new();
+    for line in output.lines() {
+        let (mode, rest) = tar_fields(line)?;
+        match mode.as_bytes()[0] {
+            b'-' | b'd' => {
+                let parts = check_archive_path(rest, false)?;
+                paths.push(parts.into_iter().map(str::to_string).collect());
+            }
+            b'l' => {
+                if rest.matches(" -> ").count() != 1 {
+                    return bad("The archive contains an unsafe symbolic link.");
+                }
+                let (name, target) = rest.split_once(" -> ").unwrap();
+                let parts = check_archive_path(name, false)?;
+                if parts.is_empty() {
+                    return bad("The archive contains an unsafe symbolic link.");
+                }
+                check_tar_symlink_target(parts.len() - 1, target)?;
+                let normalized: Vec<String> = parts.into_iter().map(str::to_string).collect();
+                symlinks.insert(normalized.join("/"));
+                paths.push(normalized);
+            }
+            b'h' => {
+                let has_gnu = rest.contains(" link to ");
+                let has_busybox = rest.contains(" -> ");
+                let (name, target) = match (has_gnu, has_busybox) {
+                    (true, false) if rest.matches(" link to ").count() == 1 => {
+                        rest.split_once(" link to ").unwrap()
+                    }
+                    (false, true) if rest.matches(" -> ").count() == 1 => {
+                        rest.split_once(" -> ").unwrap()
+                    }
+                    _ => return bad("The archive contains an unsafe hard link."),
+                };
+                let parts = check_archive_path(name, false)?;
+                let target_parts = check_archive_path(target, false)?;
+                if parts.is_empty() || target_parts.is_empty() {
+                    return bad("The archive contains an unsafe hard link.");
+                }
+                paths.push(parts.into_iter().map(str::to_string).collect());
+                paths.push(target_parts.into_iter().map(str::to_string).collect());
+            }
+            _ => {
+                return bad(
+                    "The archive contains unsupported special files and cannot be extracted.",
+                );
+            }
+        }
+    }
+    if !symlinks.is_empty() {
+        for parts in &paths {
+            let mut prefix = String::new();
+            for (idx, part) in parts.iter().enumerate() {
+                if idx + 1 == parts.len() {
+                    break;
+                }
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+                prefix.push_str(part);
+                if symlinks.contains(&prefix) {
+                    return bad(
+                        "The archive writes through a symbolic link and cannot be extracted.",
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub async fn extract(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Value> {
@@ -736,6 +950,7 @@ pub async fn extract(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Valu
             "Only .zip, .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst and .gz files can be extracted.",
         );
     };
+    check_name(stem)?;
     let folder = parent(&path).to_string();
     let target = join(&folder, stem);
     if !taken(&root, std::slice::from_ref(&target))
@@ -747,6 +962,23 @@ pub async fn extract(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Valu
     let place = server_only(root)?;
     let archive = quote(&format!("./{}", base_name(&path)));
     let (t, inner) = (quote(&target), quote(&format!("./{stem}")));
+    match kind {
+        "zip" => {
+            let inspect = with_zip(
+                &folder,
+                &format!("unzip -Z -1 {archive} && printf '\\035' && unzip -Z -h- -t- {archive}"),
+            );
+            let out = place.run(&inspect, Input::None).await?;
+            check_zip_listing(&out)?;
+        }
+        "tar" => {
+            let out = place
+                .run(&format!("LC_ALL=C tar -tvf {}", quote(&path)), Input::None)
+                .await?;
+            check_tar_listing(&out)?;
+        }
+        _ => {}
+    }
     let script = match kind {
         "gz" => format!("gzip -dc {} >{t}", quote(&path)),
         "zip" => with_zip(
@@ -998,7 +1230,7 @@ pub async fn run_backup(app: &App, actor: &Actor, id: &str) -> AppResult<String>
         "{name}-{}.tar.gz",
         chrono::Utc::now().format("%Y-%m-%dT%H-%M-%SZ")
     );
-    let to = quote(&storage.path(&format!("{folder}{file}")));
+    let to = quote(&storage.new_file(&format!("{folder}{file}")));
     let script = format!(
         "set -e
 {}work=$(mktemp -d /var/tmp/opendeploy-backup-XXXXXX); trap 'rm -rf \"$work\"' EXIT
@@ -1088,7 +1320,70 @@ mod tests {
         assert_eq!(unpack("A.ZIP"), Some(("A", "zip")));
         assert_eq!(unpack("dump.sql.gz"), Some(("dump.sql", "gz")));
         assert_eq!(unpack(".zip"), None);
+        assert_eq!(unpack("..zip"), None);
+        assert_eq!(unpack("...tar.gz"), None);
         assert_eq!(unpack("a.txt"), None);
+    }
+
+    #[test]
+    fn zip_listings_reject_traversal_and_symlinks() {
+        let safe = "app/\napp/index.js\n\x1d\
+            drwxr-xr-x  3.0 unx        0 bx stor 26-Jan-01 12:00 app/\n\
+            -rw-r--r--  3.0 unx       12 tx defN 26-Jan-01 12:00 app/index.js\n";
+        assert!(check_zip_listing(safe).is_ok());
+
+        let dos = "dir/\ndir/readme.txt\n\x1d\
+            drwx---     2.0 fat        0 b- stor 26-Jan-01 12:00 dir/\n\
+            -rw-a--     2.0 fat       10 t- defN 26-Jan-01 12:00 dir/readme.txt\n";
+        assert!(check_zip_listing(dos).is_ok());
+
+        let abs = "/etc/passwd\n\x1d-rw-r--r--  3.0 unx 10 tx stor 26-Jan-01 12:00 /etc/passwd\n";
+        assert!(check_zip_listing(abs).is_err());
+
+        let parent = "a/../../etc/cron.d/x\n\x1d-rw-r--r--  3.0 unx 10 tx stor 26-Jan-01 12:00 a/../../etc/cron.d/x\n";
+        assert!(check_zip_listing(parent).is_err());
+
+        let win =
+            "a\\..\\..\\evil\n\x1d-rw-a--     2.0 fat 10 b- stor 26-Jan-01 12:00 a\\..\\..\\evil\n";
+        assert!(check_zip_listing(win).is_err());
+
+        let link = "app/link\n\x1dlrwxrwxrwx  3.0 unx 11 tx stor 26-Jan-01 12:00 app/link\n";
+        assert!(check_zip_listing(link).is_err());
+
+        let mismatch = "a.txt\n\x1d";
+        assert!(check_zip_listing(mismatch).is_err());
+    }
+
+    #[test]
+    fn tar_listings_reject_traversal_and_unsafe_links() {
+        let safe = "\
+            drwxr-xr-x root/root         0 2026-01-01 12:00 ./\n\
+            drwxr-xr-x root/root         0 2026-01-01 12:00 ./app/\n\
+            -rw-r--r-- root/root        12 2026-01-01 12:00 ./app/main.txt\n\
+            -rw-r--r-- root/root        12 2026-01-01 12:00 \\303\\274ber.txt\n\
+            lrwxrwxrwx root/root         0 2026-01-01 12:00 app/sub/cur -> ../main.txt\n\
+            hrw-r--r-- root/root         0 2026-01-01 12:00 app/copy link to app/main.txt\n";
+        assert!(check_tar_listing(safe).is_ok());
+
+        let busybox_hard = "\
+            -rw-r--r-- 0/0        12 2026-01-01 12:00:00 app/main.txt\n\
+            hrw-r--r-- 0/0         0 2026-01-01 12:00:00 app/copy -> app/main.txt\n";
+        assert!(check_tar_listing(busybox_hard).is_ok());
+
+        for bad_listing in [
+            "-rw-r--r-- root/root 1 2026-01-01 12:00 /etc/passwd\n",
+            "-rw-r--r-- root/root 1 2026-01-01 12:00 a/../../etc/passwd\n",
+            "lrwxrwxrwx root/root 0 2026-01-01 12:00 link -> /etc/passwd\n",
+            "lrwxrwxrwx root/root 0 2026-01-01 12:00 a/link -> ../../etc/passwd\n",
+            "lrwxrwxrwx root/root 0 2026-01-01 12:00 a/link -> sub/../../etc\n",
+            "hrw-r--r-- root/root 0 2026-01-01 12:00 hard link to /etc/passwd\n",
+            "hrw-r--r-- root/root 0 2026-01-01 12:00 hard link to ../secret\n",
+            "crw-rw-rw- root/root 1, 3 2026-01-01 12:00 dev/null\n",
+            "lrwxrwxrwx root/root 0 2026-01-01 12:00 a/dir -> ..\n-rw-r--r-- root/root 1 2026-01-01 12:00 a/dir/pwn\n",
+            "garbage line\n",
+        ] {
+            assert!(check_tar_listing(bad_listing).is_err(), "{bad_listing}");
+        }
     }
 
     #[test]

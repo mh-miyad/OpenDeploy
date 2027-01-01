@@ -1,6 +1,7 @@
 //! Updates of OpenDeploy itself from the releases of its repository.
 
 use std::cmp::Reverse;
+use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,8 @@ use maud::{Html, html};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
 
 use crate::access::Actor;
 use crate::error::{AppError, AppResult, bad};
@@ -120,14 +122,17 @@ fn address() -> AppResult<String> {
     }
 }
 
+fn client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent("opendeploy")
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+}
+
 async fn fetch(url: &str) -> AppResult<Vec<u8>> {
     let load = async {
-        let client = reqwest::Client::builder()
-            .user_agent("opendeploy")
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .read_timeout(std::time::Duration::from_secs(60))
-            .build()?;
-        let mut response = client.get(url).send().await?.error_for_status()?;
+        let mut response = client()?.get(url).send().await?.error_for_status()?;
         let mut data = Vec::new();
         while let Some(piece) = response.chunk().await? {
             data.extend_from_slice(&piece);
@@ -137,6 +142,228 @@ async fn fetch(url: &str) -> AppResult<Vec<u8>> {
     };
     load.await
         .map_err(|e| AppError::Remote(format!("The releases could not be loaded: {e:#}")))
+}
+
+struct Staged {
+    version: String,
+    sum: String,
+    file: Temporary,
+}
+
+static STAGED: Mutex<Option<Staged>> = Mutex::new(None);
+
+async fn sha256_file(path: &Path) -> AppResult<String> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+async fn download_verified(
+    release: &Release,
+    progress: Option<&mpsc::Sender<Value>>,
+) -> AppResult<(Temporary, String)> {
+    let name = file_name();
+    let version = release.version();
+    let url = |n: &str| release.asset(n).map(str::to_string).unwrap_or_default();
+    let report = |status: String, downloaded: u64, total: u64, done: u32| {
+        let progress = progress.cloned();
+        async move {
+            if let Some(tx) = progress
+                && tx
+                    .send(json!({
+                        "type": "progress",
+                        "progress": {
+                            "status": status,
+                            "downloadedBytes": downloaded,
+                            "totalBytes": total,
+                            "layersDone": done,
+                            "layersTotal": 2,
+                        }
+                    }))
+                    .await
+                    .is_err()
+            {
+                return bad("Download cancelled.");
+            }
+            Ok(())
+        }
+    };
+    report(format!("Fetching checksums for {version}"), 0, 0, 0).await?;
+    let sums = fetch(&url(SUMS)).await?;
+    let sums_text = String::from_utf8_lossy(&sums);
+    let Some(expected) = sum_of(&sums_text, &name).map(str::to_string) else {
+        return bad("The download does not match its checksum, so nothing was changed.");
+    };
+    let mut response = async { client()?.get(url(&name)).send().await?.error_for_status() }
+        .await
+        .map_err(|e| AppError::Remote(format!("The release could not be downloaded: {e:#}")))?;
+    let total = response.content_length().unwrap_or(0);
+    report(format!("Downloading OpenDeploy {version}"), 0, total, 1).await?;
+
+    let path = std::env::temp_dir().join(format!("opendeploy-update-{}", random(20)));
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true).mode(0o600);
+    let mut file = options.open(&path).await?;
+    let temp = Temporary(path);
+
+    let mut hasher = Sha256::new();
+    let mut downloaded = 0u64;
+    let mut last_report = Instant::now();
+    while let Some(piece) = response
+        .chunk()
+        .await
+        .map_err(|e| AppError::Remote(format!("The release could not be downloaded: {e:#}")))?
+    {
+        downloaded += piece.len() as u64;
+        if downloaded > MAX_SIZE as u64 {
+            return Err(AppError::Remote(
+                "The release could not be downloaded: the answer is too large".into(),
+            ));
+        }
+        file.write_all(&piece).await?;
+        hasher.update(&piece);
+        if last_report.elapsed() >= Duration::from_millis(200) {
+            report(
+                format!("Downloading OpenDeploy {version}"),
+                downloaded,
+                total,
+                1,
+            )
+            .await?;
+            last_report = Instant::now();
+        }
+    }
+    file.flush().await?;
+    drop(file);
+
+    let sum = hex::encode(hasher.finalize());
+    if sum != expected {
+        return bad("The download does not match its checksum, so nothing was changed.");
+    }
+    report(
+        format!("Ready to install {version}"),
+        downloaded,
+        total.max(downloaded),
+        2,
+    )
+    .await?;
+    Ok((temp, sum))
+}
+
+/// Stages the release binary before `run` so the update modal can stream progress before restarting.
+pub async fn pull(app: &App, actor: &Actor, progress: mpsc::Sender<Value>) -> AppResult<String> {
+    if !actor.is_admin() || !actor.first {
+        return Err(AppError::Forbidden(
+            "This concerns OpenDeploy as a whole, with every organization in it, so only its owner can do it.",
+        ));
+    }
+    if !crate::exec::has_machine() {
+        return bad(
+            "OpenDeploy is running inside a container, so in-panel updates are unavailable here. Pull the newer image instead.",
+        );
+    }
+    let own = std::env::current_exe().context("this program cannot find its own file")?;
+    if !own.exists() {
+        return bad("The file of this program was replaced. Restart OpenDeploy first.");
+    }
+    if !app.jobs.lock().unwrap().is_empty() {
+        return bad(
+            "Something is still running. Wait until it has finished, because OpenDeploy starts again during the update.",
+        );
+    }
+    let _ = progress
+        .send(json!({
+            "type": "progress",
+            "progress": {
+                "status": "Checking latest release",
+                "downloadedBytes": 0,
+                "totalBytes": 0,
+                "layersDone": 0,
+                "layersTotal": 2,
+            }
+        }))
+        .await;
+    let Some(release) = releases().await?.into_iter().next() else {
+        return bad("No update available.");
+    };
+    let version = release.version().to_string();
+    let already = {
+        let guard = STAGED.lock().unwrap_or_else(PoisonError::into_inner);
+        guard
+            .as_ref()
+            .filter(|s| s.version == version)
+            .map(|s| (s.file.0.clone(), s.sum.clone()))
+    };
+    if let Some((path, sum)) = already
+        && let Ok(meta) = tokio::fs::metadata(&path).await
+        && sha256_file(&path).await.ok().as_deref() == Some(sum.as_str())
+    {
+        let size = meta.len();
+        let _ = progress
+            .send(json!({
+                "type": "progress",
+                "progress": {
+                    "status": format!("Ready to install {version}"),
+                    "downloadedBytes": size,
+                    "totalBytes": size,
+                    "layersDone": 2,
+                    "layersTotal": 2,
+                }
+            }))
+            .await;
+        return Ok(version);
+    }
+    let (file, sum) = download_verified(&release, Some(&progress)).await?;
+    *STAGED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Staged {
+        version: version.clone(),
+        sum,
+        file,
+    });
+    Ok(version)
+}
+
+pub async fn reload(app: &App, actor: &Actor) -> AppResult<Value> {
+    if !actor.is_admin() || !actor.first {
+        return Err(AppError::Forbidden(
+            "Only owners and admins can reload OpenDeploy.",
+        ));
+    }
+    if !crate::exec::has_machine() {
+        return bad(
+            "OpenDeploy is running inside a container, so it cannot reload itself from here. Restart the container instead.",
+        );
+    }
+    if !app.jobs.lock().unwrap().is_empty() {
+        return bad(
+            "Something is still running. Wait until it has finished before reloading OpenDeploy.",
+        );
+    }
+    let lock = swarm::lock(app, "reload:opendeploy")?;
+    let (_, target) = servers::open(app, actor, "local").await?;
+    tokio::spawn(async move {
+        let _lock = lock;
+        // Give Axum time to flush the response before systemd stops this process.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let restarted = target
+            .root(
+                "systemctl is-active --quiet opendeploy && systemctl --no-block restart opendeploy",
+            )
+            .await
+            .is_ok_and(|out| out.code == 0);
+        if !restarted {
+            let err = start_again(None);
+            tracing::error!("{err:#}");
+        }
+    });
+    Ok(true.into())
 }
 
 async fn releases() -> AppResult<Vec<Release>> {
@@ -236,23 +463,26 @@ pub async fn run(app: &App, actor: &Actor, version: Option<&str>) -> AppResult<S
     let title = format!("Update OpenDeploy to {}", release.version());
     jobs::spawn(app, actor, title, move |job| async move {
         let _lock = lock;
-        let name = file_name();
-        job.line(&format!("Downloading version {}.", release.version()));
-        let url = |name: &str| release.asset(name).map(str::to_string).unwrap_or_default();
-        let sums = fetch(&url(SUMS)).await?;
-        let program = fetch(&url(&name)).await?;
-        let sum = hex::encode(Sha256::digest(&program));
-        if sum_of(&String::from_utf8_lossy(&sums), &name) != Some(sum.as_str()) {
-            return bad("The download does not match its checksum, so nothing was changed.");
-        }
-        let path = std::env::temp_dir().join(format!("opendeploy-update-{}", random(20)));
-        let mut options = tokio::fs::OpenOptions::new();
-        options.write(true).create_new(true).mode(0o600);
-        let mut file = options.open(&path).await?;
-        let downloaded = Temporary(path);
-        file.write_all(&program).await?;
-        file.flush().await?;
-        drop(file);
+        let staged = {
+            let mut guard = STAGED.lock().unwrap_or_else(PoisonError::into_inner);
+            match guard.as_ref().is_some_and(|s| s.version == release.version()) {
+                true => guard.take(),
+                false => None,
+            }
+        };
+        let downloaded = match staged {
+            Some(staged)
+                if sha256_file(&staged.file.0).await.ok().as_deref()
+                    == Some(staged.sum.as_str()) =>
+            {
+                job.line(&format!("Using downloaded version {}.", release.version()));
+                staged.file
+            }
+            _ => {
+                job.line(&format!("Downloading version {}.", release.version()));
+                download_verified(&release, None).await?.0
+            }
+        };
 
         let own = own.display().to_string();
         let new = format!("{own}.new");

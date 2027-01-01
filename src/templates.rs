@@ -32,6 +32,15 @@ static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .user_agent("opendeploy")
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                attempt.error("too many redirects")
+            } else if sources::is_safe_url(attempt.url()) {
+                attempt.follow()
+            } else {
+                attempt.error("redirect to a disallowed address")
+            }
+        }))
         .build()
         .expect("valid HTTP client")
 });
@@ -51,8 +60,16 @@ async fn fetch(base: &str, path: &str) -> AppResult<String> {
 
 async fn fetch_bytes(base: &str, path: &str) -> AppResult<Vec<u8>> {
     let url = format!("{base}/{path}");
+    let parsed = reqwest::Url::parse(&url)
+        .map_err(|_| AppError::BadRequest("The template address is not valid.".into()))?;
+    if !(base == site() && base != DEFAULT_SOURCE) {
+        if !sources::is_safe_url(&parsed) {
+            return bad("Template sources must use a public HTTP or HTTPS address.");
+        }
+        sources::check_dns(&parsed).await?;
+    }
     let load = async {
-        let mut response = HTTP.get(&url).send().await?.error_for_status()?;
+        let mut response = HTTP.get(parsed).send().await?.error_for_status()?;
         let mut body = Vec::new();
         while let Some(part) = response.chunk().await? {
             body.extend_from_slice(&part);
@@ -105,7 +122,7 @@ async fn logo(base: &str, id: &str) -> Option<String> {
 pub async fn entries(app: &App, actor: &Actor, base: &str) -> AppResult<Vec<Entry>> {
     match base.trim() {
         "" => sources::everything(app, actor).await,
-        base => sources::at(&sources::clean_base(base)?).await,
+        base => sources::at(&sources::allowed_base(app, actor, base).await?).await,
     }
 }
 

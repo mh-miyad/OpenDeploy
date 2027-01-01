@@ -441,24 +441,36 @@ impl Wants {
             if recipe.name == "Spring Boot" && matches!(kind, Database::Postgres | Database::Mysql)
             {
                 done |= has("SPRING_DATASOURCE_URL");
-                parts.extend([
-                    ("SPRING_DATASOURCE_URL".into(), Part::Jdbc),
-                    ("SPRING_DATASOURCE_USERNAME".into(), Part::User),
-                    ("SPRING_DATASOURCE_PASSWORD".into(), Part::Password),
-                ]);
+                for (name, part) in [
+                    ("SPRING_DATASOURCE_URL", Part::Jdbc),
+                    ("SPRING_DATASOURCE_USERNAME", Part::User),
+                    ("SPRING_DATASOURCE_PASSWORD", Part::Password),
+                ] {
+                    if !has(name) {
+                        parts.push((name.into(), part));
+                    }
+                }
             }
             if recipe.name == "Spring Boot"
                 && known.contains("SPRING_DATA_REDIS_HOST")
                 && kind == Database::Redis
             {
-                parts.extend([
-                    ("SPRING_DATA_REDIS_HOST".into(), Part::Host),
-                    ("SPRING_DATA_REDIS_PORT".into(), Part::Port),
-                    ("SPRING_DATA_REDIS_PASSWORD".into(), Part::Password),
-                ]);
+                done |= has("SPRING_DATA_REDIS_HOST") || has("SPRING_DATA_REDIS_URL");
+                for (name, part) in [
+                    ("SPRING_DATA_REDIS_HOST", Part::Host),
+                    ("SPRING_DATA_REDIS_PORT", Part::Port),
+                    ("SPRING_DATA_REDIS_PASSWORD", Part::Password),
+                ] {
+                    if !has(name) {
+                        parts.push((name.into(), part));
+                    }
+                }
             }
             if known.contains("SPRING_DATA_MONGODB_URI") && kind == Database::Mongo {
-                parts.push(("SPRING_DATA_MONGODB_URI".into(), Part::Url(String::new())));
+                done |= has("SPRING_DATA_MONGODB_URI");
+                if !has("SPRING_DATA_MONGODB_URI") {
+                    parts.push(("SPRING_DATA_MONGODB_URI".into(), Part::Url(String::new())));
+                }
             }
             for name in own.ending("appsettings.json") {
                 let settings = own.json(name);
@@ -601,4 +613,65 @@ pub fn fill(
         .iter()
         .map(|(name, part)| (name.clone(), of(part)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spring_boot_files() -> Files {
+        let pom = "<project><dependencies>\
+            <dependency>org.springframework.boot</dependency>\
+            <dependency>org.postgresql</dependency>\
+            <dependency>spring-boot-starter-data-redis</dependency>\
+            <dependency>spring-boot-starter-data-mongodb</dependency>\
+            </dependencies></project>";
+        Files::read(&format!(
+            "N pom.xml\nT {} {}\n",
+            STANDARD.encode("pom.xml"),
+            STANDARD.encode(pom)
+        ))
+    }
+
+    fn spring_boot_recipe() -> Recipe {
+        Recipe {
+            name: "Spring Boot".into(),
+            reads: vec![
+                "SPRING_DATASOURCE_URL",
+                "SPRING_DATASOURCE_USERNAME",
+                "SPRING_DATASOURCE_PASSWORD",
+                "SPRING_DATA_REDIS_HOST",
+                "SPRING_DATA_REDIS_PORT",
+                "SPRING_DATA_REDIS_PASSWORD",
+                "SPRING_DATA_MONGODB_URI",
+            ],
+            ..Recipe::default()
+        }
+    }
+
+    #[test]
+    fn spring_boot_respects_existing_redis_mongo_and_password() {
+        let files = spring_boot_files();
+        let recipe = spring_boot_recipe();
+        let set = vec![
+            ("SPRING_DATA_REDIS_HOST".into(), "redis.internal".into()),
+            (
+                "SPRING_DATA_MONGODB_URI".into(),
+                "mongodb://mongo.internal/app".into(),
+            ),
+            ("SPRING_DATASOURCE_PASSWORD".into(), "custom-pw".into()),
+        ];
+        let wants = Wants::read(&files, &recipe, &set);
+        assert_eq!(wants.databases.len(), 1);
+        assert_eq!(wants.databases[0].0, Database::Postgres);
+        let names: Vec<&str> = wants.databases[0]
+            .1
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            ["SPRING_DATASOURCE_URL", "SPRING_DATASOURCE_USERNAME"]
+        );
+    }
 }

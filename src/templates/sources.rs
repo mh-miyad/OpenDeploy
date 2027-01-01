@@ -2,6 +2,7 @@
 //! at any host. A repository is read once and its templates are kept in the database.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -78,20 +79,160 @@ pub enum Origin {
     Stored(Box<Stored>),
 }
 
-pub fn clean_base(url: &str) -> AppResult<String> {
+fn normalize_base(url: &str) -> &str {
     let url = url.trim().trim_end_matches('/');
-    let url = url.strip_suffix("/meta.json").unwrap_or(url);
-    if !build::is_http_url(url)
-        || url.contains(['@', '?', '#'])
-        || reqwest::Url::parse(url).is_err()
-    {
+    url.strip_suffix("/meta.json").unwrap_or(url)
+}
+
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, c, _] = v.octets();
+            !v.is_private()
+                && !v.is_loopback()
+                && !v.is_link_local()
+                && !v.is_unspecified()
+                && !v.is_broadcast()
+                && !v.is_documentation()
+                && !v.is_multicast()
+                && a != 0
+                && a < 240
+                && !(a == 100 && (64..128).contains(&b))
+                && !(a == 198 && (18..=19).contains(&b))
+                && !(a == 192 && (b == 0 && c == 0 || b == 88 && c == 99))
+                && v.octets() != [168, 63, 129, 16]
+        }
+        IpAddr::V6(v) => {
+            let [a, b, ..] = v.segments();
+            (0x2000..=0x3fff).contains(&a)
+                && a != 0x2002
+                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
+                && !(0x3ff0..=0x3fff).contains(&a)
+        }
+    }
+}
+
+fn is_safe_host(host: &str) -> bool {
+    if let Some(v6) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        return v6
+            .parse::<Ipv6Addr>()
+            .is_ok_and(|ip| is_public_ip(IpAddr::V6(ip)));
+    }
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return is_public_ip(IpAddr::V4(ip));
+    }
+    if let Ok(ip) = host.parse::<Ipv6Addr>() {
+        return is_public_ip(IpAddr::V6(ip));
+    }
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    !host.is_empty()
+        && host.contains('.')
+        && host != "localhost"
+        && !host.ends_with(".localhost")
+        && !host.ends_with(".local")
+        && !host.ends_with(".internal")
+}
+
+pub(super) fn is_safe_url(url: &reqwest::Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(is_safe_host)
+}
+
+pub(super) async fn check_dns(url: &reqwest::Url) -> AppResult<()> {
+    let has_proxy = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
+    if has_proxy {
+        return Ok(());
+    }
+    let Some(host) = url.host_str() else {
+        return bad("The template address is not valid.");
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let port = url.port_or_known_default().unwrap_or(443);
+    let addrs = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|_| AppError::Remote(format!("The host {host} could not be resolved.")))?;
+    let mut saw_any = false;
+    for addr in addrs {
+        saw_any = true;
+        if !is_public_ip(addr.ip()) {
+            return bad("Template sources must use a public HTTP or HTTPS address.");
+        }
+    }
+    if !saw_any {
+        return bad("The template address could not be resolved.");
+    }
+    Ok(())
+}
+
+fn check_source_url(url: &str) -> AppResult<()> {
+    if build::is_http_url(url) {
+        let Ok(parsed) = reqwest::Url::parse(url) else {
+            return bad("Enter a valid HTTP or HTTPS address.");
+        };
+        if !is_safe_url(&parsed) {
+            return bad("Template sources must use a public HTTP or HTTPS address.");
+        }
+        return Ok(());
+    }
+    let host = if url.starts_with("ssh://") {
+        reqwest::Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+    } else if url.contains("://") {
+        None
+    } else {
+        url.split_once(':')
+            .map(|(left, _)| left.rsplit_once('@').map_or(left, |(_, h)| h).to_string())
+    };
+    if !host.as_deref().is_some_and(is_safe_host) {
+        return bad("Template sources must use a public address.");
+    }
+    Ok(())
+}
+
+pub fn clean_base(url: &str) -> AppResult<String> {
+    let url = normalize_base(url);
+    if !build::is_http_url(url) || url.contains(['@', '?', '#']) {
         return bad("Enter the address of a template site, such as https://templates.example.com.");
+    }
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return bad("Enter the address of a template site, such as https://templates.example.com.");
+    };
+    if !is_safe_url(&parsed) {
+        return bad("Template sources must use a public HTTP or HTTPS address.");
     }
     Ok(url.into())
 }
 
+pub async fn allowed_base(app: &App, actor: &Actor, base: &str) -> AppResult<String> {
+    let normalized = normalize_base(base);
+    if normalized == site() {
+        return Ok(normalized.into());
+    }
+    let base = clean_base(base)?;
+    let allowed: bool = sqlx::query_scalar(
+        "select exists(select 1 from opendeploy.template_source
+         where organization_id = $1 and kind = 'site' and url = $2)",
+    )
+    .bind(&actor.org_id)
+    .bind(&base)
+    .fetch_one(&app.pool)
+    .await?;
+    if !allowed {
+        return bad("Choose templates from the default catalog or a saved template source.");
+    }
+    Ok(base)
+}
+
 /// The templates of a site.
 pub async fn at(base: &str) -> AppResult<Vec<Entry>> {
+    if base != site() {
+        clean_base(base)?;
+    }
     let known = CACHE.lock().unwrap().get(base).cloned();
     if let Some((_, list)) = known.filter(|(at, _)| at.elapsed() < KEEP) {
         return Ok(list);
@@ -168,7 +309,7 @@ pub async fn find(app: &App, actor: &Actor, id: &str, base: &str) -> AppResult<O
     }
     if !base.trim().is_empty() {
         return Ok(Origin::Site {
-            base: clean_base(base)?,
+            base: allowed_base(app, actor, base).await?,
             id: id.into(),
         });
     }
@@ -281,6 +422,9 @@ pub async fn add(
         return bad("There are already 50 template sources. Remove one first.");
     }
     let url = url.trim();
+    if build::is_http_url(url) {
+        check_source_url(url)?;
+    }
     let id = random(12);
     let mut place = Place::default();
     let mut templates = Vec::new();
@@ -297,6 +441,7 @@ pub async fn add(
         place.url = base;
     } else {
         place = Place::read(url)?;
+        check_source_url(&place.url)?;
         let owner = place.url.trim_end_matches('/').rsplit(['/', ':']).nth(1);
         if let Some(owner) = owner.filter(|o| !o.is_empty() && !o.contains('.')) {
             place.name = format!("{owner}/{}", place.name);
@@ -511,6 +656,7 @@ async fn read(app: &App, actor: &Actor, place: &Place, key: Option<&str>) -> App
     if build::is_http_url(&place.url) && place.url.contains('@') {
         return bad("Use a connected account instead of credentials in the address.");
     }
+    check_source_url(&place.url)?;
     let source = reach(app, actor, place, key).await?;
     let out = Target::Local
         .secret(&read_script(&source)?, PATIENCE)
@@ -1086,6 +1232,66 @@ volumes:
             "https://t.example.com"
         );
         assert!(clean_base("file:///etc").is_err());
+    }
+
+    #[test]
+    fn blocks_ssrf_template_urls() {
+        for blocked in [
+            "file:///etc/passwd",
+            "ftp://templates.example.com",
+            "http://localhost",
+            "http://localhost:3000",
+            "http://sub.localhost",
+            "http://LOCALHOST.",
+            "http://metadata.google.internal",
+            "http://host.docker.internal",
+            "http://printer.local",
+            "http://postgres:5432",
+            "http://127.0.0.1",
+            "http://127.0.0.1:8080",
+            "http://127.1",
+            "http://2130706433",
+            "http://0x7f000001",
+            "http://0.0.0.0",
+            "http://10.0.0.1",
+            "http://172.16.0.1",
+            "http://172.31.255.254",
+            "http://192.168.1.1",
+            "http://169.254.169.254/latest/meta-data",
+            "http://100.100.100.200",
+            "http://168.63.129.16",
+            "http://[::1]",
+            "http://[::]",
+            "http://[::ffff:127.0.0.1]",
+            "http://[::ffff:169.254.169.254]",
+            "http://[fc00::1]",
+            "http://[fd00:ec2::254]",
+            "http://[fe80::1]",
+            "https://user:pass@templates.example.com",
+        ] {
+            assert!(clean_base(blocked).is_err(), "clean_base allowed {blocked}");
+            assert!(
+                check_source_url(blocked).is_err(),
+                "check_source_url allowed {blocked}"
+            );
+        }
+        assert!(check_source_url("git@127.0.0.1:a/b.git").is_err());
+        assert!(check_source_url("git@localhost:a/b.git").is_err());
+        assert!(check_source_url("ssh://169.254.169.254/a/b").is_err());
+
+        for allowed in [
+            "https://templates.dokploy.com",
+            "https://templates.example.com/catalog",
+            "http://1.1.1.1/templates",
+            "http://[2606:4700:4700::1111]/templates",
+        ] {
+            assert!(clean_base(allowed).is_ok(), "clean_base blocked {allowed}");
+            assert!(
+                check_source_url(allowed).is_ok(),
+                "check_source_url blocked {allowed}"
+            );
+        }
+        assert!(check_source_url("git@github.com:org/repo.git").is_ok());
     }
 
     #[test]

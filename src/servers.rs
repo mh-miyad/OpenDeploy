@@ -173,10 +173,18 @@ pub async fn set_services_here(
     if !actor.local {
         return Err(AppError::NotFound);
     }
-    sqlx::query(r#"update "webServerSettings" set "remoteServersOnly" = $1"#)
-        .bind(input.allow.is_none())
+    let remote_only = input.allow.is_none();
+    let saved = sqlx::query(r#"update "webServerSettings" set "remoteServersOnly" = $1"#)
+        .bind(remote_only)
         .execute(&app.pool)
         .await?;
+    if saved.rows_affected() == 0 {
+        sqlx::query(r#"insert into "webServerSettings" (id, "remoteServersOnly") values ($1, $2)"#)
+            .bind(random(21))
+            .bind(remote_only)
+            .execute(&app.pool)
+            .await?;
+    }
     Ok(Redirect::to("/servers/local"))
 }
 
@@ -468,6 +476,15 @@ pub async fn settings(
                     (quick_connect::code_field())
                     button.danger { "Disconnect" }
                 }
+                details {
+                    summary { "Force disconnect (server unreachable)" }
+                    p.muted { "Removes the server and its dedicated key from OpenDeploy without connecting over SSH. Use this if the server was destroyed, reinstalled, or its host key changed. If the server still exists, remove the opendeploy key from its authorized_keys yourself." }
+                    form method="post" action=(format!("/servers/{id}/disconnect")) data-confirm=(format!("Force disconnect {name} without removing the SSH key from the server?")) {
+                        input type="hidden" name="force" value="1";
+                        (quick_connect::code_field())
+                        button.danger { "Force disconnect" }
+                    }
+                }
             },
         ));
     }
@@ -738,16 +755,27 @@ pub async fn set_builds(
     if !(1..=100).contains(&input.count) {
         return bad("Choose between 1 and 100 builds.");
     }
-    let query = if id == "local" {
-        r#"update "webServerSettings" set "buildsConcurrency" = $1 where $2 = 'local'"#
+    if id == "local" {
+        let saved = sqlx::query(r#"update "webServerSettings" set "buildsConcurrency" = $1"#)
+            .bind(input.count)
+            .execute(&app.pool)
+            .await?;
+        if saved.rows_affected() == 0 {
+            sqlx::query(
+                r#"insert into "webServerSettings" (id, "buildsConcurrency") values ($1, $2)"#,
+            )
+            .bind(random(21))
+            .bind(input.count)
+            .execute(&app.pool)
+            .await?;
+        }
     } else {
-        r#"update server set "buildsConcurrency" = $1 where "serverId" = $2"#
-    };
-    sqlx::query(query)
-        .bind(input.count)
-        .bind(&id)
-        .execute(&app.pool)
-        .await?;
+        sqlx::query(r#"update server set "buildsConcurrency" = $1 where "serverId" = $2"#)
+            .bind(input.count)
+            .bind(&id)
+            .execute(&app.pool)
+            .await?;
+    }
     Ok(Redirect::to(&format!("/servers/{id}")))
 }
 

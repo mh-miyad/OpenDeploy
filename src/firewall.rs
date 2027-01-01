@@ -352,6 +352,9 @@ pub async fn enable(
             script += &format!("ufw {}\n", rule.shell());
             rules.push(rule);
         }
+        let http3 = Rule::new("allow 443/udp");
+        script += &format!("ufw {}\n", http3.shell());
+        rules.push(http3);
         if id == "local" && panel_is_closed() {
             let port = panel_port();
             script += &format!("ufw allow from 172.16.0.0/12 to any port {port} proto tcp\n");

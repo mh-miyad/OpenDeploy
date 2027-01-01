@@ -761,7 +761,7 @@ pub async fn save_limits(
     Path(id): Path<String>,
     Form(i): Form<LimitInput>,
 ) -> AppResult<Redirect> {
-    servers::open(&app, &actor, &id).await?;
+    servers::reach(&app, &actor, &id).await?;
     if [i.cpu, i.memory, i.disk]
         .iter()
         .any(|l| !(0..=100).contains(l))
@@ -808,7 +808,7 @@ pub async fn turn_off(
     actor: Actor,
     Path(id): Path<String>,
 ) -> AppResult<Redirect> {
-    servers::open(&app, &actor, &id).await?;
+    servers::reach(&app, &actor, &id).await?;
     sqlx::query("delete from opendeploy.monitor where server_id = $1")
         .bind(&id)
         .execute(&app.pool)

@@ -216,8 +216,11 @@ fn define<'a>(
         None => String::new(),
     };
     Ok(format!(
-            "command -v docker >/dev/null || {{ echo 'Docker is not installed on this server.' >&2; exit 1; }}
-docker image inspect {IMAGE} >/dev/null 2>&1 || docker pull -q {IMAGE} >/dev/null
+        "command -v docker >/dev/null || {{ echo 'Docker is not installed on this server.' >&2; exit 1; }}
+if ! docker image inspect {IMAGE} >/dev/null 2>&1; then
+  echo 'Downloading the storage tool. This happens once on each server.' >&2
+  docker pull -q {IMAGE} >/dev/null
+fi
 {exports}rclone() {{ docker run --rm -i --network host{mount}{names} {IMAGE} --log-level ERROR{flags} \"$@\"; }}
 "
     ))
@@ -648,5 +651,15 @@ mod tests {
     fn folders_match_the_typescript_build() {
         assert_eq!(folder_of("db-1", "/"), "db-1/");
         assert_eq!(folder_of("db-1", "/daily/x/"), "db-1/daily/x/");
+    }
+
+    #[test]
+    fn first_pull_reports_progress_to_stderr() {
+        let script = define(std::iter::empty(), "", None).unwrap();
+        let notice = "echo 'Downloading the storage tool. This happens once on each server.' >&2";
+        let pull = format!("docker pull -q {IMAGE} >/dev/null");
+        let notice_at = script.find(notice).unwrap();
+        let pull_at = script.find(&pull).unwrap();
+        assert!(notice_at < pull_at);
     }
 }

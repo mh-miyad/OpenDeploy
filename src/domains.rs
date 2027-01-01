@@ -128,11 +128,7 @@ pub async fn show(State(app): State<App>, actor: Actor, Path(id): Path<String>) 
     let domains = rows(&app.pool, "domain", &id).await?;
     let redirects = rows(&app.pool, "redirect", &id).await?;
     let users = rows(&app.pool, "security", &id).await?;
-    let ip: Option<String> =
-        sqlx::query_scalar(r#"select "ipAddress" from server where "serverId" = $1"#)
-            .bind(s.server_id())
-            .fetch_optional(&app.pool)
-            .await?;
+    let ip = servers::address(&app, s.row["serverId"].as_str()).await?;
     let link = tunnel::section(&app, &actor, &s, !users.is_empty()).await?;
     let base = format!("/applications/{id}");
     Ok(ui::page(

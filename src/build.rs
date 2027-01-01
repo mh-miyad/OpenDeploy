@@ -101,7 +101,8 @@ pub fn check_source(url: &str, branch: &str) -> AppResult<()> {
 }
 
 fn is_shell_name(s: &str) -> bool {
-    !s.starts_with(|c: char| c.is_ascii_digit())
+    !s.is_empty()
+        && !s.starts_with(|c: char| c.is_ascii_digit())
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
@@ -546,10 +547,7 @@ docker buildx build --builder \"$builder\" --build-arg BUILDKIT_SYNTAX=ghcr.io/r
     fn nixpacks(&self, folder: &str, publish: &str) -> AppResult<String> {
         let code = self.code_dir()?;
         let dir = quote(&format!("{code}/{}", join(&[folder])));
-        let mut flags = String::new();
-        for (key, value) in self.app.resolve(&self.app.env)? {
-            flags += &format!(" --env {}", quote(&format!("{key}={value}")));
-        }
+        let (exports, mut flags) = self.variables()?;
         if self.app.flag("cleanCache") {
             flags += " --no-cache";
         }
@@ -562,7 +560,9 @@ docker buildx build --builder \"$builder\" --build-arg BUILDKIT_SYNTAX=ghcr.io/r
   echo 'Installing Nixpacks {v}.'
   curl -fsSL \"https://github.com/railwayapp/nixpacks/releases/download/v{v}/nixpacks-v{v}-$(uname -m)-unknown-linux-musl.tar.gz\" | tar -xz -C /usr/local/bin nixpacks
 fi
-nixpacks build {dir} --name {image}{flags}
+(
+{exports}nixpacks build {dir} --name {image}{flags}
+)
 ",
             v = NIXPACKS_VERSION
         );
@@ -757,14 +757,19 @@ mod tests {
 
     #[test]
     fn variables_stay_out_of_the_command() {
-        let app = app(json!({"buildType": "heroku_buildpacks", "env": "A=hidden\nPATH=/x"}));
-        let text = script(&app, None).unwrap();
-        let line = text.lines().find(|l| l.contains("pack build")).unwrap();
-        assert!(
-            line.contains(" --env A ") && line.contains("'PATH=/x'"),
-            "{line}"
-        );
-        assert!(!line.contains("hidden"));
+        for (kind, needle) in [
+            ("heroku_buildpacks", "pack build"),
+            ("nixpacks", "nixpacks build"),
+        ] {
+            let app = app(json!({"buildType": kind, "env": "A=hidden\nPATH=/x"}));
+            let text = script(&app, None).unwrap();
+            let line = text.lines().find(|l| l.contains(needle)).unwrap();
+            assert!(
+                line.contains(" --env A ") && line.contains("'PATH=/x'"),
+                "{line}"
+            );
+            assert!(!line.contains("hidden"));
+        }
     }
 
     #[test]

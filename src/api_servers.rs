@@ -373,6 +373,28 @@ pub async fn run(app: App, actor: Actor, name: &str, id: String, i: Input) -> Ap
         "server.withSSHKey" => return list(&app, &actor, Some(false)).await,
         "server.buildServers" => return list(&app, &actor, Some(true)).await,
         "settings.cleanAllDeploymentQueue" => return cancel_waiting(&app, &actor, None).await,
+        "settings.cleanMonitoring" => {
+            servers::reach(&app, &actor, &server).await?;
+            monitor::clear(&app, &server).await?;
+            return Ok(done());
+        }
+        "server.setupMonitoring" => {
+            let limit = |name: &str| i.number(name, 0);
+            let input =
+                json!({"cpu": limit("cpu")?, "memory": limit("memory")?, "disk": limit("disk")?});
+            let _ = monitor::save_limits(state, actor, Path(server), form(input)?).await?;
+            return Ok(done());
+        }
+        "server.getServerMetrics" => {
+            servers::reach(&app, &actor, &server).await?;
+            return monitor::json(
+                &app,
+                &server,
+                None,
+                i.number("hours", 24)?.clamp(1, 720) as i32,
+            )
+            .await;
+        }
         _ => {}
     }
     // Every other operation is about one server; opening it checks the organization.
@@ -483,10 +505,6 @@ done | sort -u"#
         "settings.cleanStoppedContainers" => clean("containers").await?,
         "settings.cleanDockerBuilder" | "dockerDiskUsage.pruneBuildCache" => clean("cache").await?,
         "settings.cleanDockerPrune" => started(docker::prune(state, actor, path).await?),
-        "settings.cleanMonitoring" => {
-            monitor::clear(&app, &server).await?;
-            done()
-        }
         "settings.updateDockerCleanup" => {
             let on = if i.flag("enableDockerCleanup") { "1" } else { "" };
             let _ = docker::set_nightly(state, actor, path, form(json!({"on": on}))?).await?;
@@ -571,15 +589,6 @@ done | sort -u"#
             .await?
         }
         "server.setupWithLogs" => started(servers::api_prepare(&app, &actor, &server).await?),
-        "server.setupMonitoring" => {
-            let limit = |name: &str| i.number(name, 0);
-            let input = json!({"cpu": limit("cpu")?, "memory": limit("memory")?, "disk": limit("disk")?});
-            let _ = monitor::save_limits(state, actor, path, form(input)?).await?;
-            done()
-        }
-        "server.getServerMetrics" => {
-            monitor::json(&app, &server, None, i.number("hours", 24)?.clamp(1, 720) as i32).await?
-        }
         _ => return Err(AppError::NotFound),
     })
 }

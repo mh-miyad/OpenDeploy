@@ -122,8 +122,25 @@ fi
 ssh=$( { echo "@SSH@"; @SSH_PORTS@; } | tr ' ' '\n' | grep -E '^[0-9]+$' | sort -un)
 [ -n "$ssh" ] || { echo "The SSH port could not be found, so nothing was changed." >&2; exit 1; }
 
-if [ ! -e /etc/fail2ban/jail.d/opendeploy.conf ]; then
-  printf '[sshd]\nenabled = true\nbackend = systemd\nport = %s\nmaxretry = 6\nfindtime = 10m\nbantime = 1h\n' "$(echo $ssh | tr ' ' ',')" > /etc/fail2ban/jail.d/opendeploy.conf
+rm -f /etc/fail2ban/jail.d/opendeploy.conf
+mkdir -p /etc/fail2ban/jail.d /etc/fail2ban/fail2ban.d
+if [ ! -e /etc/fail2ban/jail.d/opendeploy.local ]; then
+  ignore='127.0.0.1/8 ::1'
+  panel_ip=$(printf '%s' "${SSH_CONNECTION:-}" | awk '{print $1}' | grep -E '^[0-9a-fA-F:.]+$' || true)
+  [ -z "$panel_ip" ] || ignore="$ignore $panel_ip"
+  {
+    printf '# Managed by OpenDeploy\n[DEFAULT]\nbantime = 3600\nfindtime = 600\nmaxretry = 6\nignoreip = %s\n' "$ignore"
+    if command -v nft >/dev/null 2>&1; then
+      printf 'banaction = nftables\nbanaction_allports = nftables[type=allports]\n'
+    elif command -v iptables >/dev/null 2>&1; then
+      printf 'banaction = iptables-multiport\nbanaction_allports = iptables-allports\n'
+    fi
+    printf '\n[sshd]\nenabled = true\nbackend = systemd\nport = %s\n' "$(echo $ssh | tr ' ' ',')"
+    printf '\n[dokploy-manual]\nenabled = true\nfilter =\nbackend = polling\nlogpath = /dev/null\nbanaction = %%(banaction_allports)s\nbantime = -1\n'
+  } > /etc/fail2ban/jail.d/opendeploy.local
+fi
+if [ ! -e /etc/fail2ban/fail2ban.d/opendeploy.local ]; then
+  printf '# Managed by OpenDeploy\n[Definition]\ndbpurgeage = 3650d\n' > /etc/fail2ban/fail2ban.d/opendeploy.local
 fi
 systemctl enable -q fail2ban 2>/dev/null && systemctl restart fail2ban && echo "Addresses that guess SSH passwords are blocked for an hour." || echo "Fail2ban could not be started."
 
@@ -466,9 +483,22 @@ if [ -z "$SSH_KEY_WORKS" ]; then
   [ -n "$found" ] || { echo "Nobody has an SSH key on this machine yet, so you would lock yourself out." >&2; exit 1; }
 fi
 file=/etc/ssh/sshd_config.d/00-opendeploy.conf
-printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' > "$file"
-if ! "$sshd" -t || ! "$sshd" -T | grep -qi '^passwordauthentication no'; then
-  rm -f "$file"; echo "SSH did not accept the new settings, so nothing was changed." >&2; exit 1
+backup=
+keep=
+if [ -f "$file" ]; then
+  backup=$(mktemp)
+  trap 'rm -f "$backup"' EXIT
+  cp -p "$file" "$backup"
+  keep=$(grep -iE '^[[:space:]]*(PermitRootLogin|MaxAuthTries)([[:space:]]|=)' "$file" || true)
+fi
+{
+  printf '# Managed by OpenDeploy\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\n'
+  [ -z "$keep" ] || printf '%s\n' "$keep"
+} > "$file"
+mkdir -p /run/sshd 2>/dev/null || true
+if ! "$sshd" -t || ! "$sshd" -T | grep -qi '^passwordauthentication no' || ! "$sshd" -T | grep -qi '^pubkeyauthentication yes'; then
+  if [ -n "$backup" ]; then cp -p "$backup" "$file"; else rm -f "$file"; fi
+  echo "SSH did not accept the new settings, so nothing was changed." >&2; exit 1
 fi
 systemctl reload ssh 2>/dev/null || systemctl reload sshd
 echo "SSH accepts only keys now."

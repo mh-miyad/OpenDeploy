@@ -83,6 +83,12 @@ const brand = (): Plugin => ({
 });
 
 const PATCHES: Record<string, [string, string][]> = {
+	"server/db/validations/cron.ts": [
+		[
+			'"Invalid cron expression. Use 5 or 6 fields (e.g. 0 0 * * *) or an alias like @daily"',
+			'"Invalid schedule. Use 5 or 6 fields (e.g. 0 3 * * * for every day at 03:00) or an alias like @daily"',
+		],
+	],
 	// People read a schedule in words more easily than as a cron expression.
 	"src/components/dashboard/application/schedules/show-schedules.tsx": [
 		[
@@ -169,6 +175,18 @@ import { api, type RouterOutputs } from "~/utils/api";
 	"src/components/dashboard/settings/servers/actions/show-dokploy-actions.tsx": [
 		['<ShowModalLogs appName="dokploy">', '{false && <ShowModalLogs appName="dokploy">'],
 		["</ShowModalLogs>", "</ShowModalLogs>}"],
+		[
+			`\t\t\t\t\t\t\t\t.catch(() => {
+\t\t\t\t\t\t\t\t\ttoast.success("Server Reloaded");
+\t\t\t\t\t\t\t\t});`,
+			`\t\t\t\t\t\t\t\t.catch((error: { data?: { httpStatus?: number } }) => {
+\t\t\t\t\t\t\t\t\tif (error?.data?.httpStatus) {
+\t\t\t\t\t\t\t\t\t\ttoast.error("Error reloading server");
+\t\t\t\t\t\t\t\t\t} else {
+\t\t\t\t\t\t\t\t\t\ttoast.success("Server Reloaded");
+\t\t\t\t\t\t\t\t\t}
+\t\t\t\t\t\t\t\t});`,
+		],
 	],
 	// The server signs in to a bucket with keys only, not with the role of its machine.
 	"src/components/dashboard/settings/destination/handle-destinations.tsx": [

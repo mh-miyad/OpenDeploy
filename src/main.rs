@@ -232,6 +232,7 @@ fn router(app: App) -> Router {
     Router::new()
         .route("/", get(spa::index))
         .route("/health", get(|| async { "ok" }))
+        .route("/api/health", get(|| async { "ok" }))
         .route(
             "/style.css",
             get(|| async {

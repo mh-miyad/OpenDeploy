@@ -17,6 +17,8 @@ use crate::util::is_image_ref;
 
 const MB: i64 = 1024 * 1024;
 const LARGEST: i64 = 16_777_216;
+const CORE: i64 = 1_000_000_000;
+const MAX_CORES: i64 = 1024;
 
 #[derive(Deserialize)]
 pub struct ResourceInput {
@@ -44,7 +46,9 @@ pub(crate) fn cores(text: &str) -> AppResult<Option<i64>> {
     match text.trim() {
         "" => Ok(None),
         t => match t.parse::<f64>() {
-            Ok(n) if (0.01..=1024.0).contains(&n) => Ok(Some((n * 1e9).round() as i64)),
+            Ok(n) if (0.01..=MAX_CORES as f64).contains(&n) => {
+                Ok(Some((n * CORE as f64).round() as i64))
+            }
             _ => bad("Enter a number of cores such as 0.5 or 2."),
         },
     }
@@ -193,18 +197,18 @@ pub fn given(table: &str, s: &Service, i: &Input) -> AppResult<Value> {
             continue;
         }
         let text = i.text(column);
-        let smallest = if column.starts_with("cpu") {
-            10_000_000
+        let (smallest, largest) = if column.starts_with("cpu") {
+            (10_000_000, MAX_CORES * CORE)
         } else {
-            6 * MB
+            (6 * MB, LARGEST * MB)
         };
         columns[column] = match text.trim() {
             "" => Value::Null,
             t => match t.parse::<i64>() {
-                Ok(n) if n >= smallest && n <= LARGEST * MB => n.to_string().into(),
+                Ok(n) if (smallest..=largest).contains(&n) => n.to_string().into(),
                 _ => {
                     return bad(format!(
-                        "{column} must be at least {smallest}. Memory is counted in bytes and one core as 1000000000."
+                        "{column} must be between {smallest} and {largest}. Memory is counted in bytes and one core as 1000000000."
                     ));
                 }
             },
@@ -283,5 +287,23 @@ mod tests {
         assert!(columns(&input("50", "100")).is_err());
         assert!(columns(&input("5", "")).is_err());
         assert!(columns(&input("", "100")).is_ok());
+    }
+
+    #[test]
+    fn api_cpu_cap_matches_form() {
+        let s = crate::swarm::tests::service(json!({"appName": "web-1"}));
+        let input = |cpu: &str| {
+            let mut map = serde_json::Map::new();
+            map.insert("cpuLimit".into(), cpu.into());
+            Input::new(map)
+        };
+        let max = (MAX_CORES * CORE).to_string();
+        let over = (MAX_CORES * CORE + 1).to_string();
+        assert_eq!(
+            given("application", &s, &input(&max)).unwrap()["cpuLimit"],
+            max
+        );
+        assert!(given("application", &s, &input(&over)).is_err());
+        assert!(given("application", &s, &input("9999999")).is_err());
     }
 }

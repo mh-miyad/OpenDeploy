@@ -46,9 +46,14 @@ database=$(docker ps -q -f label=com.docker.swarm.service.name=dokploy-postgres 
 echo "database=$database"
 [ -n "$database" ] || exit 0
 ask() { docker exec "$database" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtF " " -c "$1"' sh "$1" 2>/dev/null; }
-echo "counts=$(ask 'select (select count(*) from project), (select count(*) from application), (select count(*) from compose),
-  (select count(*) from postgres) + (select count(*) from mysql) + (select count(*) from mariadb) + (select count(*) from mongo) + (select count(*) from redis),
-  (select count(*) from "user")')"
+libsql=0
+if [ "$(ask "select to_regclass('public.libsql') is not null")" = t ]; then
+  libsql=$(ask 'select count(*) from libsql')
+  case "$libsql" in ''|*[!0-9]*) libsql=0;; esac
+fi
+echo "counts=$(ask "select (select count(*) from project), (select count(*) from application), (select count(*) from compose),
+  (select count(*) from postgres) + (select count(*) from mysql) + (select count(*) from mariadb) + (select count(*) from mongo) + (select count(*) from redis) + $libsql,
+  (select count(*) from \"user\")")"
 echo "busy=$(ask "select count(*) from deployment where status = 'running' and \"startedAt\"::timestamptz > now() - interval '1 hour'")"
 echo "organization=$(ask 'select id from organization order by created_at, id limit 1')"
 "#;

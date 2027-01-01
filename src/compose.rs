@@ -30,6 +30,16 @@ use crate::{
 
 const OVERRIDE: &str = "dokploy.override.yml";
 const LABELS: &str = "dokploy.labels.json";
+const RENDERED: &str = ".opendeploy.compose.yml";
+const SOURCE: &str = "dokploy.source.yml";
+const NETWORK: &str = "dokploy.network";
+
+fn rendered_file(path: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((folder, _)) => format!("{folder}/{RENDERED}"),
+        None => RENDERED.into(),
+    }
+}
 
 pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
     let rows = sqlx::query(
@@ -779,9 +789,13 @@ pub async fn current_file(app: &App, actor: &Actor, s: &Service) -> AppResult<St
         return Ok(s.text("composeFile").into());
     }
     let (_, target) = servers::open(app, actor, s.server_id()).await?;
-    let path = quote(&format!("{}/code/{}", s.dir()?, file(s)?));
+    let dir = s.dir()?;
+    let source = quote(&format!("{dir}/{SOURCE}"));
+    let path = quote(&format!("{dir}/code/{}", file(s)?));
     let out = target
-        .root(&format!("[ ! -f {path} ] || cat {path}"))
+        .root(&format!(
+            "if [ -f {path} ]; then if [ -f {source} ]; then cat {source}; else cat {path}; fi; fi"
+        ))
         .await?
         .ok()?;
     match out.is_empty() {
@@ -944,6 +958,25 @@ fn remove_network(network: &str) -> String {
   docker network rm {q} >/dev/null || echo 'The network is still in use and was kept.'
 fi
 "
+    )
+}
+
+fn remove_recorded_network(dir: &str, keep: Option<&str>) -> String {
+    let path = quote(&format!("{dir}/{NETWORK}"));
+    let skip = match keep {
+        Some(name) => format!(" && [ \"$old\" != {} ]", quote(name)),
+        None => String::new(),
+    };
+    format!(
+        "if [ -f {path} ]; then
+  old=$(cat {path})
+  if [ -n \"$old\" ] && [ \"$old\" != {shared} ]{skip} && docker network inspect \"$old\" >/dev/null 2>&1; then
+    docker network disconnect -f \"$old\" dokploy-traefik >/dev/null 2>&1 || true
+    docker network rm \"$old\" >/dev/null || echo 'The network is still in use and was kept.'
+  fi
+fi
+",
+        shared = quote(SHARED),
     )
 }
 
@@ -1126,6 +1159,8 @@ fn env_value(value: &str) -> String {
             });
         match c {
             '\\' | '"' => out.extend(['\\', c]),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
             '$' if !reference => out.push_str("\\$"),
             _ => out.push(c),
         }
@@ -1152,7 +1187,14 @@ pub fn deploy_command(s: &Service) -> AppResult<String> {
 }
 
 fn compose_command(s: &Service) -> AppResult<String> {
-    let file = file(s)?;
+    compose_command_for(s, &file(s)?)
+}
+
+fn compose_command_for(s: &Service, file: &str) -> AppResult<String> {
+    compose_command_raw(s, file, &quote(file))
+}
+
+fn compose_command_raw(s: &Service, file: &str, file_arg: &str) -> AppResult<String> {
     let folder = file.rsplit_once('/').map_or(".", |(f, _)| f);
     let mut command = format!("docker compose -p {}", quote(s.app_name()?));
     if !s.mounts.is_empty() {
@@ -1164,7 +1206,7 @@ fn compose_command(s: &Service) -> AppResult<String> {
     if s.flag("createEnvFile") {
         command += &format!(" --env-file {}", quote(&format!("{folder}/.env")));
     }
-    Ok(format!("{command} -f {} $override", quote(&file)))
+    Ok(format!("{command} -f {file_arg} $override"))
 }
 
 /// Collects the files that are merged into the user's own, each behind the option `flag`.
@@ -1184,15 +1226,21 @@ fn origin(s: &Service) -> Map<String, Value> {
 fn labels_script(s: &Service, list: &str) -> String {
     let labels = Value::Object(origin(s)).to_string();
     let labels = labels.trim_end_matches('}');
+    let entry = if is_stack(s) {
+        r#"%s"%s":{"deploy":{"labels":%s,"dokploy.service":"%s"}}}"#
+    } else {
+        r#"%s"%s":{"labels":%s,"dokploy.service":"%s"}}"#
+    };
     format!(
         "rm -f ../{LABELS}
 if names=$({list} config --services 2>/dev/null) && [ -n \"$names\" ]; then
   sep=
   {{ printf '{{\"services\":{{'
-  for n in $names; do printf '%s\"%s\":{{\"labels\":%s,\"dokploy.service\":\"%s\"}}}}' \"$sep\" \"$n\" {} \"$n\"; sep=,; done
+  for n in $names; do printf {} \"$sep\" \"$n\" {} \"$n\"; sep=,; done
   printf '}}}}'; }} > ../{LABELS}
 fi
 ",
+        quote(entry),
         quote(labels)
     )
 }
@@ -1218,7 +1266,8 @@ fn fetch_script(s: &Service, source: Option<(&Source, &str)>) -> AppResult<Strin
     }
     script += &s.write_files()?;
     script += &format!(
-        "cd {q}\n[ -f {0} ] || {{ echo 'The Compose file was not found.' >&2; exit 1; }}\n",
+        "rm -f {0}\ncd {q}\n[ -f {1} ] || {{ echo 'The Compose file was not found.' >&2; exit 1; }}\n",
+        quote(&format!("{dir}/{SOURCE}")),
         quote(&file)
     );
     Ok(script)
@@ -1228,22 +1277,41 @@ fn fetch_script(s: &Service, source: Option<(&Source, &str)>) -> AppResult<Strin
 fn up_script(s: &Service, domains: &[Value], changed: Option<&str>) -> AppResult<String> {
     let (dir, file) = (s.dir()?, file(s)?);
     let code = format!("{dir}/code");
+    let rendered = rendered_file(&file);
+    let source_backup = format!("{dir}/{SOURCE}");
+    let command = match s.text("command") {
+        "" => None,
+        c => Some(command_line(c).map_err(AppError::BadRequest)?),
+    };
     let mut script = format!("set -e\ncd {}\n", quote(&code));
-    if let Some(content) = changed {
-        script += &write_file(&code, &file, content);
-    }
+    // Keep the fetched file intact so `/result` never re-transforms an already mutated file.
+    let active_file = match (changed, &command) {
+        (Some(content), None) => {
+            script += &format!("rm -f {}\n", quote(&source_backup));
+            script += &write_file(&code, &rendered, content);
+            rendered.as_str()
+        }
+        (Some(content), Some(_)) => {
+            script += &format!(
+                "rm -f {}\ncp -f {} {}\n",
+                quote(&rendered),
+                quote(&file),
+                quote(&source_backup)
+            );
+            script += &write_file(&code, &file, content);
+            file.as_str()
+        }
+        (None, _) => {
+            script += &format!("rm -f {} {}\n", quote(&rendered), quote(&source_backup));
+            file.as_str()
+        }
+    };
     let env = env_lines(s)?;
     if s.flag("createEnvFile") {
         let folder = file.rsplit_once('/').map_or("", |(f, _)| f);
         let lines: Vec<String> = env
             .iter()
-            .map(|(k, v)| {
-                if is_stack(s) {
-                    format!("{k}={v}")
-                } else {
-                    format!("{k}={}", env_value(v))
-                }
-            })
+            .map(|(k, v)| format!("{k}={}", env_value(v)))
             .collect();
         let path = if folder.is_empty() {
             ".env".into()
@@ -1265,61 +1333,73 @@ fn up_script(s: &Service, domains: &[Value], changed: Option<&str>) -> AppResult
     if let Some(network) = &network {
         script += &network_script(s, network);
     }
-    let command = match s.text("command") {
-        "" => None,
-        c => Some(command_line(c).map_err(AppError::BadRequest)?),
-    };
     if is_stack(s) {
-        for (key, value) in s.resolve(&s.env)? {
-            if !is_env_name(&key) {
+        for (key, value) in &env {
+            if !is_env_name(key) {
                 return bad(format!(
                     "{key} is not a valid variable name for a Swarm stack."
                 ));
             }
-            script += &format!("export {key}={}\n", quote(&value));
+            script += &format!("export {key}={}\n", quote(value));
         }
         script += &match changed {
             Some(_) => format!("rm -f ../{LABELS}\n"),
-            None => labels_script(s, &format!("docker compose -f {}", quote(&file))),
+            None => labels_script(s, &format!("docker compose -f {}", quote(active_file))),
         };
         script += &find_override("-c");
         script += &match command {
             Some(command) => format!("{command}\n"),
             None => format!(
                 "docker stack deploy --detach=true --prune --with-registry-auth -c {} $override {app}\n",
-                quote(&file)
+                quote(active_file)
             ),
         };
-        return Ok(script + &wait_for_stack(&app));
-    }
-    let compose = compose_command(s)?;
-    script += &match changed {
-        Some(_) => format!("rm -f ../{LABELS}\n"),
-        None => labels_script(s, compose.trim_end_matches(" $override")),
-    };
-    script += &find_override("-f");
-    // Without this check a misspelt name would surface as "neither an image nor a build context".
-    for d in domains.iter().filter(|_| changed.is_none()) {
-        let name = d["serviceName"].as_str().unwrap_or("");
-        script += &format!(
-            "{} config --services | grep -qxF {} || {{ echo {} >&2; exit 1; }}\n",
-            compose.trim_end_matches(" $override"),
-            quote(name),
-            quote(&format!(
-                "The Compose file has no service named {name}, which a domain points to."
-            ))
-        );
-    }
-    let pull = if s.flag("pullImages") {
-        " --pull always"
+        script += &wait_for_stack(&app);
     } else {
-        ""
-    };
-    let up = command.unwrap_or_else(|| format!("{compose} up -d --build --remove-orphans{pull}"));
-    script += &format!("{up}\ndocker compose -p {app} ps -a\n");
-    if network.is_none() {
-        // Left over from a time when the service was isolated.
-        script += &remove_network(s.app_name()?);
+        let compose = compose_command_for(s, active_file)?;
+        script += &match changed {
+            Some(_) => format!("rm -f ../{LABELS}\n"),
+            None => labels_script(s, compose.trim_end_matches(" $override")),
+        };
+        script += &find_override("-f");
+        // Without this check a misspelt name would surface as "neither an image nor a build context".
+        for d in domains.iter().filter(|_| changed.is_none()) {
+            let name = d["serviceName"].as_str().unwrap_or("");
+            script += &format!(
+                "{} config --services | grep -qxF {} || {{ echo {} >&2; exit 1; }}\n",
+                compose.trim_end_matches(" $override"),
+                quote(name),
+                quote(&format!(
+                    "The Compose file has no service named {name}, which a domain points to."
+                ))
+            );
+        }
+        let pull = if s.flag("pullImages") {
+            " --pull always"
+        } else {
+            ""
+        };
+        let up =
+            command.unwrap_or_else(|| format!("{compose} up -d --build --remove-orphans{pull}"));
+        script += &format!("{up}\ndocker compose -p {app} ps -a\n");
+    }
+    if let Some(current) = &network {
+        script += &remove_recorded_network(&dir, Some(current));
+        script += &write_file(&dir, NETWORK, current);
+    } else {
+        script += &remove_recorded_network(&dir, None);
+        script += &format!("rm -f {}\n", quote(&format!("{dir}/{NETWORK}")));
+        let app_name = s.app_name()?;
+        script += &remove_network(app_name);
+        let suffix = s.text("suffix");
+        if !s.flag("randomize")
+            && !suffix.is_empty()
+            && suffix != app_name
+            && suffix != SHARED
+            && is_docker_name(suffix)
+        {
+            script += &remove_network(suffix);
+        }
     }
     Ok(script)
 }
@@ -1502,11 +1582,15 @@ pub async fn start(
     if is_stack(&s) {
         return bad("A Swarm stack is removed when it is stopped. Use Deploy to start it again.");
     }
+    let file = file(&s)?;
+    let rendered = rendered_file(&file);
     let script = format!(
-        "set -e\ncd {} 2>/dev/null || {{ echo 'Deploy this service first.' >&2; exit 1; }}\n{}{} up -d",
+        "set -e\ncd {} 2>/dev/null || {{ echo 'Deploy this service first.' >&2; exit 1; }}\ncompose_file={}\n[ -f \"$compose_file\" ] || compose_file={}\n{}{} up -d",
         quote(&format!("{}/code", s.dir()?)),
+        quote(&rendered),
+        quote(&file),
         find_override("-f"),
-        compose_command(&s)?
+        compose_command_raw(&s, &file, "\"$compose_file\"")?
     );
     run(app, actor, s, "Start", script, "done").await
 }
@@ -1598,7 +1682,10 @@ pub fn remove_script(s: &Service, volumes: bool) -> AppResult<String> {
             "volumes=$(docker volume ls -q --filter {filter}); [ -z \"$volumes\" ] || docker volume rm $volumes\n"
         );
     }
-    if let Some(network) = own_network(s)? {
+    let dir = s.dir()?;
+    let current = own_network(s)?;
+    script += &remove_recorded_network(&dir, current.as_deref());
+    if let Some(network) = current {
         script += &remove_network(&network);
     }
     Ok(script)
@@ -1716,6 +1803,7 @@ mod tests {
         assert_eq!(env_value(r#"a$b"c\"#), r#""a\$b\"c\\""#);
         assert_eq!(env_value("${HOST}/x$"), r#""${HOST}/x\$""#);
         assert_eq!(env_value("${1}"), r#""\${1}""#);
+        assert_eq!(env_value("a\nb\rc"), r#""a\nb\rc""#);
     }
 
     #[test]
@@ -1745,7 +1833,12 @@ mod tests {
 
     #[test]
     fn scripts_are_valid_shell() {
-        for (kind, isolated) in [("docker-compose", false), ("stack", false), ("stack", true)] {
+        for (kind, isolated) in [
+            ("docker-compose", false),
+            ("docker-compose", true),
+            ("stack", false),
+            ("stack", true),
+        ] {
             let mut s = compose(kind);
             s.row["isolatedDeployment"] = isolated.into();
             let text = fetch_script(&s, None).unwrap()
@@ -1756,5 +1849,35 @@ mod tests {
                 .unwrap();
             assert!(ok.success(), "{text}");
         }
+    }
+
+    #[test]
+    fn rendered_file_preserves_original_and_stack_exports_env_and_deploy_labels() {
+        let mut s = compose("docker-compose");
+        s.row["isolatedDeployment"] = true.into();
+        s.row["suffix"] = "custom-net".into();
+        let text = up_script(&s, &[domain()], Some("{}")).unwrap();
+        assert!(text.contains(".opendeploy.compose.yml"), "{text}");
+        assert!(text.contains("-f '.opendeploy.compose.yml'"), "{text}");
+        assert!(
+            !text.contains("> '/etc/dokploy/compose/x-1/code/docker-compose.yml'"),
+            "{text}"
+        );
+
+        let mut stack = compose("stack");
+        stack.row["randomize"] = true.into();
+        stack.row["suffix"] = "sfx".into();
+        stack.env = "MULTI=\"a\\nb\"\nPASS='x$y'".into();
+        let text = up_script(&stack, &[domain()], None).unwrap();
+        assert!(text.contains("export APP_NAME='x-1'"), "{text}");
+        assert!(text.contains("export COMPOSE_PROJECT_NAME='x-1'"), "{text}");
+        assert!(text.contains("export COMPOSE_PREFIX='sfx'"), "{text}");
+        assert!(text.contains(r#"MULTI="a\nb""#), "{text}");
+        assert!(text.contains(r#"{"deploy":{"labels":"#), "{text}");
+
+        let mut off = compose("docker-compose");
+        off.row["suffix"] = "custom-net".into();
+        let text = up_script(&off, &[], None).unwrap();
+        assert!(text.contains("docker network rm 'custom-net'"), "{text}");
     }
 }

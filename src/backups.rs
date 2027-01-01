@@ -150,21 +150,44 @@ impl Source {
 
     /// Shell lines that define `$c` and the variables, then the start of a `docker exec` command.
     fn connect(&self, database: &str) -> AppResult<String> {
-        if !is_database(database) {
-            return bad("The database name is not valid.");
-        }
-        let mut script = self.container.clone();
-        for (name, value) in [
-            ("DB_NAME", database),
-            ("DB_USER", &self.user),
-            ("MYSQL_PWD", &self.password),
-            ("DB_PASS_YAML", &json!(self.password).to_string()),
-        ] {
-            script += &format!("export {name}={}\n", quote(value));
-        }
-        Ok(script
-            + "in_container() { docker exec -i -e DB_NAME -e DB_USER -e MYSQL_PWD -e DB_PASS_YAML \"$c\" sh -c \"$1\"; }\n")
+        connect_script(
+            &self.container,
+            self.engine,
+            &self.user,
+            &self.password,
+            database,
+        )
     }
+}
+
+fn connect_script(
+    container: &str,
+    engine: Engine,
+    user: &str,
+    password: &str,
+    database: &str,
+) -> AppResult<String> {
+    if !is_database(database) {
+        return bad("The database name is not valid.");
+    }
+    let mut script = container.to_string();
+    let mut vars: Vec<(&str, String)> = vec![
+        ("DB_NAME", database.into()),
+        ("DB_USER", user.into()),
+        ("MYSQL_PWD", password.into()),
+        ("DB_PASS_YAML", json!(password).to_string()),
+    ];
+    if engine == Engine::Postgres && !password.is_empty() {
+        vars.push(("PGPASSWORD", password.into()));
+    }
+    let mut flags = String::new();
+    for (name, value) in &vars {
+        script += &format!("export {name}={}\n", quote(value));
+        flags += &format!(" -e {name}");
+    }
+    Ok(format!(
+        "{script}in_container() {{ docker exec -i{flags} \"$c\" sh -c \"$1\"; }}\n"
+    ))
 }
 
 fn is_database(name: &str) -> bool {
@@ -539,7 +562,8 @@ fn compose_login(i: &BackupInput, parsed: Engine, engine: &str) -> AppResult<Val
         return bad("Enter the database user.");
     }
     let login = match parsed {
-        Engine::Postgres => json!({"databaseUser": user}),
+        Engine::Postgres if i.password.is_empty() => json!({"databaseUser": user}),
+        Engine::Postgres => json!({"databaseUser": user, "databasePassword": i.password}),
         Engine::Mysql => json!({"databaseRootPassword": i.password}),
         _ => json!({"databaseUser": user, "databasePassword": i.password}),
     };
@@ -725,14 +749,22 @@ pub fn restore_form(
 /// The key to restore: one typed in full, or one picked from the service's folder.
 pub fn chosen_file(folder: &str, file: &str, other: &str) -> AppResult<String> {
     let key = match other.trim().trim_start_matches('/') {
-        "" if file.is_empty() => return bad("Choose a backup file."),
-        "" => format!("{folder}/{file}"),
+        "" if file.trim().is_empty() => return bad("Choose a backup file."),
+        "" => format!("{folder}/{}", file.trim().trim_start_matches('/')),
         other => other.to_string(),
     };
-    if !is_key(&key) {
+    if !is_key(&key) || key.contains('\\') || key.split('/').any(|p| p == ".") {
         return bad("The file path is not valid.");
     }
     Ok(key)
+}
+
+fn check_own_key(is_admin: bool, folder: &str, key: &str) -> AppResult<()> {
+    // The bucket may hold the backups of other services, which not every member may read.
+    if !is_admin && !key.starts_with(&format!("{folder}/")) {
+        return bad("This backup file does not belong to this service.");
+    }
+    Ok(())
 }
 
 type Files = Vec<(String, String, String)>;
@@ -787,6 +819,7 @@ pub async fn restore(
 ) -> AppResult<Redirect> {
     let (_, source, storage) = open(&app, &actor, &id).await?;
     let key = chosen_file(&source.folder, &i.file, &i.other)?;
+    check_own_key(actor.is_admin(), &source.folder, &key)?;
     let script = restore_script(&source, &storage, &key, i.database.trim())?;
     Ok(Redirect::to(
         &start(&app, &actor, &id, source, "Restore", script).await?,
@@ -855,10 +888,7 @@ pub async fn restore_file(
     let source = Source::new(row, service, table)?;
     let storage = storage::load(app, actor, destination).await?;
     let key = chosen_file(&source.folder, "", file)?;
-    // The bucket may hold the backups of other services, which not every member may read.
-    if !actor.is_admin() && !key.starts_with(&format!("{}/", source.folder)) {
-        return bad("This backup file does not belong to this service.");
-    }
+    check_own_key(actor.is_admin(), &source.folder, &key)?;
     let script = restore_script(&source, &storage, &key, database.trim())?;
     let (_, target) = servers::open(app, actor, source.service.server_id()).await?;
     let lock = swarm::lock(app, &format!("backup:{}", source.service.id))?;
@@ -928,6 +958,35 @@ mod tests {
         assert_eq!(chosen_file("db", "a/b.gz", "").unwrap(), "db/a/b.gz");
         assert_eq!(chosen_file("db", "x", "/other/b.gz").unwrap(), "other/b.gz");
         assert!(chosen_file("db", "../x", "").is_err());
+        assert!(chosen_file("db", "", "/db/../other/b.gz").is_err());
+        assert!(chosen_file("db", "", "db/./b.gz").is_err());
+        assert!(chosen_file("db", "", "db\\..\\other/b.gz").is_err());
         assert!(chosen_file("db", "", " ").is_err());
+    }
+
+    #[test]
+    fn non_admin_restore_keys_stay_in_own_folder() {
+        let own = chosen_file("db-1", "", "/db-1/daily/a.sql.gz").unwrap();
+        assert!(check_own_key(false, "db-1", &own).is_ok());
+
+        let other = chosen_file("db-1", "", "/db-2/a.sql.gz").unwrap();
+        assert!(check_own_key(false, "db-1", &other).is_err());
+        assert!(check_own_key(true, "db-1", &other).is_ok());
+
+        let sibling = chosen_file("db-1", "", "db-10/a.sql.gz").unwrap();
+        assert!(check_own_key(false, "db-1", &sibling).is_err());
+    }
+
+    #[test]
+    fn connect_exports_pgpassword_for_postgres() {
+        let pg = connect_script("c=cid\n", Engine::Postgres, "pg", "p'a$s", "app").unwrap();
+        assert!(pg.contains("export PGPASSWORD='p'\\''a$s'\n"));
+        assert!(pg.contains(" -e PGPASSWORD"));
+
+        let empty = connect_script("c=cid\n", Engine::Postgres, "pg", "", "app").unwrap();
+        assert!(!empty.contains("PGPASSWORD"));
+
+        let mysql = connect_script("c=cid\n", Engine::Mysql, "root", "pw", "app").unwrap();
+        assert!(!mysql.contains("PGPASSWORD"));
     }
 }

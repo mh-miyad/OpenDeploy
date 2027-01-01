@@ -289,6 +289,60 @@ fn check(payload: &Value) -> AppResult<()> {
     Ok(())
 }
 
+fn format_warning(raw: &str) -> String {
+    let mut clauses = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    for (idx, ch) in raw.char_indices() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            ';' if !in_quotes => {
+                let part = raw[start..idx].trim();
+                if !part.is_empty() {
+                    clauses.push(part);
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = raw[start..].trim();
+    if !tail.is_empty() {
+        clauses.push(tail);
+    }
+    let mut out = String::new();
+    for clause in clauses {
+        if !out.is_empty() {
+            if !out.ends_with(['.', '!', '?']) {
+                out.push('.');
+            }
+            out.push(' ');
+            let mut chars = clause.chars();
+            if let Some(first) = chars.next() {
+                for upper in first.to_uppercase() {
+                    out.push(upper);
+                }
+                out.push_str(chars.as_str());
+            }
+        } else {
+            out.push_str(clause);
+        }
+    }
+    out
+}
+
+fn format_warnings(raw: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut formatted = Vec::new();
+    for item in raw {
+        let note = format_warning(&item);
+        if !note.is_empty() && seen.insert(note.clone()) {
+            formatted.push(note);
+        }
+    }
+    formatted
+}
+
 fn preview(exported_at: &str, payload: &Value) -> Value {
     let environments: Vec<Value> = list(&payload["environments"])
         .iter()
@@ -301,9 +355,14 @@ fn preview(exported_at: &str, payload: &Value) -> Value {
             json!({"name": e["name"], "services": services})
         })
         .collect();
+    let warnings = format_warnings(
+        list(&payload["warnings"])
+            .iter()
+            .filter_map(|w| w.as_str().map(str::to_string)),
+    );
     json!({
         "projectName": payload["project"]["name"], "exportedAt": exported_at,
-        "environments": environments, "warnings": payload["warnings"],
+        "environments": environments, "warnings": warnings,
     })
 }
 
@@ -358,7 +417,7 @@ async fn export(app: &App, actor: &Actor, i: &Input, passphrase: String) -> AppR
     let name = text(&project, "name").to_string();
     let mut warnings = vec![
         "Backups, scheduled tasks, volume backups, deployments and the data in volumes and databases are not transferred.".to_string(),
-        "Servers, registries, destinations, git providers, SSH keys, networks and certificates are not transferred; services are created without them.".to_string(),
+        "Servers, registries, destinations, git providers, SSH keys, networks and certificates are not transferred. Services are created without them.".to_string(),
     ];
     let (mut environments, mut services) = (Vec::new(), Vec::new());
     for environment in rows(app, "environment", "projectId", &id).await? {
@@ -429,27 +488,27 @@ fn left_behind(kind: &str, row: &Value) -> Vec<String> {
         "azureDevopsId",
     ]) {
         warnings.push(format!(
-            "\"{name}\" uses a connected git provider; reconnect it after importing."
+            "\"{name}\" uses a connected git provider. Reconnect it after importing."
         ));
     }
     if kind == "application" && row["sourceType"] == "drop" {
         warnings.push(format!(
-            "\"{name}\" was deployed from an uploaded file, which is not included; upload it again."
+            "\"{name}\" was deployed from an uploaded file, which is not included. Upload it again."
         ));
     }
     if set(&["registryId", "buildRegistryId", "rollbackRegistryId"]) {
         warnings.push(format!(
-            "\"{name}\" uses a registry; select it again after importing."
+            "\"{name}\" uses a registry. Select it again after importing."
         ));
     }
     if set(&["customGitSSHKeyId"]) {
         warnings.push(format!(
-            "\"{name}\" uses an SSH key; select it again after importing."
+            "\"{name}\" uses an SSH key. Select it again after importing."
         ));
     }
     if !list(&row["networkIds"]).is_empty() {
         warnings.push(format!(
-            "\"{name}\" was attached to networks; attach them again."
+            "\"{name}\" was attached to networks. Attach them again."
         ));
     }
     warnings
@@ -710,7 +769,7 @@ async fn import(
             true => {
                 let new = new_app_name(name);
                 warnings.push(format!(
-                    "App name {name} already exists on this instance; \"{}\" was imported as {new}, so its backups are stored under a new folder.",
+                    "App name {name} already exists on this instance. \"{}\" was imported as {new}, so its backups are stored under a new folder.",
                     text(service, "name")
                 ));
                 new
@@ -846,7 +905,7 @@ async fn import(
         rewrite(service);
         if kind != "compose" && service["previewForwardAuthEnabled"] == true {
             warnings.push(format!(
-                "Preview deployments of \"{label}\" used forward auth; they were imported disabled. Set up forward auth on this server before enabling them."
+                "Preview deployments of \"{label}\" used forward auth and were imported disabled. Set up forward auth on this server before enabling them."
             ));
             service["previewForwardAuthEnabled"] = false.into();
             service["isPreviewDeploymentsActive"] = false.into();
@@ -861,7 +920,7 @@ async fn import(
                 }
                 if !ports.insert(port) {
                     warnings.push(format!(
-                        "Port {port} is already published on the target server; it was removed from \"{label}\"."
+                        "Port {port} is already published on the target server, so it was removed from \"{label}\"."
                     ));
                     service[field] = Value::Null;
                 }
@@ -922,18 +981,18 @@ async fn import(
                         let off = row["enabled"] == false;
                         if conflict && !off {
                             warnings.push(format!(
-                                "Domain {host} is already used on this instance; it was imported disabled on \"{label}\"."
+                                "Domain {host} is already used on this instance, so it was imported disabled on \"{label}\"."
                             ));
                         }
                         let forward_auth = row["forwardAuthEnabled"] == true;
                         if forward_auth && !off {
                             warnings.push(format!(
-                                "Domain {host} on \"{label}\" used forward auth; it was imported disabled. Set up forward auth on this server before enabling it."
+                                "Domain {host} on \"{label}\" used forward auth and was imported disabled. Set up forward auth on this server before enabling it."
                             ));
                         }
                         if for_source_ip(&host) {
                             warnings.push(format!(
-                                "Domain {host} on \"{label}\" was generated for the source server's IP; generate a new one."
+                                "Domain {host} on \"{label}\" was generated for the source server's IP. Generate a new one."
                             ));
                         }
                         own.push(("host", host.into()));
@@ -951,7 +1010,7 @@ async fn import(
                         if row["type"] == "volume" && !text(&row, "volumeName").contains(&app_name)
                         {
                             warnings.push(format!(
-                                "Volume \"{}\" on \"{label}\" keeps its name; if a volume with that name already exists on the target server, it will be shared.",
+                                "Volume \"{}\" on \"{label}\" keeps its name. If a volume with that name already exists on the target server, it will be shared.",
                                 text(&row, "volumeName")
                             ));
                         }
@@ -964,7 +1023,7 @@ async fn import(
                         }
                         if !ports.insert(port) {
                             warnings.push(format!(
-                                "Port {port} is already published on the target server; it was not added to \"{label}\"."
+                                "Port {port} is already published on the target server, so it was not added to \"{label}\"."
                             ));
                             continue;
                         }
@@ -995,11 +1054,11 @@ async fn import(
             };
             if let Err(e) = written.await {
                 tracing::warn!("routes of imported application {id}: {e:?}");
-                warnings.push("Could not write the Traefik configuration; save a domain of the service to write it again.".into());
+                warnings.push("Could not write the Traefik configuration. Save a domain of the service to write it again.".into());
             }
         }
     }
-    Ok(json!({"projectId": project, "projectName": name, "warnings": warnings}))
+    Ok(json!({"projectId": project, "projectName": name, "warnings": format_warnings(warnings)}))
 }
 
 /// A sslip.io or traefik.me name that carries the address of a server.
@@ -1078,5 +1137,37 @@ mod tests {
             "my-project-2026-01-02.dokploy"
         );
         assert!(for_source_ip("app-10-0-0-1.sslip.io") && !for_source_ip("app.example.com"));
+    }
+
+    #[test]
+    fn warnings_are_formatted_as_clean_notes() {
+        let cleaned = format_warnings([
+            "\"web\" uses a registry; select it again after importing.".into(),
+            "\"a; b\" uses an SSH key; select it again after importing.".into(),
+            "\"web\" uses a registry; select it again after importing.".into(),
+            "First note.; Second note.".into(),
+            "   ".into(),
+        ]);
+        assert_eq!(
+            cleaned,
+            vec![
+                "\"web\" uses a registry. Select it again after importing.",
+                "\"a; b\" uses an SSH key. Select it again after importing.",
+                "First note. Second note.",
+            ]
+        );
+        let shown = preview(
+            "2026-01-02T00:00:00Z",
+            &json!({
+                "project": {"name": "P"},
+                "environments": [],
+                "services": [],
+                "warnings": ["Servers are not transferred; services are created without them."],
+            }),
+        );
+        assert_eq!(
+            shown["warnings"],
+            json!(["Servers are not transferred. Services are created without them."])
+        );
     }
 }

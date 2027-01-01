@@ -58,7 +58,32 @@ pub const OPERATIONS: &[Operation] = &[
         "id! type! filePath!",
         "Remove a file with every deployment",
     ),
+    post(
+        "patch.cleanPatchRepos",
+        "",
+        "serverId",
+        "Remove cached patch repositories on a server",
+    ),
 ];
+
+const PATCH_REPOS_DIR: &str = "/etc/dokploy/patch-repos";
+
+async fn clean_patch_repos(app: &App, actor: &Actor, server: &str) -> AppResult<Value> {
+    if !actor.is_admin() {
+        return Err(AppError::Forbidden(
+            "Only owners and admins can clean patch caches.",
+        ));
+    }
+    let (_, target) = servers::open(app, actor, server).await?;
+    target
+        .root(&format!(
+            "if [ -d {dir} ]; then find {dir} -mindepth 1 -maxdepth 1 -exec rm -rf -- {{}} +; fi",
+            dir = quote(PATCH_REPOS_DIR)
+        ))
+        .await?
+        .ok()?;
+    Ok(done())
+}
 
 fn table(kind: &str) -> AppResult<&'static str> {
     match kind {
@@ -117,6 +142,9 @@ async fn switch(app: &App, id: &str, on: bool) -> AppResult<Value> {
 }
 
 pub async fn run(app: App, actor: Actor, action: &str, id: String, i: Input) -> AppResult<Value> {
+    if action == "cleanPatchRepos" {
+        return clean_patch_repos(&app, &actor, &i.server()).await;
+    }
     let by_patch = matches!(action, "one" | "update" | "toggleEnabled" | "delete");
     let (old, table, service) = match action {
         "create" => match (i.text("applicationId"), i.text("composeId")) {

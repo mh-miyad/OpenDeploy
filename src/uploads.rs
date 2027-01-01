@@ -80,13 +80,18 @@ pub async fn collect(form: &mut Multipart, file_field: &str) -> AppResult<Receiv
         file_name: String::new(),
         file: None,
     };
+    let mut count = 0usize;
     while let Some(mut field) = form.next_field().await.map_err(lost)? {
+        count += 1;
+        if count > MAX_FIELDS {
+            return bad("The form has too many fields.");
+        }
         let name = field.name().unwrap_or("").to_string();
         if name != file_field {
             let mut text = Vec::new();
             while let Some(piece) = field.chunk().await.map_err(lost)? {
                 text.extend_from_slice(&piece);
-                if text.len() > MAX_TEXT || received.fields.len() > MAX_FIELDS {
+                if text.len() > MAX_TEXT {
                     return bad("A field of the form is too long.");
                 }
             }

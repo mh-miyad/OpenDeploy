@@ -13,6 +13,7 @@ const PAGES: &[&str] = &[
     "/",
     "/accept-invitation",
     "/accept-invitation/",
+    "/dashboard",
     "/dashboard/",
     "/docker",
     "/files",
@@ -65,6 +66,7 @@ pub fn page(uri: &Uri) -> Response {
     let to = match uri.path() {
         "/login" => "/",
         "/setup" => "/register",
+        "/dashboard" => "/home",
         // Pages of the first interface, which the new one finds under their address in Dokploy.
         "/docker" => "/dashboard/docker",
         "/monitoring" => "/dashboard/monitoring",
@@ -146,6 +148,7 @@ mod tests {
     fn browsers_get_the_interface() {
         for path in [
             "/",
+            "/dashboard",
             "/projects",
             "/project/abc?environmentId=x",
             "/settings/profile",
@@ -170,5 +173,6 @@ mod tests {
         };
         assert_eq!(to("/setup?token=abc"), "/register?token=abc");
         assert_eq!(to("/login"), "/");
+        assert_eq!(to("/dashboard"), "/home");
     }
 }

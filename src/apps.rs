@@ -457,6 +457,11 @@ pub async fn save_images(
     Path(id): Path<String>,
     Form(i): Form<ImagesInput>,
 ) -> AppResult<Redirect> {
+    if !actor.is_admin() {
+        return Err(AppError::Forbidden(
+            "Only organization owners and admins can change build servers and registries.",
+        ));
+    }
     let known = registries::options(&app, &actor).await?;
     for chosen in [&i.registry, &i.archive] {
         if !chosen.is_empty() && !known.iter().any(|(id, _)| id == chosen) {
@@ -1418,7 +1423,8 @@ pub async fn delete(
     let mut locks = Vec::new();
     for p in previews::of_application(&app.pool, &s.id).await? {
         locks.push(swarm::lock(&app, &p.id)?);
-        removals.push(Removal::new(&app, &actor, &s, &p.app_name, "").await?);
+        let preview_volumes = previews::remove_volumes_script(&s, &p);
+        removals.push(Removal::new(&app, &actor, &s, &p.app_name, &preview_volumes).await?);
     }
     let lock = swarm::lock(&app, &s.id)?;
     let pool = app.pool.clone();

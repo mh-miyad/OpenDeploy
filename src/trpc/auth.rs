@@ -258,7 +258,19 @@ async fn signed_in(
         }
         "organization/remove-member" => {
             actor.check(false, "/members/{id}/delete", "")?;
-            let _ = members::remove(state, actor, Path(text("memberIdOrEmail"))).await?;
+            let target = text("memberIdOrEmail");
+            let target = target.trim();
+            let member_id: String = sqlx::query_scalar(
+                r#"select m.id from member m join "user" u on u.id = m.user_id
+                   where m.organization_id = $1 and (m.id = $2 or lower(u.email) = lower($2))
+                   order by (m.id = $2) desc limit 1"#,
+            )
+            .bind(&actor.org_id)
+            .bind(target)
+            .fetch_optional(&app.pool)
+            .await?
+            .ok_or(AppError::NotFound)?;
+            let _ = members::remove(state, actor, Path(member_id)).await?;
         }
         _ => return Err(AppError::NotFound),
     }

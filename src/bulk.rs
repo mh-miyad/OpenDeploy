@@ -106,11 +106,17 @@ async fn act(
         true => json!({"volumes": "yes"}),
         false => json!({}),
     };
+    let table = table(kind)?;
     if action == "delete" {
-        actor.check(false, "/applications/{id}/delete", id)?;
+        let route = match table {
+            "application" => "/applications/{id}/delete",
+            "compose" => "/compose/{id}/delete",
+            _ => "/databases/{kind}/{id}/delete",
+        };
+        actor.check(false, route, id)?;
     }
     let path = Path(id.to_string());
-    match (table(kind)?, action) {
+    match (table, action) {
         ("application", "deploy") => apps::deploy(state, actor, path).await,
         ("application", "start") => apps::start_service(state, actor, path).await,
         ("application", "restart") => apps::restart(state, actor, path).await,

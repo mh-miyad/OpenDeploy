@@ -121,7 +121,7 @@ pub async fn act(
     if input.action == "remove"
         && names
             .iter()
-            .any(|n| matches!(*n, "openssh-server" | "sudo"))
+            .any(|n| matches!(*n, "openssh" | "openssh-server" | "sudo"))
     {
         return bad("Removing that package would cut OpenDeploy off from the server.");
     }

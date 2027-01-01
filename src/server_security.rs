@@ -442,6 +442,7 @@ else
   echo "Neither nftables nor iptables is installed, Fail2ban can't block IPs" >&2; exit 1
 fi
 $SUDO mkdir -p /etc/fail2ban/jail.d /etc/fail2ban/fail2ban.d
+$SUDO rm -f /etc/fail2ban/jail.d/opendeploy.conf
 echo '{jail}' | base64 -d | sed -e "s/__SSH_PORT__/${{SSH_PORT:-22}}/" -e "s/__BANACTION_ALLPORTS__/$ALL/" -e "s/__BANACTION__/$BAN/" | $SUDO tee {JAIL_CONFIG} >/dev/null
 echo '{daemon}' | base64 -d | $SUDO tee {DAEMON_CONFIG} >/dev/null
 if [ ! -f /var/log/auth.log ] && [ ! -f /var/log/secure ]; then

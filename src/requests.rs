@@ -15,7 +15,7 @@ use crate::error::{AppError, AppResult, bad};
 use crate::exec::Target;
 use crate::monitor::{Chart, Unit, chart};
 use crate::web_files::{self, MAIN};
-use crate::{App, jobs, runs, servers, ui};
+use crate::{App, runs, servers, traefik, ui};
 
 /// The place that the TypeScript build uses too.
 const LOG: &str = "/etc/dokploy/traefik/dynamic/access.log";
@@ -326,8 +326,16 @@ pub async fn switch(
     }
     let verb = if on { "Turn on" } else { "Turn off" };
     let title = format!("{verb} the request log on {}", view.name);
-    let url =
-        jobs::root_script(&app, &actor, target, title, script, Some(main.into_bytes())).await?;
+    let url = traefik::change(
+        &app,
+        &actor,
+        &id,
+        target,
+        title,
+        script,
+        Some(main.into_bytes()),
+    )
+    .await?;
     Ok(Redirect::to(&url))
 }
 
@@ -350,19 +358,29 @@ pub async fn set_cleanup(
     if let Some(cron) = cron {
         runs::check_cron(cron, "UTC")?;
     }
-    sqlx::query(r#"update "webServerSettings" set "logCleanupCron" = $1"#)
+    let saved = sqlx::query(r#"update "webServerSettings" set "logCleanupCron" = $1"#)
         .bind(cron)
         .execute(&app.pool)
         .await?;
+    if saved.rows_affected() == 0 {
+        sqlx::query(r#"insert into "webServerSettings" (id, "logCleanupCron") values ($1, $2)"#)
+            .bind(crate::util::random(21))
+            .bind(cron)
+            .execute(&app.pool)
+            .await?;
+    }
     Ok(Redirect::to(&format!("/servers/{}/web/requests", view.id)))
 }
 
 /// Shortens the logs of all servers. Traefik keeps the old file open until it gets the signal.
 pub async fn clean_up(app: &App) -> AppResult<()> {
-    let servers: Vec<(String, String)> =
-        sqlx::query_as(r#"select "serverId", "organizationId" from server"#)
-            .fetch_all(&app.pool)
-            .await?;
+    let servers: Vec<(String, String)> = sqlx::query_as(
+        r#"select "serverId", "organizationId" from server
+           where "serverType" = 'deploy'
+             and not exists (select 1 from opendeploy.managed_access a where a.server_id = "serverId" and a.mode = 'monitor')"#,
+    )
+    .fetch_all(&app.pool)
+    .await?;
     let local: Option<String> =
         sqlx::query_scalar("select id from organization order by created_at, id limit 1")
             .fetch_optional(&app.pool)

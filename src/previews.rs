@@ -17,7 +17,7 @@ use crate::error::{AppError, AppResult, bad};
 use crate::git::PullRequests;
 use crate::jobs::Job;
 use crate::swarm::{self, Service};
-use crate::util::{is_host, now_iso, random};
+use crate::util::{is_host, now_iso, quote, random};
 use crate::{App, apps, crypto, domains, jobs, servers, traefik, ui, webhook};
 
 const DEFAULT_WILDCARD: &str = "*.sslip.io";
@@ -177,6 +177,18 @@ fn own_volume(p: &Preview, volume: &str) -> String {
     format!("{}-{volume}", p.app_name)
 }
 
+pub fn remove_volumes_script(s: &Service, p: &Preview) -> String {
+    s.mounts
+        .iter()
+        .filter(|m| m["type"] == "volume")
+        .filter_map(|m| m["volumeName"].as_str().filter(|v| !v.is_empty()))
+        .map(|v| {
+            let v = quote(&own_volume(p, v));
+            format!("if docker volume inspect {v} >/dev/null 2>&1; then docker volume rm {v}; fi\n")
+        })
+        .collect()
+}
+
 pub async fn start_deploy(
     app: &App,
     actor: &Actor,
@@ -283,7 +295,8 @@ async fn comment(app: &App, s: &Service, p: &Preview, state: &str, job: &Job) {
 async fn start_delete(app: &App, actor: &Actor, p: &Preview) -> AppResult<String> {
     let s = swarm::load(app, actor, "application", &p.application).await?;
     let lock = swarm::lock(app, &p.id)?;
-    let removal = apps::Removal::new(app, actor, &s, &p.app_name, "").await?;
+    let volumes = remove_volumes_script(&s, p);
+    let removal = apps::Removal::new(app, actor, &s, &p.app_name, &volumes).await?;
     let (pool, id) = (app.pool.clone(), p.id.clone());
     let title = format!("Delete a preview of {}", s.name());
     jobs::spawn(app, actor, title, |job: Arc<Job>| async move {
@@ -769,5 +782,30 @@ mod tests {
         assert_eq!(host, format!("{name}-10-0-0-5.sslip.io"));
         assert!(names("shop", "*.sslip.io", "").is_err());
         assert!(names("shop", "preview.example.com", "").is_err());
+    }
+
+    #[test]
+    fn preview_volume_removal_targets_only_isolated_volumes() {
+        let mut s = crate::swarm::tests::service(serde_json::json!({"appName": "shop-abc"}));
+        s.mounts = vec![
+            serde_json::json!({"type": "volume", "volumeName": "data", "mountPath": "/data"}),
+            serde_json::json!({"type": "volume", "volumeName": "", "mountPath": "/empty"}),
+            serde_json::json!({"type": "file", "filePath": "a.conf", "mountPath": "/etc/a.conf"}),
+            serde_json::json!({"type": "bind", "hostPath": "/tmp", "mountPath": "/tmp"}),
+        ];
+        let p = Preview {
+            id: "p1".into(),
+            app_name: "preview-shop-xyz123".into(),
+            domain: Value::Null,
+            application: "app1".into(),
+            number: "1".into(),
+            comment: String::new(),
+            branch: "feat".into(),
+        };
+        let script = remove_volumes_script(&s, &p);
+        assert!(script.contains("'preview-shop-xyz123-data'"), "{script}");
+        assert!(!script.contains("a.conf"), "{script}");
+        assert!(!script.contains("/tmp"), "{script}");
+        assert_eq!(script.lines().count(), 1);
     }
 }

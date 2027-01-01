@@ -125,6 +125,7 @@ pub async fn run(
         ("patch", "ensureRepo") => {
             actions::ensure_repository(app, actor, &Input::new(input)).await?
         }
+        ("settings", "reloadServer") => crate::update::reload(app, actor).await?,
         ("sshKey", "create" | "update") => actions::save_key(app, actor, name, input).await?,
         ("files", _) => explorer::writes(app, actor, action, &Input::new(input)).await?,
         ("dokploy", "takeOver") => dokploy::take_over(app, actor).await?,

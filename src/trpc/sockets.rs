@@ -554,6 +554,73 @@ async fn serve(app: App, actor: Actor, mut socket: WebSocket) {
     }
 }
 
+fn database_label(area: &str) -> &'static str {
+    match area {
+        "postgres" => "PostgreSQL",
+        "mysql" => "MySQL",
+        "mariadb" => "MariaDB",
+        "mongo" => "MongoDB",
+        "redis" => "Redis",
+        _ => "libSQL",
+    }
+}
+
+async fn active_database_job(app: &App, actor: &Actor, title: &str) -> AppResult<Option<String>> {
+    let job_id: Option<String> = sqlx::query_scalar(
+        "select id from opendeploy.job
+         where organization_id = $1 and title = $2 and status = 'running'
+         order by created_at desc limit 1",
+    )
+    .bind(&actor.org_id)
+    .bind(title)
+    .fetch_optional(&app.pool)
+    .await?;
+    match job_id {
+        Some(id) if jobs::load(app, actor, &id).await.is_ok() => Ok(Some(id)),
+        _ => Ok(None),
+    }
+}
+
+async fn pull_update(app: &App, actor: &Actor, id: &Value, send: &mpsc::Sender<Value>) {
+    let emit = |result: Value| {
+        let message = json!({"id": id, "result": result});
+        let send = send.clone();
+        async move { send.send(message).await.is_ok() }
+    };
+    let (tx, mut rx) = mpsc::channel::<Value>(16);
+    let forward = async {
+        while let Some(event) = rx.recv().await {
+            if !emit(json!({"type": "data", "data": {"json": event}})).await {
+                break;
+            }
+        }
+        drop(rx);
+    };
+    let (result, ()) = tokio::join!(crate::update::pull(app, actor, tx), forward);
+    match result {
+        Ok(version) => {
+            let _ = emit(json!({
+                "type": "data",
+                "data": {"json": {"type": "done", "version": version}}
+            }))
+            .await;
+            let _ = emit(json!({"type": "stopped"})).await;
+        }
+        Err(e @ (AppError::Forbidden(_) | AppError::LoginRequired)) => {
+            let (_, error) = failure(e, "settings.pullUpdateImage");
+            let _ = send.send(json!({"id": id, "error": error})).await;
+        }
+        Err(e) => {
+            let _ = emit(json!({
+                "type": "data",
+                "data": {"json": {"type": "error", "message": jobs::describe(e)}}
+            }))
+            .await;
+            let _ = emit(json!({"type": "stopped"})).await;
+        }
+    }
+}
+
 async fn subscribe(app: App, actor: Actor, mut request: Value, send: mpsc::Sender<Value>) {
     let id = request["id"].clone();
     let name = request["params"]["path"].as_str().unwrap_or("").to_string();
@@ -564,6 +631,16 @@ async fn subscribe(app: App, actor: Actor, mut request: Value, send: mpsc::Sende
         async move { send.send(message).await.is_ok() }
     };
     say(json!({"type": "started"})).await;
+    if name == "settings.pullUpdateImage" {
+        pull_update(&app, &actor, &id, &send).await;
+        return;
+    }
+    let data = |text: &str| json!({"type": "data", "data": {"json": text}});
+    let finished = if name.contains("restore") {
+        "Restore completed successfully!"
+    } else {
+        "Deployment completed successfully!"
+    };
     let work = async {
         check_sensitive(&app, &actor, &name).await?;
         let input = match writes::subscription(&app, &actor, &name, input).await? {
@@ -574,15 +651,46 @@ async fn subscribe(app: App, actor: Actor, mut request: Value, send: mpsc::Sende
             Some(area) => format!("{area}.deploy"),
             None => name.clone(),
         };
-        // Creating a database already starts it, so the first "Deploy" often arrives while that runs.
+        // Creating a database already starts it, so follow that deployment instead of starting a second one.
         if let Some(area @ ("postgres" | "mysql" | "mariadb" | "mongo" | "redis" | "libsql")) =
             name.strip_suffix(".deploy")
         {
             let service = input.text(&format!("{area}Id"));
             if swarm::is_busy(&app, &service) {
-                say(json!({"type": "data", "data": {"json": "Waiting for the first start to finish..."}})).await;
+                api::allow(&actor, &name, &service, &input)?;
+                let current = swarm::load(&app, &actor, area, &service).await?;
+                let title = format!("Deploy {} {}", database_label(area), current.name());
+                let mut noticed = false;
                 while swarm::is_busy(&app, &service) && !send.is_closed() {
+                    if let Some(job_id) = active_database_job(&app, &actor, &title).await? {
+                        return Ok(json!({"jobId": job_id}));
+                    }
+                    if !noticed {
+                        say(data(
+                            "Waiting for the deployment already in progress to finish...",
+                        ))
+                        .await;
+                        noticed = true;
+                    }
                     tokio::time::sleep(PAUSE).await;
+                }
+                if send.is_closed() {
+                    return Ok(Value::Null);
+                }
+                let after = swarm::load(&app, &actor, area, &service).await?;
+                match after.text("applicationStatus") {
+                    "done" => {
+                        say(data(finished)).await;
+                        return Ok(Value::Null);
+                    }
+                    "error" => {
+                        say(data(
+                            "Error: It did not succeed. Check Activity for the log.",
+                        ))
+                        .await;
+                        return Ok(Value::Null);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -596,12 +704,6 @@ async fn subscribe(app: App, actor: Actor, mut request: Value, send: mpsc::Sende
             let _ = send.send(json!({"id": id, "error": error})).await;
             return;
         }
-    };
-    let data = |text: &str| json!({"type": "data", "data": {"json": text}});
-    let finished = if name.contains("restore") {
-        "Restore completed successfully!"
-    } else {
-        "Deployment completed successfully!"
     };
     let mut from = 0;
     while let Some(job) = &job {

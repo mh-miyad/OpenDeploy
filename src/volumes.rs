@@ -512,6 +512,16 @@ fn is_own_volume(volume: &str, app_name: &str, compose: bool, mounts: &[Value]) 
     mounted || compose && volume.starts_with(&format!("{app_name}_"))
 }
 
+fn check_own_key(is_admin: bool, folder: &str, compose: bool, key: &str) -> AppResult<()> {
+    let allowed = is_admin
+        || key.starts_with(&format!("{folder}/"))
+        || (compose && key.starts_with(&format!("{folder}_")));
+    if !allowed {
+        return bad("This backup file does not belong to this service.");
+    }
+    Ok(())
+}
+
 /// Replaces a volume with any file of a storage, without a saved backup plan.
 pub async fn restore_file(
     app: &App,
@@ -541,10 +551,7 @@ pub async fn restore_file(
         service,
     };
     let key = chosen_file(&plan.folder, "", file)?;
-    let own = [format!("{}/", plan.folder), format!("{}_", plan.folder)];
-    if !actor.is_admin() && !own.iter().any(|folder| key.starts_with(folder)) {
-        return bad("This backup file does not belong to this service.");
-    }
+    check_own_key(actor.is_admin(), &plan.folder, table == "compose", &key)?;
     let script = plan.restore_script(&key)?;
     let (_, target) = servers::open(app, actor, plan.service.server_id()).await?;
     let lock = swarm::lock(app, &plan.service.id)?;
@@ -564,6 +571,7 @@ pub async fn restore(
 ) -> AppResult<Redirect> {
     let plan = load(&app, &actor, &id).await?;
     let key = chosen_file(&plan.folder, &i.file, &i.other)?;
+    check_own_key(actor.is_admin(), &plan.folder, false, &key)?;
     let script = plan.restore_script(&key)?;
     Ok(Redirect::to(
         &start(&app, &actor, &id, plan, "Restore", script).await?,
@@ -585,5 +593,19 @@ mod tests {
         assert!(!is_own_volume("other", "web-abc", false, &mounts));
         assert!(!is_own_volume("shop-abc_db", "shop-abc", false, &[]));
         assert!(!is_own_volume("shop-abcd_db", "shop-abc", true, &[]));
+    }
+
+    #[test]
+    fn non_admin_volume_restore_keys_stay_in_own_folder() {
+        let own = chosen_file("web-abc", "", "/web-abc/data-1.tar").unwrap();
+        assert!(check_own_key(false, "web-abc", false, &own).is_ok());
+
+        let compose_own = chosen_file("shop-abc", "", "shop-abc_db/data-1.tar").unwrap();
+        assert!(check_own_key(false, "shop-abc", true, &compose_own).is_ok());
+        assert!(check_own_key(false, "shop-abc", false, &compose_own).is_err());
+
+        let other = chosen_file("web-abc", "", "/other-svc/data-1.tar").unwrap();
+        assert!(check_own_key(false, "web-abc", false, &other).is_err());
+        assert!(check_own_key(true, "web-abc", false, &other).is_ok());
     }
 }

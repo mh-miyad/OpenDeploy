@@ -656,6 +656,13 @@ pub struct Confirm {
     pub code: String,
 }
 
+#[derive(Deserialize)]
+pub struct Disconnect {
+    pub code: String,
+    #[serde(default)]
+    pub force: Option<String>,
+}
+
 pub async fn rotate(
     State(app): State<App>,
     actor: Actor,
@@ -746,7 +753,7 @@ pub async fn disconnect(
     Path(id): Path<String>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Form(confirm): Form<Confirm>,
+    Form(confirm): Form<Disconnect>,
 ) -> AppResult<Redirect> {
     transport(peer, &headers)?;
     if !actor.is_admin() || !actor.first {
@@ -754,8 +761,24 @@ pub async fn disconnect(
             "Only host administrators may disconnect.",
         ));
     }
-    let (_, target) = servers::reach(&app, &actor, &id).await?;
+    if !managed(&app, &actor, &id).await? {
+        return Err(AppError::NotFound);
+    }
     servers::removable(&app, &actor, &id).await?;
+    let force = confirm.force.as_deref().is_some_and(|v| !v.is_empty());
+    let target = if force {
+        None
+    } else {
+        match servers::reach(&app, &actor, &id).await {
+            Ok((_, target)) => Some(target),
+            Err(AppError::BadRequest(detail)) => {
+                return bad(format!(
+                    "{detail} Use Force disconnect in Settings to remove it from OpenDeploy without connecting over SSH."
+                ));
+            }
+            Err(e) => return Err(e),
+        }
+    };
     two_factor::require_fresh(&app, &actor, &confirm.code).await?;
     let mut tx = app.pool.begin().await?;
     let row = sqlx::query(
@@ -770,11 +793,15 @@ pub async fn disconnect(
     .await?;
     let key_id: String = row.get(0);
     let line: String = row.get(1);
-    if row.get::<Option<String>, _>(2).is_some() {
-        return bad("Complete pending key rotation in Settings before disconnecting.");
-    }
-    if !line.ends_with(&format!(" opendeploy-{key_id}")) {
-        return bad("The dedicated key could not be identified. No changes made.");
+    if !force {
+        if row.get::<Option<String>, _>(2).is_some() {
+            return bad(
+                "Complete pending key rotation in Settings before disconnecting, or use Force disconnect if the server is unreachable.",
+            );
+        }
+        if !line.ends_with(&format!(" opendeploy-{key_id}")) {
+            return bad("The dedicated key could not be identified. No changes made.");
+        }
     }
     sqlx::query(r#"delete from server where "serverId"=$1 and "organizationId"=$2"#)
         .bind(&id)
@@ -786,12 +813,33 @@ pub async fn disconnect(
         .bind(&actor.org_id)
         .execute(&mut *tx)
         .await?;
-    target
-        .user(&format!("sh -c {}", quote(&remove_key(&line))))
-        .await?
-        .ok()?;
+    if let Some(target) = target {
+        let cleanup = target
+            .user(&format!("sh -c {}", quote(&remove_key(&line))))
+            .await
+            .and_then(|o| o.ok());
+        if let Err(error) = cleanup {
+            return Err(match error {
+                AppError::Remote(detail) => AppError::Remote(format!(
+                    "{detail}\n\nIf the server is gone or unreachable, use Force disconnect in Settings to remove it from OpenDeploy without cleaning up the remote key."
+                )),
+                AppError::BadRequest(detail) => AppError::BadRequest(format!(
+                    "{detail} Use Force disconnect in Settings to remove it from OpenDeploy without cleaning up the remote key."
+                )),
+                other => other,
+            });
+        }
+    }
     tx.commit().await?;
-    tracing::info!(server = %id, user = %actor.id, "Dedicated key revoked");
+    if force {
+        tracing::warn!(
+            server = %id,
+            user = %actor.id,
+            "Dedicated key force-disconnected without remote cleanup"
+        );
+    } else {
+        tracing::info!(server = %id, user = %actor.id, "Dedicated key revoked");
+    }
     Ok(Redirect::to("/servers"))
 }
 
@@ -917,7 +965,7 @@ mod tests {
             Path("fixture".into()),
             ConnectInfo("127.0.0.1:8080".parse()?),
             h.clone(),
-            Form(Confirm { code }),
+            Form(Disconnect { code, force: None }),
         )
         .await
         .unwrap();

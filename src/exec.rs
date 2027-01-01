@@ -474,9 +474,15 @@ fn local_pipes(command: &str, feeds: Feeds, events: Events) -> AppResult<()> {
                 let _ = events.send(Event::Exit(code.unwrap_or(255) as u32)).await;
             }
         };
-        tokio::select! {
-            () = read => {}
-            () = feed(input, feeds, |_, _, _| {}) => {}
+        let write = feed(input, feeds, |_, _, _| {});
+        tokio::pin!(read, write);
+        let mut writing = true;
+        loop {
+            tokio::select! {
+                () = &mut read => break,
+                () = &mut write, if writing => writing = false,
+                () = events.closed() => break,
+            }
         }
     });
     Ok(())
@@ -501,38 +507,58 @@ impl Remote {
         channel.exec(false, command).await.map_err(ssh_error)?;
         tokio::spawn(async move {
             let (mut out, input) = channel.split();
-            let read = async {
-                let mut code = 255;
-                while let Some(message) = out.wait().await {
-                    let event = match message {
-                        ChannelMsg::Data { data } => Event::Data(data),
-                        ChannelMsg::ExtendedData { data, .. } => Event::Error(data),
-                        ChannelMsg::ExitStatus { exit_status } => {
-                            code = exit_status;
-                            continue;
+            {
+                let read = async {
+                    let mut code = 255;
+                    while let Some(message) = out.wait().await {
+                        let event = match message {
+                            ChannelMsg::Data { data } => Event::Data(data),
+                            ChannelMsg::ExtendedData { data, .. } => Event::Error(data),
+                            ChannelMsg::ExitStatus { exit_status } => {
+                                code = exit_status;
+                                continue;
+                            }
+                            _ => continue,
+                        };
+                        if events.send(event).await.is_err() {
+                            return;
                         }
-                        _ => continue,
-                    };
-                    if events.send(event).await.is_err() {
-                        return;
+                    }
+                    let _ = events.send(Event::Exit(code)).await;
+                };
+                let write = async {
+                    let mut ended = false;
+                    while let Some(feed) = feeds.recv().await {
+                        match feed {
+                            Feed::Data(data) if !ended => {
+                                if input.data_bytes(data).await.is_err() {
+                                    ended = true;
+                                }
+                            }
+                            Feed::Data(_) => {}
+                            Feed::Resize(cols, rows) => {
+                                let _ = input.window_change(cols.into(), rows.into(), 0, 0).await;
+                            }
+                            Feed::End if !ended => {
+                                ended = true;
+                                let _ = input.eof().await;
+                            }
+                            Feed::End => {}
+                        }
+                    }
+                    if !ended {
+                        let _ = input.eof().await;
+                    }
+                };
+                tokio::pin!(read, write);
+                let mut writing = true;
+                loop {
+                    tokio::select! {
+                        () = &mut read => break,
+                        () = &mut write, if writing => writing = false,
+                        () = events.closed() => break,
                     }
                 }
-                let _ = events.send(Event::Exit(code)).await;
-            };
-            let write = async {
-                while let Some(feed) = feeds.recv().await {
-                    let _ = match feed {
-                        Feed::Data(data) => input.data_bytes(data).await,
-                        Feed::Resize(cols, rows) => {
-                            input.window_change(cols.into(), rows.into(), 0, 0).await
-                        }
-                        Feed::End => input.eof().await,
-                    };
-                }
-            };
-            tokio::select! {
-                () = read => {}
-                () = write => {}
             }
             let _ = input.close().await;
             let _ = session
@@ -701,4 +727,59 @@ fn ssh_error(e: russh::Error) -> AppError {
         Some(cause) => format!("{cause}\n\nSSH answered: {text}"),
         None => format!("The SSH connection failed: {text}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn local_pipes_waits_for_exit_after_input_closes() {
+        let mut session = Target::Local
+            .start("cat; sleep 0.05; echo done", None)
+            .await
+            .unwrap();
+        session
+            .input
+            .send(Feed::Data(Bytes::from_static(b"hello\n")))
+            .await
+            .unwrap();
+        session.input.send(Feed::End).await.unwrap();
+        drop(session.input);
+
+        let mut out = Vec::new();
+        let mut exit = None;
+        while let Some(event) = session.output.recv().await {
+            match event {
+                Event::Data(data) => out.extend_from_slice(&data),
+                Event::Error(_) => {}
+                Event::Exit(code) => exit = Some(code),
+            }
+        }
+        assert_eq!(out, b"hello\ndone\n");
+        assert_eq!(exit, Some(0));
+    }
+
+    #[tokio::test]
+    async fn local_pipes_closes_stdin_when_input_dropped_without_end() {
+        let mut session = Target::Local.start("cat", None).await.unwrap();
+        session
+            .input
+            .send(Feed::Data(Bytes::from_static(b"payload")))
+            .await
+            .unwrap();
+        drop(session.input);
+
+        let mut out = Vec::new();
+        let mut exit = None;
+        while let Some(event) = session.output.recv().await {
+            match event {
+                Event::Data(data) => out.extend_from_slice(&data),
+                Event::Error(_) => {}
+                Event::Exit(code) => exit = Some(code),
+            }
+        }
+        assert_eq!(out, b"payload");
+        assert_eq!(exit, Some(0));
+    }
 }

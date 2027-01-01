@@ -12,7 +12,7 @@ use crate::access::Actor;
 use crate::api::Input;
 use crate::error::{AppError, AppResult, bad};
 use crate::exec::{Event, Input as Stdin, Target, as_root};
-use crate::util::{is_image_ref, now_iso, quote, random};
+use crate::util::{is_image_ref, quote, random};
 use crate::{App, crypto, runs, servers, swarm};
 
 const LABEL: &str = "dokploy.sandbox";
@@ -417,6 +417,19 @@ fn variables(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn default_name(template: Option<&str>, image: &str, at: chrono::DateTime<chrono::Utc>) -> String {
+    let label = template.unwrap_or_else(|| {
+        let base = image.split('@').next().unwrap_or(image);
+        let base = base.rsplit('/').next().unwrap_or(base);
+        let base = base.split(':').next().unwrap_or(base);
+        if base.is_empty() { "sandbox" } else { base }
+    });
+    let suffix = format!(" ({})", at.format("%Y-%m-%d %H:%M UTC"));
+    let max_label = 64_usize.saturating_sub(suffix.chars().count());
+    let label: String = label.chars().take(max_label).collect();
+    format!("{label}{suffix}")
+}
+
 async fn create(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
     let template = match i.text("template") {
         t if t.is_empty() => None,
@@ -467,10 +480,16 @@ async fn create(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
     }
     let mut env = template.map_or_else(Vec::new, |t| variables(&t.3.join("\n")));
     env.extend(variables(&typed));
-    let name = match i.text("name") {
-        n if n.is_empty() => format!("sandbox-{}", random(8).to_lowercase()),
-        n if n.chars().count() <= 64 => n,
-        _ => return bad("Enter a name of up to 64 characters."),
+    let now = chrono::Utc::now();
+    let created_at = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let typed_name = i.text("name");
+    let trimmed = typed_name.trim();
+    let name = if trimmed.is_empty() {
+        default_name(template.map(|t| t.0), &image, now)
+    } else if trimmed.chars().count() <= 64 {
+        trimmed.to_string()
+    } else {
+        return bad("Enter a name of up to 64 characters.");
     };
     let id = random(21);
     sqlx::query(
@@ -494,7 +513,7 @@ async fn create(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
     .bind((!env.is_empty()).then(|| crypto::encrypt(&env.join("\n"))))
     .bind(&workdir)
     .bind((!runtime.is_empty()).then_some(&runtime))
-    .bind(now_iso())
+    .bind(created_at)
     .execute(&app.pool)
     .await?;
 
@@ -1080,5 +1099,21 @@ mod tests {
             (&listed[0]["name"], &listed[1]["type"]),
             (&json!("z"), &json!("file"))
         );
+    }
+
+    #[test]
+    fn default_names_show_template_and_time() {
+        let at: chrono::DateTime<chrono::Utc> = "2026-12-31T14:32:00Z".parse().unwrap();
+        assert_eq!(
+            default_name(Some("node"), "node:22-slim", at),
+            "node (2026-12-31 14:32 UTC)"
+        );
+        assert_eq!(
+            default_name(None, "ghcr.io/org/custom-runner:v2@sha256:abc", at),
+            "custom-runner (2026-12-31 14:32 UTC)"
+        );
+        let long_name = default_name(None, &format!("{}:latest", "a".repeat(60)), at);
+        assert!(long_name.chars().count() <= 64);
+        assert!(long_name.ends_with(" (2026-12-31 14:32 UTC)"));
     }
 }

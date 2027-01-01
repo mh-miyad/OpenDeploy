@@ -102,15 +102,25 @@ lend_swap() {
 }
 
 build() {
-  local jobs
+  local jobs bun
   if [ "$(memory)" -lt 3500 ]; then lend_swap $((4096 - $(memory))); fi
   jobs=$(($(memory) / 2000)); [ "$jobs" -le "$(nproc)" ] || jobs=$(nproc); [ "$jobs" -ge 1 ] || jobs=1
   say "Building from source. This takes a while."
-  if command -v apt-get >/dev/null; then packages git gcc libc6-dev ca-certificates
-  else packages git gcc glibc-devel; fi
+  if command -v apt-get >/dev/null; then packages git gcc libc6-dev ca-certificates unzip
+  else packages git gcc glibc-devel unzip; fi
   git clone -q --filter=blob:none --no-checkout "https://github.com/$repository.git" "$work/source"
   git -C "$work/source" -c advice.detachedHead=false checkout -q "${ref:-origin/main}"
   [ -f "$work/source/Cargo.toml" ] || fail "${ref:-main} of $repository does not hold OpenDeploy. Name another branch with OPENDEPLOY_REF."
+  if [ -f "$work/source/web/package.json" ]; then
+    if command -v bun >/dev/null; then
+      bun=$(command -v bun)
+    else
+      mkdir -p "$work/bun"
+      curl -fsSL https://bun.sh/install | BUN_INSTALL="$work/bun" HOME="$work/bun" bash >/dev/null
+      bun=$work/bun/bin/bun
+    fi
+    (cd "$work/source/web" && PATH="$(dirname "$bun"):$PATH" "$bun" install --frozen-lockfile && PATH="$(dirname "$bun"):$PATH" "$bun" run build)
+  fi
   export RUSTUP_HOME=$work/rustup CARGO_HOME=$work/cargo
   curl -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" -o "$work/rustup-init"
   chmod 755 "$work/rustup-init"

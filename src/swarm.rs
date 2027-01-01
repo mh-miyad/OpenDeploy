@@ -333,19 +333,17 @@ pub fn spec(service: &Service, d: Defaults) -> AppResult<Value> {
         .as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    match service.text("command") {
-        "" => {
-            if let Some(command) = d.command {
-                container.insert("Command".into(), json!(command));
-            }
-        }
-        command => {
-            container.insert("Command".into(), command.split(' ').collect());
-        }
+    let command = split_command(service.text("command"))?;
+    if !command.is_empty() {
+        container.insert("Command".into(), json!(command));
+    } else if let Some(command) = d.command {
+        container.insert("Command".into(), json!(command));
     }
     if !args.is_empty() {
         container.insert("Args".into(), json!(args));
-    } else if let (Some(args), "") = (d.args, service.text("command")) {
+    } else if let Some(args) = d.args
+        && command.is_empty()
+    {
         container.insert("Args".into(), json!(args));
     }
     for (key, column) in [
@@ -391,6 +389,56 @@ pub fn spec(service: &Service, d: Defaults) -> AppResult<Value> {
         "UpdateConfig": unless_job(or("updateConfigSwarm", d.update)),
         "EndpointSpec": endpoint,
     }))
+}
+
+fn split_command(text: &str) -> AppResult<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut has_word = false;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some('\'') if c == '\'' => quote = None,
+            Some('"') if c == '"' => quote = None,
+            Some('"') if c == '\\' => match chars.next() {
+                Some(next @ ('"' | '\\' | '$' | '`')) => word.push(next),
+                Some(next) => {
+                    word.push('\\');
+                    word.push(next);
+                }
+                None => word.push('\\'),
+            },
+            Some(_) => word.push(c),
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                has_word = true;
+            }
+            None if c == '\\' => {
+                has_word = true;
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                }
+            }
+            None if c.is_whitespace() => {
+                if has_word {
+                    words.push(std::mem::take(&mut word));
+                    has_word = false;
+                }
+            }
+            None => {
+                has_word = true;
+                word.push(c);
+            }
+        }
+    }
+    if quote.is_some() {
+        return bad("The start command has a quotation mark without its partner.");
+    }
+    if has_word {
+        words.push(word);
+    }
+    Ok(words)
 }
 
 fn is_job(mode: &Value) -> bool {
@@ -609,9 +657,67 @@ pub async fn deploy(
     result
 }
 
+fn fixed_replicas(mode: &Value) -> Option<usize> {
+    if let Some(n) = mode["Replicated"]["Replicas"].as_u64() {
+        return Some(n as usize);
+    }
+    if mode["ReplicatedJob"].is_object() {
+        return Some(
+            mode["ReplicatedJob"]["TotalCompletions"]
+                .as_u64()
+                .or_else(|| mode["ReplicatedJob"]["MaxConcurrent"].as_u64())
+                .unwrap_or(1) as usize,
+        );
+    }
+    None
+}
+
+fn desired_count(fixed: Option<usize>, job_mode: bool, service: &Value, tasks: &[&Value]) -> usize {
+    if let Some(n) = fixed {
+        return n;
+    }
+    let status = service["ServiceStatus"].as_object().map(|s| {
+        let desired = s.get("DesiredTasks").and_then(Value::as_u64).unwrap_or(0);
+        let completed = if job_mode {
+            s.get("CompletedTasks").and_then(Value::as_u64).unwrap_or(0)
+        } else {
+            0
+        };
+        (desired + completed) as usize
+    });
+    let active = tasks
+        .iter()
+        .filter(|t| t["DesiredState"] != "shutdown")
+        .count();
+    status.unwrap_or(active).max(active).max(1)
+}
+
+async fn inspect_with_status(target: &Target, name: &str) -> AppResult<Value> {
+    let filter = format!("%7B%22name%22%3A%5B%22{name}%22%5D%7D");
+    // ServiceStatus is only populated by the list endpoint with status=true, not /services/{name}.
+    let (status, list) = api(
+        target,
+        "GET",
+        &format!("/services?filters={filter}&status=true"),
+        None,
+        None,
+    )
+    .await?;
+    if status == 200
+        && let Some(found) = list
+            .as_array()
+            .and_then(|s| s.iter().find(|s| s["Spec"]["Name"] == name))
+    {
+        return Ok(found.clone());
+    }
+    Ok(api(target, "GET", &format!("/services/{name}"), None, None)
+        .await?
+        .1)
+}
+
 async fn wait(target: &Target, spec: &Value, name: &str, version: i64, job: &Job) -> AppResult<()> {
-    let wanted = spec["Mode"]["Replicated"]["Replicas"].as_u64().unwrap_or(1) as usize;
-    if wanted == 0 {
+    let fixed = fixed_replicas(&spec["Mode"]);
+    if fixed == Some(0) {
         return Ok(());
     }
     let job_mode = is_job(&spec["Mode"]);
@@ -620,7 +726,7 @@ async fn wait(target: &Target, spec: &Value, name: &str, version: i64, job: &Job
     let mut problem = String::from("it did not become ready");
     while started.elapsed() < Duration::from_secs(300) {
         job.pause(Duration::from_secs(2)).await?;
-        let (_, service) = api(target, "GET", &format!("/services/{name}"), None, None).await?;
+        let service = inspect_with_status(target, name).await?;
         let filter = format!("%7B%22service%22%3A%5B%22{name}%22%5D%7D");
         let (_, tasks) = api(
             target,
@@ -638,6 +744,7 @@ async fn wait(target: &Target, spec: &Value, name: &str, version: i64, job: &Job
                     .collect()
             })
             .unwrap_or_default();
+        let wanted = desired_count(fixed, job_mode, &service, &tasks);
         let state = |t: &Value| t["Status"]["State"].as_str().unwrap_or("").to_string();
         let failed: Vec<_> = tasks
             .iter()
@@ -822,5 +929,83 @@ pub mod tests {
         let chunked =
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n[1,\r\n2\r\n2]\r\n0\r\n\r\n";
         assert_eq!(parse_response(chunked), Some((200, "[1,2]".into())));
+    }
+
+    #[test]
+    fn splits_commands_with_extra_spaces_and_quotes() {
+        assert_eq!(
+            split_command("  python   -m\thttp.server  ").unwrap(),
+            vec!["python", "-m", "http.server"]
+        );
+        assert_eq!(
+            split_command(r#"sh -c "echo \"hello  world\"" 'a b'"#).unwrap(),
+            vec!["sh", "-c", r#"echo "hello  world""#, "a b"]
+        );
+        assert!(split_command("   ").unwrap().is_empty());
+        assert!(split_command("sh -c 'unclosed").is_err());
+
+        let s = service(json!({"name": "web", "appName": "web-abc", "command": "   "}));
+        let mut d = defaults();
+        d.command = Some(vec!["default".into()]);
+        d.args = Some(vec!["arg".into()]);
+        let spec = spec(&s, d).unwrap();
+        assert_eq!(
+            spec["TaskTemplate"]["ContainerSpec"]["Command"],
+            json!(["default"])
+        );
+        assert_eq!(
+            spec["TaskTemplate"]["ContainerSpec"]["Args"],
+            json!(["arg"])
+        );
+    }
+
+    #[test]
+    fn global_and_job_modes_count_desired_tasks() {
+        assert_eq!(
+            fixed_replicas(&json!({"Replicated": {"Replicas": 0}})),
+            Some(0)
+        );
+        assert_eq!(
+            fixed_replicas(&json!({"Replicated": {"Replicas": 4}})),
+            Some(4)
+        );
+        assert_eq!(
+            fixed_replicas(&json!({"ReplicatedJob": {"TotalCompletions": 3}})),
+            Some(3)
+        );
+        assert_eq!(fixed_replicas(&json!({"Global": {}})), None);
+        assert_eq!(fixed_replicas(&json!({"GlobalJob": {}})), None);
+
+        let t1 = json!({"DesiredState": "running"});
+        let t2 = json!({"DesiredState": "running"});
+        let t3 = json!({"DesiredState": "shutdown"});
+        assert_eq!(
+            desired_count(
+                None,
+                false,
+                &json!({"ServiceStatus": {"DesiredTasks": 3}}),
+                &[&t1]
+            ),
+            3
+        );
+        assert_eq!(desired_count(None, false, &json!({}), &[&t1, &t2, &t3]), 2);
+        assert_eq!(
+            desired_count(
+                None,
+                false,
+                &json!({"ServiceStatus": {"DesiredTasks": 0}}),
+                &[]
+            ),
+            1
+        );
+        assert_eq!(
+            desired_count(
+                None,
+                true,
+                &json!({"ServiceStatus": {"DesiredTasks": 1, "CompletedTasks": 2}}),
+                &[&t1]
+            ),
+            3
+        );
     }
 }

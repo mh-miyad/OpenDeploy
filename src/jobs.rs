@@ -287,6 +287,13 @@ pub async fn mark_interrupted(app: &App) -> anyhow::Result<()> {
     )
     .execute(&app.pool)
     .await?;
+    for table in ["postgres", "mysql", "mariadb", "mongo", "redis", "libsql"] {
+        sqlx::query(AssertSqlSafe(format!(
+            r#"update "{table}" set "applicationStatus" = 'error' where "applicationStatus" = 'running'"#
+        )))
+        .execute(&app.pool)
+        .await?;
+    }
     Ok(())
 }
 

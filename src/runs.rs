@@ -257,12 +257,15 @@ async fn tick(app: &App, from: DateTime<Utc>, to: DateTime<Utc>) -> anyhow::Resu
              left join svc on svc.id = coalesce(s."applicationId", s."composeId", s."postgresId", s."mysqlId", s."mariadbId", s."mongoId", s."redisId", s."libsqlId")
              left join server r on r."serverId" = s."serverId"
              where s.enabled and coalesce(svc."organizationId", r."organizationId", s."organizationId") is not null
-           union all {}
+           union all
+           select * from ({}) as self_backups(kind, id, cron, zone, org, service) where $1
            union all {}
            union all
            select 'requests', 'local', "logCleanupCron", 'UTC', '', '' from "webServerSettings" where "logCleanupCron" is not null and $1
            union all
-           select 'cleanup', "serverId", '50 23 * * *', 'UTC', "organizationId", '' from server where "enableDockerCleanup" and "serverType" = 'deploy'
+           select 'cleanup', s."serverId", '50 23 * * *', 'UTC', s."organizationId", '' from server s
+             where s."enableDockerCleanup" and s."serverType" in ('deploy', 'build')
+               and not exists (select 1 from opendeploy.managed_access a where a.server_id = s."serverId" and a.mode = 'monitor')
            union all
            select 'cleanup', 'local', '50 23 * * *', 'UTC', (select id from organization order by created_at, id limit 1), ''
              from (select 1 from "webServerSettings" where "enableDockerCleanup" limit 1) x where $1 and exists (select 1 from organization)"#,

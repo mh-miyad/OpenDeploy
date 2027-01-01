@@ -68,6 +68,7 @@ fn origin(s: &Service) -> String {
         "gitlab" => ["gitlabOwner", "gitlabRepository"],
         "gitea" => ["giteaOwner", "giteaRepository"],
         "bitbucket" => ["bitbucketOwner", "bitbucketRepository"],
+        "azure-devops" => ["azureDevopsProject", "azureDevopsRepository"],
         _ => return format!("application:{}", s.id),
     };
     format!(
@@ -322,7 +323,7 @@ impl Work<'_> {
     /// Waits until the database takes connections, because many applications give up otherwise.
     async fn answers(&self, s: &Service, kind: Database, link: &Link) -> AppResult<()> {
         let check = match kind {
-            Database::Postgres => format!("pg_isready -q -h 127.0.0.1 -U {}", link.user),
+            Database::Postgres => format!("pg_isready -q -h 127.0.0.1 -U {}", quote(&link.user)),
             Database::Mysql => "healthcheck.sh --connect --innodb_initialized".into(),
             Database::Mongo => "mongosh --quiet --host 127.0.0.1 --eval 'db.version()'".into(),
             Database::Redis => "redis-cli ping".into(),

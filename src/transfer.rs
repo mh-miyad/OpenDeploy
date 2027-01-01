@@ -92,15 +92,23 @@ pub async fn pipe(
     const STEP: u64 = 256 << 20;
     let mut source = from.start(&as_root(read), None).await?;
     let mut sink = to.start(&as_root(write), None).await?;
-    let input = sink.input;
+    drop(source.input);
+    let mut input = Some(sink.input);
+    enum SendErr {
+        Read(String),
+        Closed,
+    }
     let send = async {
         let (mut bytes, mut shown, mut errors) = (0, 0, String::new());
         while let Some(event) = source.output.recv().await {
             match event {
                 Event::Data(data) => {
                     bytes += data.len() as u64;
-                    if input.send(Feed::Data(data)).await.is_err() {
-                        break;
+                    let Some(tx) = &input else {
+                        return Err(SendErr::Closed);
+                    };
+                    if tx.send(Feed::Data(data)).await.is_err() {
+                        return Err(SendErr::Closed);
                     }
                     if bytes - shown >= STEP {
                         shown = bytes;
@@ -109,13 +117,15 @@ pub async fn pipe(
                 }
                 Event::Error(text) => errors += &String::from_utf8_lossy(&text),
                 Event::Exit(0) => {
-                    let _ = input.send(Feed::End).await;
+                    if let Some(tx) = input.take() {
+                        let _ = tx.send(Feed::End).await;
+                    }
                     return Ok(bytes);
                 }
-                Event::Exit(_) => break,
+                Event::Exit(_) => return Err(SendErr::Read(errors)),
             }
         }
-        Err(errors)
+        Err(SendErr::Read(errors))
     };
     let receive = async {
         let mut errors = String::new();
@@ -136,13 +146,32 @@ pub async fn pipe(
     tokio::pin!(send, receive);
     // Neither side may wait for the other one after it has failed.
     tokio::select! {
-        sent = &mut send => {
-            let bytes = sent.map_err(|e| failed("Reading", e))?;
-            receive.await.map_err(|e| failed("Writing", e))?;
-            Ok(bytes)
-        }
+        () = job.stopped() => Err(jobs::stopped()),
+        sent = &mut send => match sent {
+            Ok(bytes) => tokio::select! {
+                () = job.stopped() => Err(jobs::stopped()),
+                received = &mut receive => {
+                    received.map_err(|e| failed("Writing", e))?;
+                    Ok(bytes)
+                }
+            },
+            Err(SendErr::Read(e)) => Err(failed("Reading", e)),
+            Err(SendErr::Closed) => match receive.await {
+                Ok(()) => Err(failed("Writing", "It ended too early.".into())),
+                Err(e) => Err(failed("Writing", e)),
+            },
+        },
         received = &mut receive => match received {
-            Ok(()) => Err(failed("Writing", "It ended too early.".into())),
+            // The sink (e.g. tar reading a gzip end-of-stream marker) may exit 0
+            // slightly before the source wrapper container finishes exiting.
+            Ok(()) => tokio::select! {
+                () = job.stopped() => Err(jobs::stopped()),
+                sent = &mut send => match sent {
+                    Ok(bytes) => Ok(bytes),
+                    Err(SendErr::Read(e)) => Err(failed("Reading", e)),
+                    Err(SendErr::Closed) => Err(failed("Writing", "It ended too early.".into())),
+                },
+            },
             Err(e) => Err(failed("Writing", e)),
         }
     }
@@ -465,25 +494,38 @@ fn clean_script(table: &str, s: &Service, builds_here: bool) -> AppResult<String
     Ok(script)
 }
 
-async fn deploy(app: &App, actor: &Actor, table: &str, id: &str) -> AppResult<()> {
+async fn deploy(app: &App, actor: &Actor, table: &str, id: &str, job: &Job) -> AppResult<()> {
+    const TIMEOUT: Duration = Duration::from_secs(30 * 60);
     let title = Some("Moved to another server");
     let url = match table {
         "application" => apps::start_deploy(app, actor, id, title).await?,
         "compose" => compose::start_deploy(app, actor, id, title).await?,
         kind => databases::redeploy(app, actor, kind, id).await?,
     };
-    let job = url.trim_start_matches("/jobs/");
+    let deploy_job = url.trim_start_matches("/jobs/");
+    let started = std::time::Instant::now();
     loop {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let status: String = sqlx::query_scalar("select status from opendeploy.job where id = $1")
-            .bind(job)
-            .fetch_one(&app.pool)
-            .await?;
-        match status.as_str() {
-            "running" => {}
-            "done" => return Ok(()),
-            _ => return bad(format!("The deployment failed. Its log is at {url}")),
+        let status: Option<String> =
+            sqlx::query_scalar("select status from opendeploy.job where id = $1")
+                .bind(deploy_job)
+                .fetch_optional(&app.pool)
+                .await?;
+        match status.as_deref() {
+            Some("done") => return Ok(()),
+            Some("running") => {}
+            None => {
+                return bad(format!(
+                    "The deployment record is missing. Its log was at {url}"
+                ));
+            }
+            Some(_) => return bad(format!("The deployment failed. Its log is at {url}")),
         }
+        if started.elapsed() >= TIMEOUT {
+            return bad(format!(
+                "The deployment did not finish within 30 minutes. Its log is at {url}"
+            ));
+        }
+        job.pause(Duration::from_secs(2)).await?;
     }
 }
 
@@ -540,7 +582,7 @@ impl Move {
             match before {
                 Before::Stopped => {}
                 Before::Script(script) => self.source.root_job(&script, None, &job).await?,
-                Before::Deployed => deploy(&self.app, &self.actor, self.table, &id).await?,
+                Before::Deployed => deploy(&self.app, &self.actor, self.table, &id, &job).await?,
             }
             return Err(e);
         }
@@ -556,7 +598,7 @@ impl Move {
             job.line("It was not running before, so it was not started.");
         } else {
             job.line("Deploying it on the new server.");
-            if let Err(e) = deploy(&self.app, &self.actor, self.table, &id).await {
+            if let Err(e) = deploy(&self.app, &self.actor, self.table, &id, &job).await {
                 job.line("The data was copied. Correct the problem and deploy the service again. The data on the old server was kept.");
                 return Err(e);
             }

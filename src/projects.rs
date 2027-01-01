@@ -293,10 +293,12 @@ pub async fn show(
              case info->>'sourceType'
               when 'github' then info->>'repository' when 'gitlab' then info->>'gitlabPathNamespace'
               when 'gitea' then info->>'giteaRepository' when 'bitbucket' then info->>'bitbucketRepository'
+              when 'azure-devops' then info->>'azureDevopsRepository'
               when 'docker' then info->>'dockerImage'
               when 'git' then regexp_replace(split_part(info->>'customGitUrl','?',1),'^.*/','') end,
              case info->>'sourceType' when 'github' then info->>'branch' when 'gitlab' then info->>'gitlabBranch'
                when 'gitea' then info->>'giteaBranch' when 'bitbucket' then info->>'bitbucketBranch'
+               when 'azure-devops' then info->>'azureDevopsBranch'
                when 'git' then info->>'customGitBranch' end,
              usage.cpu,usage.memory
            from svc
