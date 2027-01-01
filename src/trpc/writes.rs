@@ -106,6 +106,7 @@ pub async fn run(
         ("postgres" | "mysql" | "mariadb" | "mongo" | "redis" | "libsql", "saveEnvironment") => {
             super::forms::save_database_environment(app, actor, name, area, &input).await?
         }
+        ("agents", _) => crate::agents::write(app, actor, action, &Input::new(input)).await?,
         ("sandbox", _) => crate::sandbox::write(app, actor, action, &Input::new(input)).await?,
         ("sshKey", "generate") => actions::generate_key(actor, &Input::new(input)).await?,
         ("rollback", "rollback") => actions::rollback(app, actor, &Input::new(input)).await?,

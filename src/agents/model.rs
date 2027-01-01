@@ -1,8 +1,11 @@
 //! The language models on offer, and the Compose service that downloads and runs one of them.
 
+use std::borrow::Cow;
+
 use serde_json::{Value, json};
 
-use crate::error::{AppError, AppResult};
+use super::hub;
+use crate::error::AppResult;
 use crate::exec::Target;
 use crate::util::quote;
 
@@ -16,57 +19,77 @@ pub enum Engine {
     LlamaCpp,
 }
 
+#[derive(Clone)]
 pub struct Model {
-    pub id: &'static str,
-    pub name: &'static str,
-    about: &'static str,
+    pub id: Cow<'static, str>,
+    pub name: Cow<'static, str>,
+    pub about: Cow<'static, str>,
     pub engine: Engine,
-    url: &'static str,
-    bytes: u64,
-    sha256: &'static str,
+    pub url: Cow<'static, str>,
+    pub bytes: u64,
+    pub sha256: Cow<'static, str>,
     /// MB of memory that should be free for it.
     pub memory: u64,
+    pub license: Option<String>,
+    /// Only known for models that were looked up.
+    pub downloads: Option<u64>,
 }
 
 pub const CATALOG: &[Model] = &[
     Model {
-        id: "bonsai-2-2b",
-        name: "Bonsai 2 2B",
-        about: "Small and fast. Needs an x86 server with AVX2, which nearly all rented servers have.",
+        id: Cow::Borrowed("bonsai-2-2b"),
+        name: Cow::Borrowed("Bonsai 2 2B"),
+        about: Cow::Borrowed(
+            "Small and fast. Needs an x86 server with AVX2, which nearly all rented servers have.",
+        ),
         engine: Engine::Openset,
-        url: "https://huggingface.co/prism-ml/Ternary-Bonsai-2-2B-gguf/resolve/a6032a5089ac27e96be3a80c7b42d1ad0bd89887/Ternary-Bonsai-2-2B-PTQ1_0.gguf",
+        url: Cow::Borrowed(
+            "https://huggingface.co/prism-ml/Ternary-Bonsai-2-2B-gguf/resolve/a6032a5089ac27e96be3a80c7b42d1ad0bd89887/Ternary-Bonsai-2-2B-PTQ1_0.gguf",
+        ),
         bytes: 429_183_456,
-        sha256: "36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa",
+        sha256: Cow::Borrowed("36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa"),
         memory: 1200,
+        license: None,
+        downloads: None,
     },
     Model {
-        id: "qwen-3.5-0.8b",
-        name: "Qwen 3.5 0.8B",
-        about: "Simpler answers. Runs on every server, also on ARM.",
+        id: Cow::Borrowed("qwen-3.5-0.8b"),
+        name: Cow::Borrowed("Qwen 3.5 0.8B"),
+        about: Cow::Borrowed("Simpler answers. Runs on every server, also on ARM."),
         engine: Engine::LlamaCpp,
-        url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf",
+        url: Cow::Borrowed(
+            "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf",
+        ),
         bytes: 532_517_120,
-        sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+        sha256: Cow::Borrowed("bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"),
         memory: 1200,
+        license: None,
+        downloads: None,
     },
 ];
 
-pub fn find(id: &str) -> AppResult<&'static Model> {
-    CATALOG
-        .iter()
-        .find(|m| m.id == id)
-        .ok_or_else(|| AppError::BadRequest("Choose one of the models.".into()))
+pub async fn find(id: &str) -> AppResult<Model> {
+    match CATALOG.iter().find(|m| m.id == id) {
+        Some(model) => Ok(model.clone()),
+        None => hub::find(id).await,
+    }
 }
 
 /// MB that reading answers aloud adds: two voices in memory, and a Python image on the disk.
 pub const VOICE_MEMORY: u64 = 600;
 pub const VOICE_DISK: u64 = 1300;
 
+/// Both programs take the key of their API from this variable.
+pub const KEY: &str = "LLAMA_API_KEY";
+pub const PORT: i32 = 8080;
 const PARTIAL: &str = "/data/models/download";
 
 impl Model {
     pub fn json(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "about": self.about, "bytes": self.bytes, "memory": self.memory})
+        json!({
+            "id": self.id, "name": self.name, "about": self.about, "bytes": self.bytes,
+            "license": self.license, "downloads": self.downloads, "page": self.page(),
+        })
     }
 
     /// MB on the disk, with the program that runs it.
@@ -97,7 +120,7 @@ impl Model {
                 ),
             ),
         };
-        let (url, bytes, sha) = (self.url, self.bytes, self.sha256);
+        let (url, bytes, sha) = (&self.url, self.bytes, &self.sha256);
         format!(
             "set -e
 mkdir -p {folder}
@@ -115,7 +138,8 @@ fi
     }
 }
 
-const VOICES: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/8d2c956a41f53fda9e69322732b123196795ab29";
+const VOICES: &str =
+    "https://huggingface.co/rhasspy/piper-voices/resolve/8d2c956a41f53fda9e69322732b123196795ab29";
 pub const BANGLA: &str = "bn_BD-google-medium";
 pub const ENGLISH: &str = "en_US-ljspeech-medium";
 
@@ -162,9 +186,10 @@ pub fn compose_file(model: &Model, voice: bool) -> String {
                 "image": image,
                 // Compose would otherwise replace the variables of the script.
                 "entrypoint": ["sh", "-c", model.start().replace('$', "$$")],
+                "environment": {KEY: format!("${{{KEY}}}")},
                 "restart": "unless-stopped",
                 "volumes": ["models:/data/models"],
-                "mem_limit": "1536m",
+                "mem_limit": format!("{}m", model.memory * 5 / 4),
                 "cap_drop": ["ALL"],
                 "security_opt": ["no-new-privileges:true"],
                 "healthcheck": {
@@ -199,10 +224,11 @@ fn container(app: &str) -> String {
     )
 }
 
-pub async fn state(target: &Target, app: &str, model: &str) -> AppResult<Value> {
+pub async fn state(target: &Target, app: &str, bytes: i64) -> AppResult<Value> {
     let script = format!(
         "{}[ -n \"$llm\" ] || {{ echo state=stopped; exit 0; }}
 if docker exec \"$llm\" curl -fsS -m 3 http://127.0.0.1:8080/health >/dev/null 2>&1; then echo state=ready
+elif [ \"$(docker inspect -f '{{{{.RestartCount}}}}' \"$llm\")\" -ge 3 ]; then echo state=failed
 else echo state=loading; echo \"bytes=$(docker exec \"$llm\" stat -c %s {PARTIAL} 2>/dev/null || echo 0)\"; fi",
         container(app)
     );
@@ -211,7 +237,7 @@ else echo state=loading; echo \"bytes=$(docker exec \"$llm\" stat -c %s {PARTIAL
     Ok(json!({
         "state": value("state="),
         "downloaded": value("bytes=").trim().parse::<u64>().unwrap_or(0),
-        "bytes": find(model)?.bytes,
+        "bytes": bytes,
     }))
 }
 
@@ -219,8 +245,8 @@ else echo state=loading; echo \"bytes=$(docker exec \"$llm\" stat -c %s {PARTIAL
 pub fn ask(app: &str, url: &str, seconds: u32) -> String {
     format!(
         "{}[ -n \"$llm\" ] || {{ echo 'The model does not run.' >&2; exit 1; }}
-exec docker exec -i \"$llm\" curl -sSN --fail-with-body --max-time {seconds} \
--H 'Content-Type: application/json' --data-binary @- {url}",
+exec docker exec -i \"$llm\" sh -c 'exec curl -sSN --fail-with-body --max-time {seconds} \
+-H \"Content-Type: application/json\" -H \"Authorization: Bearer ${KEY}\" --data-binary @- {url}'",
         container(app)
     )
 }
@@ -235,10 +261,20 @@ mod tests {
             let file: Value = serde_yaml_ng::from_str(&compose_file(model, false)).unwrap();
             let script = file["services"]["llm"]["entrypoint"][2].as_str().unwrap();
             let script = script.replace("$$", "$");
-            assert!(!file["services"]["llm"]["entrypoint"][2].as_str().unwrap().replace("$$", "").contains('$'));
-            assert!(script.contains(model.sha256) && script.contains(model.url));
+            assert!(
+                !file["services"]["llm"]["entrypoint"][2]
+                    .as_str()
+                    .unwrap()
+                    .replace("$$", "")
+                    .contains('$')
+            );
+            assert!(script.contains(&*model.sha256) && script.contains(&*model.url));
             assert!(file["services"].get("voice").is_none());
             assert!(file["services"]["llm"].get("ports").is_none());
+            assert_eq!(
+                file["services"]["llm"]["environment"][KEY],
+                "${LLAMA_API_KEY}"
+            );
             let ok = std::process::Command::new("sh")
                 .args(["-n", "-c", &script])
                 .status()
@@ -246,7 +282,9 @@ mod tests {
             assert!(ok.success(), "{}", model.id);
         }
         let file: Value = serde_yaml_ng::from_str(&compose_file(&CATALOG[0], true)).unwrap();
-        let image = file["services"]["voice"]["build"]["dockerfile_inline"].as_str().unwrap();
+        let image = file["services"]["voice"]["build"]["dockerfile_inline"]
+            .as_str()
+            .unwrap();
         assert_eq!(image.matches("--checksum=sha256:").count(), 4);
         for voice in [BANGLA, ENGLISH] {
             assert!(image.contains(&format!("{voice}.onnx ")));

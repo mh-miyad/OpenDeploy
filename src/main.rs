@@ -1,5 +1,6 @@
 mod access;
 mod account;
+mod agents;
 mod ai;
 mod api;
 mod api_files;
@@ -258,6 +259,26 @@ fn router(app: App) -> Router {
                     ),
                 )
             }),
+        )
+        .route(
+            "/widget.js",
+            asset("text/javascript", include_bytes!("../assets/widget.js")),
+        )
+        .route(
+            "/api/agent/{id}",
+            get(agents::widget::show).options(agents::widget::preflight),
+        )
+        .route(
+            "/api/agent/{id}/chat",
+            post(agents::widget::chat)
+                .options(agents::widget::preflight)
+                .layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
+            "/api/agent/{id}/speak",
+            post(agents::widget::speak)
+                .options(agents::widget::preflight)
+                .layer(DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
             "/theme.js",

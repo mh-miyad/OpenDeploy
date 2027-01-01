@@ -26,7 +26,19 @@ const FilesRoute = createRoute({
 		"FileManager",
 	),
 });
-AppRoute.addChildren({ ...(AppRoute.children as object), FilesRoute });
+const AgentsRoute = createRoute({
+	getParentRoute: () => AppRoute,
+	path: "/agents",
+	component: lazyRouteComponent(
+		() => import("~/components/dashboard/agents/agents-page"),
+		"AgentsPage",
+	),
+});
+AppRoute.addChildren({
+	...(AppRoute.children as object),
+	FilesRoute,
+	AgentsRoute,
+});
 
 export function getRouter() {
 	const queryClient = new QueryClient({

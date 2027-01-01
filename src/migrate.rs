@@ -209,6 +209,25 @@ pub async fn run(pool: &PgPool) -> Result<()> {
              kind text not null,
              origin text not null
            );
+           create table if not exists opendeploy.local_model (
+             compose_id text primary key references public.compose("composeId") on delete cascade,
+             model text not null,
+             bytes bigint not null,
+             voice boolean not null
+           );
+           create table if not exists opendeploy.agent (
+             id text primary key,
+             organization_id text not null references public.organization(id) on delete cascade,
+             compose_id text references opendeploy.local_model(compose_id) on delete set null,
+             name text not null,
+             instructions text not null,
+             greeting text not null,
+             color text not null,
+             sites text[] not null,
+             speech boolean not null,
+             enabled boolean not null,
+             created_at timestamptz not null default now()
+           );
            alter type public."buildType" add value if not exists 'auto';"#,
     )
     .execute(&mut *tx)

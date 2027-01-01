@@ -58,6 +58,7 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             canvas::volume_sizes(app, actor, &id("environmentId")).await?
         }
         ("environment", "byProjectId") => environments_of(app, actor, &id("projectId")).await?,
+        ("agents", _) => crate::agents::read(app, actor, action, i).await?,
         ("sandbox", "templates" | "list" | "one" | "readFile" | "listFiles") => {
             crate::sandbox::read(app, actor, action, i).await?
         }

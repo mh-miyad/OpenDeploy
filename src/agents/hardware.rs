@@ -41,7 +41,7 @@ pub struct Facts {
     cpu: String,
     cores: u64,
     avx2: bool,
-    total: u64,
+    pub total: u64,
     free: u64,
     disk: u64,
     docker: bool,
@@ -150,7 +150,7 @@ impl Facts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assistants::model::CATALOG;
+    use crate::agents::model::CATALOG;
 
     fn facts(memory_mb: u64, free_mb: u64) -> Facts {
         Facts::parse(&format!(

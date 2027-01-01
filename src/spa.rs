@@ -13,6 +13,7 @@ const PAGES: &[&str] = &[
     "/",
     "/accept-invitation",
     "/accept-invitation/",
+    "/agents",
     "/dashboard",
     "/dashboard/",
     "/docker",

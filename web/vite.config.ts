@@ -284,10 +284,10 @@ import { Input } from "~/components/ui/input";
 		`await test${kind}Connection({ notificationId: notificationId || undefined,`,
 	]),
 	"src/components/layouts/sidebar.tsx": [
-		["	FolderKanban,\n", "	FolderKanban,\n	FolderOpen,\n"],
+		["	FolderKanban,\n", "	Bot,\n	FolderKanban,\n	FolderOpen,\n"],
 		[
 			'to: "/home" | "/projects" | "/services" | "/infrastructure";',
-			'to: "/home" | "/projects" | "/services" | "/infrastructure" | "/files";',
+			'to: "/home" | "/projects" | "/services" | "/infrastructure" | "/files" | "/agents";',
 		],
 		[
 			"	];\n	return items.filter((item) => item.allowed);",
@@ -296,6 +296,13 @@ import { Input } from "~/components/ui/input";
 			icon: FolderOpen,
 			to: "/files",
 			match: /^\\/files(\\/|$)/,
+			allowed: !!permissions?.organization.update,
+		},
+		{
+			label: "AI agents",
+			icon: Bot,
+			to: "/agents",
+			match: /^\\/agents(\\/|$)/,
 			allowed: !!permissions?.organization.update,
 		},
 	];
