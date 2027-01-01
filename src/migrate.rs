@@ -228,6 +228,11 @@ pub async fn run(pool: &PgPool) -> Result<()> {
              enabled boolean not null,
              created_at timestamptz not null default now()
            );
+           create table if not exists opendeploy.license (
+             single boolean primary key default true check (single),
+             key text not null,
+             added_at timestamptz not null default now()
+           );
            alter type public."buildType" add value if not exists 'auto';"#,
     )
     .execute(&mut *tx)

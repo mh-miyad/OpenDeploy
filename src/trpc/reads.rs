@@ -116,6 +116,7 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         ("ownershipTransfer", "incoming") => crate::ownership::incoming(app, actor).await?,
         ("ownershipTransfer", "status") => crate::ownership::status(app, actor).await?,
         ("licenseKey", "haveValidLicenseKey") => false.into(),
+        ("license", "state") => crate::license::state(app).await?,
         ("stripe", "canCreateMoreServers") => true.into(),
         ("stripe", "hasChatSupport") => false.into(),
         ("sensitiveAction", "methods") => verification_methods(app, actor).await?,

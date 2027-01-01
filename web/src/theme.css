@@ -226,7 +226,7 @@ main .border-dashed {
 		[data-variant="secondary"],
 		[data-variant="destructive"]
 	):not([role="combobox"], [data-slot="popover-trigger"], [data-slot="table-head"] *),
-[data-app-shell] aside a[target="_blank"],
+[data-app-shell] aside a[target="_blank"]:not(p *),
 .glass-button,
 .glass-lane {
 	--run: var(--soft-run);
@@ -516,7 +516,7 @@ aside .glass-button,
 }
 
 @media (prefers-reduced-motion: no-preference) {
-	[data-app-shell] aside a[target="_blank"]::before,
+	[data-app-shell] aside a[target="_blank"]:not(p *)::before,
 	:is(button, a)[data-variant][data-size]:not(:disabled)::before {
 		animation: edge-turn 5s linear infinite;
 	}

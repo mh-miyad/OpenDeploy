@@ -45,6 +45,7 @@ mod icons;
 mod jobs;
 mod keys;
 mod launch;
+mod license;
 mod logs;
 mod mcp;
 mod members;

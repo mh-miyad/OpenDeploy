@@ -3,6 +3,7 @@ import type React from "react";
 import { cn } from "~/lib/utils";
 import { useWhitelabelingPublic } from "~/utils/hooks/use-whitelabeling";
 import { GithubIcon } from "~/components/icons/data-tools-icons";
+import { Credit } from "~/components/shared/credit";
 import { Logo } from "~/components/shared/logo";
 import { FlickeringDots } from "~/components/layouts/flickering-dots";
 import { HangingTitle } from "~/components/layouts/hanging-sign";
@@ -147,6 +148,7 @@ export const OnboardingLayout = ({
 							{footer}
 						</div>
 					)}
+					<Credit className="justify-center text-xs text-muted-foreground" />
 				</div>
 			</main>
 			<footer className="relative mx-auto flex h-14 w-62 flex-none items-center justify-center gap-3 text-muted-foreground/70">

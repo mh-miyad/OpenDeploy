@@ -1,20 +1,45 @@
 OpenDeploy
+Copyright 2026-2027 Mahamudul Hasan Miyad, XiomTech (https://xiomtech.net)
+
+OpenDeploy is free software under the GNU Affero General Public License, version 3 only. The text is in
+LICENSE. The additional terms below belong to it. A company that cannot or does not want to follow these
+terms can buy a paid license from XiomTech, see LICENSE-COMMERCIAL.
+
+Versions 0.5.5 and older were published under the Apache License 2.0 (LICENSE-APACHE) and stay under it.
+
+
+ADDITIONAL TERMS, under section 7 of the GNU Affero General Public License, version 3
+
+1. Credit, section 7(b). Every copy and every changed version keeps this file and the copyright notices. Its
+   web interface keeps the line "OpenDeploy by XiomTech" on the sign-in page and at the bottom of the menu,
+   easy to read, with a link to https://opendeploy.xiomtech.net and a link to the source code.
+
+2. Origin, section 7(c). A changed version says clearly that it was changed and by whom. Nobody may present
+   OpenDeploy, or a version of it, as entirely their own work.
+
+3. Names, section 7(e). This license gives no right to use the names and logos of OpenDeploy and XiomTech as
+   the name of another product or service. A changed version that is given to others has a name and a logo of
+   its own. The credit of term 1 stays.
+
+
+PARTS BY OTHERS
 
 This product is derived from Dokploy (https://github.com/Dokploy/dokploy),
-Copyright 2026-present Dokploy Technology, Inc., licensed under the Apache License, Version 2.0.
+Copyright 2026-present Dokploy Technology, Inc., licensed under the Apache License, Version 2.0
+(LICENSE-APACHE). Those parts stay under that license.
 
 The server was rewritten in Rust and changed. The files in "migrations" are taken from Dokploy
 unchanged. No code from its "proprietary" directories is included.
 OpenDeploy is not affiliated with or endorsed by Dokploy Technology, Inc.
+
+The web interface is that of Dokploy, Apache License 2.0. Its files are in web/upstream, unchanged; the
+version and commit are in web/upstream/VERSION and the license in web/upstream/LICENSE.MD. What
+OpenDeploy changes is in web/overrides and web/vite.config.ts. The parts that Dokploy keeps in
+"proprietary" directories are not copied; web/overrides has its own small replacements for them.
 
 Third-party parts keep their own licenses: the Inter font (assets/fonts/LICENSE), the Geist Mono font
 (SIL Open Font License 1.1, Copyright 2024 The Geist Project Authors), the Poppins font (SIL Open Font
 License 1.1, Copyright 2020 The Poppins Project Authors), Lucide icons
 (assets/icons/LICENSE-lucide), Simple Icons (CC0), the logos of AI models from LobeHub Icons (MIT License,
 Copyright 2023 LobeHub) and xterm.js (assets/xterm).
-
-The web interface is that of Dokploy, Apache License 2.0. Its files are in web/upstream, unchanged; the
-version and commit are in web/upstream/VERSION and the license in web/upstream/LICENSE.MD. What
-OpenDeploy changes is in web/overrides and web/vite.config.ts. The parts that Dokploy keeps in
-"proprietary" directories are not copied; web/overrides has its own small replacements for them.
 Provider logos remain trademarks of their respective owners.

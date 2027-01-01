@@ -1,0 +1,29 @@
+OpenDeploy paid license for companies
+
+This text gives rights only to a company that holds a valid license key issued by XiomTech
+(https://xiomtech.net). Everybody else uses OpenDeploy under LICENSE and NOTICE. A key can be requested at
+https://xiomtech.net/contact.
+
+1. Who. The license belongs to the company named in the key. It cannot be sold, lent or passed on without the
+   written consent of XiomTech. People who work for the company, and contractors while they work for it, may
+   use it on its behalf.
+
+2. What. Until the last day named in the key, and on no more servers than the key names, the company may run
+   and change OpenDeploy without the duties of the GNU Affero General Public License and without the
+   additional terms in NOTICE. It does not have to publish its changes, and it may remove the credit line.
+
+3. Limits. The company may not sell, rent or offer OpenDeploy, or a changed version of it, as a product or
+   service of its own, unless XiomTech has agreed to that in writing. It may not publish its key.
+
+4. End. When the last day has passed, OpenDeploy keeps running. From then on LICENSE and NOTICE apply again.
+   The license ends at once if the company breaks these terms and does not put it right within 30 days after
+   XiomTech has asked for it in writing.
+
+5. Parts by others. Parts of Dokploy and of other authors stay under their own licenses, see NOTICE. Their
+   notices must stay.
+
+6. No warranty. OpenDeploy is provided as it is, without warranty of any kind. As far as the law allows,
+   XiomTech is not liable for damage that comes from using it, and never for more than the company paid for the
+   license in the last twelve months.
+
+An agreement signed by XiomTech and the company takes precedence over this text.

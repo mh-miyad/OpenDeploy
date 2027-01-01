@@ -402,10 +402,23 @@ import { Input } from "~/components/ui/input";
 		`await test${kind}Connection({ notificationId: notificationId || undefined,`,
 	]),
 	"src/components/layouts/sidebar.tsx": [
+		[
+			'							whitelabeling?.footerText ? "justify-between" : "justify-center",\n',
+			'							"justify-between",\n',
+		],
+		["mt-3 flex h-4 items-center gap-3 px-1", "mt-3 flex items-start gap-3 px-1"],
+		[
+			"						{whitelabeling?.footerText && (\n",
+			"						<MenuCredit />\n						{whitelabeling?.footerText && (\n",
+		],
+		[
+			"{whitelabeling?.footerText ? version : `Version ${version}`}",
+			"{version}",
+		],
 		["	FolderKanban,\n", "	FolderKanban,\n	FolderOpen,\n	Sparkles,\n"],
 		[
 			'import { api } from "~/utils/api";\n',
-			'import { GlassOrb } from "~/components/shared/glass-button";\nimport { api } from "~/utils/api";\n',
+			'import { MenuCredit } from "~/components/shared/credit";\nimport { GlassOrb } from "~/components/shared/glass-button";\nimport { api } from "~/utils/api";\n',
 		],
 		[
 			'								className={cn(\n									itemClass(active, collapsed),\n',

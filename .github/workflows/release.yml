@@ -78,6 +78,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
         with:
           merge-multiple: true
@@ -92,4 +93,4 @@ jobs:
           version=$(./opendeploy-x86_64-linux version)
           gh release create "v$version" --target "$GITHUB_SHA" --title "OpenDeploy $version" \
             --notes "Install or update: https://github.com/$GH_REPO#install" --generate-notes \
-            opendeploy-*-linux opendeploy-*-linux.gz SHA256SUMS
+            opendeploy-*-linux opendeploy-*-linux.gz SHA256SUMS LICENSE LICENSE-APACHE NOTICE

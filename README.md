@@ -18,7 +18,7 @@
 <p align="center">
   <a href="https://github.com/mh-miyad/OpenDeploy/releases/latest"><img src="https://img.shields.io/github/v/release/mh-miyad/OpenDeploy?color=3b5bff" alt="Latest release"></a>
   <a href="https://github.com/mh-miyad/OpenDeploy"><img src="https://img.shields.io/github/stars/mh-miyad/OpenDeploy?color=3b5bff" alt="Stars"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-3b5bff" alt="License: Apache 2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL_3.0-3b5bff" alt="License: AGPL 3.0"></a>
   <img src="https://img.shields.io/badge/written_in-Rust-3b5bff" alt="Written in Rust">
 </p>
 
@@ -151,8 +151,19 @@ OpenDeploy is useful to you, give it a star.
 
 ## License
 
-OpenDeploy is a project of [XiomTech](https://xiomtech.net), under the Apache License 2.0, see [LICENSE](LICENSE) and
-[NOTICE](NOTICE). It began as a port of [Dokploy](https://github.com/Dokploy/dokploy) to Rust and is not affiliated with
-it. Code under the `proprietary` directories of Dokploy has a separate license and is not part of OpenDeploy. The
-terminal in the browser is [xterm.js](https://github.com/xtermjs/xterm.js) (MIT license). Dokploy and Coolify are names
-of their owners.
+OpenDeploy is a project of [XiomTech](https://xiomtech.net). It is free and open source under the
+[AGPL 3.0](LICENSE), with the terms in [NOTICE](NOTICE):
+
+- Use it for anything, at home and at work, on as many servers as you like. Every feature is included.
+- If you change it and let others use it, publish your changes under the same license.
+- Keep the credit to XiomTech. Do not present OpenDeploy as your own work, and give your version its own name.
+
+Does your company want to keep its changes private, or put its own name on OpenDeploy? Get a
+[paid license](https://opendeploy.xiomtech.net/docs/license/).
+
+By sending a change you agree that XiomTech may publish it under the AGPL and offer it in the paid license.
+
+OpenDeploy began as a port of [Dokploy](https://github.com/Dokploy/dokploy) to Rust and is not affiliated with it. Those
+parts stay under the [Apache License 2.0](LICENSE-APACHE), like OpenDeploy 0.5.5 and older. Code under the `proprietary`
+directories of Dokploy is not part of OpenDeploy. The terminal in the browser is
+[xterm.js](https://github.com/xtermjs/xterm.js) (MIT license). Dokploy and Coolify are names of their owners.

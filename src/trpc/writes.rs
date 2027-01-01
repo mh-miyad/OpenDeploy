@@ -132,6 +132,10 @@ pub async fn run(
         ("dokploy", "takeOver") => dokploy::take_over(app, actor).await?,
         ("dokploy", "start") => dokploy::start(app, actor).await?,
         ("dokploy", "remove") => dokploy::remove(app, actor).await?,
+        ("license", "save") => {
+            crate::license::save(app, actor, &Input::new(input).text("key")).await?
+        }
+        ("license", "remove") => crate::license::remove(app, actor).await?,
         ("network", "import") => machine::import_networks(app, actor, &Input::new(input)).await?,
         ("project", "completeOnboarding" | "saveOnboardingStep") => json!({"success": true}),
         _ => {
