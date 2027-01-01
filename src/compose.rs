@@ -1311,7 +1311,14 @@ fn up_script(s: &Service, domains: &[Value], changed: Option<&str>) -> AppResult
         let folder = file.rsplit_once('/').map_or("", |(f, _)| f);
         let lines: Vec<String> = env
             .iter()
-            .map(|(k, v)| format!("{k}={}", env_value(v)))
+            .map(|(k, v)| {
+                // `docker stack` takes `env_file` lines literally, so quotes would end up in the value.
+                if is_stack(s) {
+                    format!("{k}={v}")
+                } else {
+                    format!("{k}={}", env_value(v))
+                }
+            })
             .collect();
         let path = if folder.is_empty() {
             ".env".into()
@@ -1867,12 +1874,13 @@ mod tests {
         let mut stack = compose("stack");
         stack.row["randomize"] = true.into();
         stack.row["suffix"] = "sfx".into();
-        stack.env = "MULTI=\"a\\nb\"\nPASS='x$y'".into();
+        stack.row["createEnvFile"] = true.into();
+        stack.env = "PASS='x$y'".into();
         let text = up_script(&stack, &[domain()], None).unwrap();
         assert!(text.contains("export APP_NAME='x-1'"), "{text}");
         assert!(text.contains("export COMPOSE_PROJECT_NAME='x-1'"), "{text}");
         assert!(text.contains("export COMPOSE_PREFIX='sfx'"), "{text}");
-        assert!(text.contains(r#"MULTI="a\nb""#), "{text}");
+        assert!(text.contains("\nPASS=x$y\n"), "{text}");
         assert!(text.contains(r#"{"deploy":{"labels":"#), "{text}");
 
         let mut off = compose("docker-compose");

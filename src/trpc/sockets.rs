@@ -21,7 +21,7 @@ use crate::auth::same_origin;
 use crate::error::{AppError, AppResult, bad};
 use crate::exec::{Event, Feed, Session, Target, as_root};
 use crate::util::{is_docker_name, quote, random};
-use crate::{App, jobs, servers, swarm, terminal};
+use crate::{App, databases, jobs, servers, swarm, terminal};
 
 const PAUSE: Duration = Duration::from_millis(400);
 
@@ -658,7 +658,8 @@ async fn subscribe(app: App, actor: Actor, mut request: Value, send: mpsc::Sende
             let service = input.text(&format!("{area}Id"));
             if swarm::is_busy(&app, &service) {
                 api::allow(&actor, &name, &service, &input)?;
-                let current = swarm::load(&app, &actor, area, &service).await?;
+                let table = databases::Kind::parse(area)?.slug();
+                let current = swarm::load(&app, &actor, table, &service).await?;
                 let title = format!("Deploy {} {}", database_label(area), current.name());
                 let mut noticed = false;
                 while swarm::is_busy(&app, &service) && !send.is_closed() {
@@ -677,7 +678,7 @@ async fn subscribe(app: App, actor: Actor, mut request: Value, send: mpsc::Sende
                 if send.is_closed() {
                     return Ok(Value::Null);
                 }
-                let after = swarm::load(&app, &actor, area, &service).await?;
+                let after = swarm::load(&app, &actor, table, &service).await?;
                 match after.text("applicationStatus") {
                     "done" => {
                         say(data(finished)).await;
