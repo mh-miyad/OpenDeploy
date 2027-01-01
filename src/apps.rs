@@ -935,6 +935,11 @@ async fn start(app: &App, actor: &Actor, plan: Plan) -> AppResult<String> {
                 drop(turn);
             }
             job.line("Starting service.");
+            if plan.image == image_tag(s.app_name()?, &plan.deployment)
+                && let Some(id) = image_id(&target, &plan.image).await?
+            {
+                spec["TaskTemplate"]["ContainerSpec"]["Image"] = id.into();
+            }
             swarm::deploy(&target, spec, plan.auth.as_ref(), &job).await?;
             if plan.preview.is_none() {
                 let automatic = plan.automatic.is_some();
@@ -1017,6 +1022,17 @@ pub async fn describe_commit(
 
 fn image_tag(app_name: &str, deployment: &str) -> String {
     format!("{app_name}:d-{deployment}")
+}
+
+/// Swarm looks for every name on Docker Hub first, even for an image that was made here, and that
+/// takes seconds. An ID it only looks for here.
+async fn image_id(target: &Target, image: &str) -> AppResult<Option<String>> {
+    let script = format!(
+        "docker image inspect -f '{{{{.Id}}}}' {} 2>/dev/null || true",
+        quote(image)
+    );
+    let id = target.root(&script).await?.stdout.trim().to_string();
+    Ok(id.starts_with("sha256:").then_some(id))
 }
 
 fn repositories(s: &Service, registries: &Registries) -> AppResult<Vec<String>> {

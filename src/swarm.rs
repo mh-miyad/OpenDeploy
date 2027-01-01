@@ -715,6 +715,9 @@ async fn inspect_with_status(target: &Target, name: &str) -> AppResult<Value> {
         .1)
 }
 
+/// How long a new version has to run before it counts as started.
+const STEADY: Duration = Duration::from_secs(4);
+
 async fn wait(target: &Target, spec: &Value, name: &str, version: i64, job: &Job) -> AppResult<()> {
     let fixed = fixed_replicas(&spec["Mode"]);
     if fixed == Some(0) {
@@ -722,10 +725,10 @@ async fn wait(target: &Target, spec: &Value, name: &str, version: i64, job: &Job
     }
     let job_mode = is_job(&spec["Mode"]);
     let started = Instant::now();
-    let mut stable = 0;
+    let mut steady: Option<Instant> = None;
     let mut problem = String::from("it did not become ready");
     while started.elapsed() < Duration::from_secs(300) {
-        job.pause(Duration::from_secs(2)).await?;
+        job.pause(Duration::from_secs(1)).await?;
         let service = inspect_with_status(target, name).await?;
         let filter = format!("%7B%22service%22%3A%5B%22{name}%22%5D%7D");
         let (_, tasks) = api(
@@ -791,9 +794,11 @@ async fn wait(target: &Target, spec: &Value, name: &str, version: i64, job: &Job
                     || job_mode && state(t) == "complete"
             })
             .count();
-        // Seen running several times in a row, so a process that exits at once is not a success.
-        stable = if running >= wanted { stable + 1 } else { 0 };
-        if stable >= 3 && update != "updating" {
+        // A process that exits at once is not a success.
+        steady = steady
+            .or(Some(Instant::now()))
+            .filter(|_| running >= wanted);
+        if steady.is_some_and(|since| since.elapsed() >= STEADY) && update != "updating" {
             return Ok(());
         }
     }
