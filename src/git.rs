@@ -1342,7 +1342,7 @@ pub async fn authorize(
 }
 
 /// Where people see that an account is connected.
-fn connected(kind: &str) -> Redirect {
+fn to_providers(kind: &str) -> Redirect {
     Redirect::to(match kind {
         "gitea" => "/settings/git-providers?connected=true",
         _ => "/settings/git-providers",
@@ -1405,7 +1405,7 @@ pub async fn oauth_callback(
     ];
     exchange(&account, &form, &mut tx).await?;
     tx.commit().await?;
-    Ok(connected(&kind))
+    Ok(to_providers(&kind))
 }
 
 pub async fn github_setup(
@@ -1450,7 +1450,7 @@ async fn install(app: &App, account: &Account, installation: &str) -> AppResult<
         .bind(&account.id)
         .execute(&app.pool)
         .await?;
-    Ok(connected("github"))
+    Ok(to_providers("github"))
 }
 
 /// For an app that was installed at GitHub without coming from here.
