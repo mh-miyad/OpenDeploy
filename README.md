@@ -1,143 +1,158 @@
 <p align="center">
+  <a href="https://opendeploy.xiomtech.net">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.webp">
+      <img src="docs/images/banner-light.webp" alt="OpenDeploy. AI models, apps and databases on your own server.">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://opendeploy.xiomtech.net"><b>Website</b></a>&emsp;
+  <a href="https://opendeploy.xiomtech.net/docs"><b>Docs</b></a>&emsp;
+  <a href="#install"><b>Install</b></a>&emsp;
+  <a href="#compared-with-dokploy-and-coolify"><b>Comparison</b></a>&emsp;
+  <a href="https://github.com/mh-miyad/OpenDeploy/releases"><b>Releases</b></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/mh-miyad/OpenDeploy/releases/latest"><img src="https://img.shields.io/github/v/release/mh-miyad/OpenDeploy?color=3b5bff" alt="Latest release"></a>
+  <a href="https://github.com/mh-miyad/OpenDeploy"><img src="https://img.shields.io/github/stars/mh-miyad/OpenDeploy?color=3b5bff" alt="Stars"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-3b5bff" alt="License: Apache 2.0"></a>
+  <img src="https://img.shields.io/badge/written_in-Rust-3b5bff" alt="Written in Rust">
+</p>
+
+OpenDeploy turns a Linux server into your own cloud. Press one button, and an AI model, a website or a database runs
+there, with a domain and HTTPS. You look after the server itself on the same page. It is one small program written in
+Rust, free and open source.
+
+<a href="https://opendeploy.xiomtech.net/clips/opendeploy.mp4">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png">
-    <img src="docs/images/banner-light.png" alt="OpenDeploy. Paste a Git address, get a running website. Your apps, databases and servers in one place.">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/film-still.webp">
+    <img src="docs/images/film.webp" alt="A short film: deploy an AI model, chat with it on a website, drop a folder to put a site online, and move from Dokploy with one click">
   </picture>
-</p>
+</a>
 
-<p align="center">
-  <a href="https://github.com/mh-miyad/OpenDeploy/actions/workflows/tests.yml"><img src="https://github.com/mh-miyad/OpenDeploy/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
-  <a href="https://github.com/mh-miyad/OpenDeploy/releases/latest"><img src="https://img.shields.io/github/v/release/mh-miyad/OpenDeploy?color=18181b" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-18181b" alt="License: Apache 2.0"></a>
-  <img src="https://img.shields.io/badge/written_in-Rust-18181b" alt="Written in Rust">
-</p>
-
-<p align="center">
-  <a href="#install">Install</a>&emsp;
-  <a href="#why-opendeploy">Why OpenDeploy</a>&emsp;
-  <a href="#features">Features</a>&emsp;
-  <a href="#compared-with-dokploy-and-coolify">Comparison</a>&emsp;
-  <a href="docs/guide.md">Guide</a>
-</p>
-
-OpenDeploy turns a plain Linux server into your own Vercel or Heroku, and lets you run the server itself from the
-same page: firewall, updates, files, terminal. It is free and open source.
+<p align="center"><a href="https://opendeploy.xiomtech.net/clips/opendeploy.mp4">Watch it with sound</a></p>
 
 ## Install
 
-On an empty server with Ubuntu, 1 GB of memory and 20 GB of disk or more:
+On a server with Ubuntu, 1 GB of memory and 20 GB of disk or more:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mh-miyad/OpenDeploy/main/install.sh -o install.sh
+curl -fsSLO https://raw.githubusercontent.com/mh-miyad/OpenDeploy/main/install.sh
 sudo bash install.sh
 ```
 
-After about a minute it prints a link that creates your account. Open it, press **Deploy a repository** and paste a
-Git address. There is nothing else to set up: Docker, the database, the web server and the firewall are taken care of.
+After about a minute it prints a link. Open it and create your account. Docker, the database, the web server and the
+firewall are taken care of.
 
-It also runs on [your own computer](docs/guide.md#on-your-own-computer) with Linux, Windows or Mac.
+It also runs on [your own computer](docs/guide.md#on-your-own-computer) with Linux, Windows or Mac, and next to a
+Dokploy that is already there.
+
+## What you can do with it
+
+### Run an AI model with one click
+
+OpenDeploy reads the processor, memory and disk of your server and marks the models that fit, from Gemma and Qwen to
+what you find on Hugging Face. You get an API that works like the one of OpenAI, and a chat for your website with one
+line of code. [AI models](https://opendeploy.xiomtech.net/docs/ai-models)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/project-dark.png">
-  <img src="docs/images/project-light.png" alt="A project in OpenDeploy with its applications and databases">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/deploy-ai-model-still.webp">
+  <img src="docs/images/deploy-ai-model.webp" alt="Choosing an AI model. Every model shows whether it fits the server">
 </picture>
 
-> [!NOTE]
-> OpenDeploy is new. It has been tested on Ubuntu 24.04 machines in containers, not on rented servers. Try it on an
-> empty server before you trust it with something important. [What has been tested, part by part](docs/status.md)
+### Drop a folder and it is online
 
-## Why OpenDeploy
+Drop a finished site or a whole project. OpenDeploy finds out what it is, builds it and gives it an address. For the
+next version, drop the new files on the page of that app. Or connect Git, and every push goes online by itself.
+[Put an app online](https://opendeploy.xiomtech.net/docs/apps)
 
-- **Small.** One program of 35 MB that takes about 15 MB of memory after its start. With Docker, the web server, one
-  application and its PostgreSQL and Redis, a 1 GB server used 640 MB.
-- **No Dockerfile needed.** It recognizes Next.js, .NET, Laravel, Django, Spring Boot, Go and more, and builds them.
-- **The databases come along.** If the code uses PostgreSQL, MySQL, MariaDB, MongoDB or Redis, OpenDeploy starts that
-  database and passes its address to the application.
-- **The server too, not only the apps.** Install updates, change firewall rules, edit files and restart services
-  without typing commands.
-- **Protected from the first minute.** The page that creates the owner account closes an hour after the start. The
-  firewall goes on, addresses that guess passwords are blocked, and security updates install themselves.
-- **At home with Dokploy.** The same look, templates, Compose files and backups.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/drop-a-folder-still.webp">
+  <img src="docs/images/drop-a-folder.webp" alt="A folder is dropped on the start page, built and put online">
+</picture>
 
-## Features
+### Move from Dokploy with one button
 
-**Applications**
+Install OpenDeploy next to Dokploy and press "Move everything here". Projects, databases, domains and accounts come
+along, and your apps keep running. [Move from Dokploy](https://opendeploy.xiomtech.net/docs/move)
 
-- From GitHub, GitLab, Gitea, Bitbucket or any Git address, from a Docker image or from a zip file
-- Built without a Dockerfile: Node.js, .NET, PHP, Python, Ruby on Rails, Java, Go, Rust, Deno, Hugo, plain HTML
-- Or with a Dockerfile or Paketo, and with Nixpacks, Railpack or Heroku, which are not fully tested yet
-- Deploy on every push, previews for pull requests at GitHub, going back to an older version
-- Docker Compose, Swarm stacks and ready-made templates
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/move-from-dokploy-still.webp">
+  <img src="docs/images/move-from-dokploy.webp" alt="Everything of a Dokploy moves to OpenDeploy after one click">
+</picture>
 
-**Domains**
+### Or just ask Claude
 
-- HTTPS certificates from Let's Encrypt, redirects, paths, password protection
-- A free address for every application until you have a domain
-- DNS records at Cloudflare, Route 53, Porkbun, Infomaniak and OVH
-- Cloudflare Tunnel for machines without a public address
-
-**Databases and backups**
-
-- PostgreSQL, MySQL, MariaDB, MongoDB, Redis and libSQL
-- Backups of databases, volumes and OpenDeploy itself to S3 storage, on a timetable, with restore
-
-**Servers**
-
-- Packages and updates, firewall, services, restart, any command
-- File manager and terminal in the browser, for the server and for containers
-- Monitoring with messages when a server is overloaded or cannot be reached
-- More servers over SSH: connect one with its IP address and password, and choose whether OpenDeploy sets it up,
-  leaves what runs there alone, or only watches
-- Moving an application with its data to another server
-
-**People and security**
-
-- Organizations, members, and rights per project, environment and service
-- Two-factor sign-in, passkeys, list of sessions
-- Encrypted SSH keys and variables, also from vaults such as HashiCorp and AWS
-
-**Automation**
-
-- API with keys, webhooks, scheduled commands
-- Notifications by email, Slack, Discord, Telegram, Teams and more
+OpenDeploy has an MCP server. Claude, Cursor and VS Code can deploy your apps, read the logs and tell you why
+something failed. [MCP server](https://opendeploy.xiomtech.net/docs/mcp)
 
 ## Compared with Dokploy and Coolify
 
-Both are good and have years of use behind them. This is where OpenDeploy differs.
+Both are good panels with years of use behind them, and OpenDeploy is the newcomer. This is where it differs.
 
 | | OpenDeploy | Dokploy | Coolify |
 | --- | --- | --- | --- |
+| Written in | **Rust** | TypeScript, Node.js | PHP, Laravel |
+| Requests per second | **615** | 214 | 152 |
+| Memory at rest | **5 MB** | 153 MB | 397 MB |
+| Memory under load | **17 MB** | 465 MB | 419 MB |
+| Starts in | **0.1 s** | 3.6 s | 7 s |
+| Size on the disk | **57 MB** | 928 MB | 609 MB |
 | Server it asks for | 1 GB memory, 20 GB disk | [2 GB, 30 GB](https://docs.dokploy.com/docs/core/installation) | [2 GB, 30 GB](https://coolify.io/docs/get-started/installation) |
-| Databases the code needs | Found in the code, started and connected | You create and connect them | You create and connect them |
-| Another server | IP address and password, or an SSH key | [A command that you run on that server](https://dokploy.com/blog/sandboxes-cloud-servers-project-export-import-security-hardening), or an SSH key | [SSH key, added on that server first](https://coolify.io/docs/core/infrastructure/servers/add-server) |
-| Firewall of the server | Rules in the web interface | Shows whether ufw is on | [Set up by hand](https://coolify.io/docs/core/infrastructure/servers/firewall) |
-| Package updates of the server | In the web interface | By hand | [In the web interface](https://coolify.io/docs/core/infrastructure/servers/server-patching) |
-| File manager | Servers and containers | No | [Containers](https://coolify.io/docs/core/container-file-browser) |
-| Experience | New | Widely used | Widely used |
+| AI models | Checks your server, then one click. With an API and a website chat | Templates with Ollama | Ollama with Open WebUI as a ready-made service |
+| Databases your code needs | Found, started and connected | You create and connect them | You create and connect them |
+| Firewall | Rules in the browser | Shows whether ufw is on | [Set up by hand](https://coolify.io/docs/core/infrastructure/servers/firewall) |
 
-Checked on 23 December 2026 against the documentation of both. What is said about firewall, package updates and
-files in Dokploy comes from the code of version 0.30.11; the code of 0.31 was not checked. If something here is wrong
-or out of date, please open an issue.
+<details>
+<summary>How this was measured</summary>
+
+Every panel held 11 projects and was asked for their list, 32 times at once. Measured on 1 January 2027 on a machine
+with 12 processor threads and 6 GB of memory, with the published programs: OpenDeploy 0.5.0, Dokploy 0.32.2 and
+Coolify 4.7.13. Memory is the panel without its database, as Docker and systemd count it. Size is the program of
+OpenDeploy and the Docker images of the others. In the browser a page opens about as fast in OpenDeploy as in Dokploy,
+0.46 and 0.49 seconds: what you gain is room on the server. What the others ask for and offer comes from their
+documentation, checked on 23 December 2026. If something is wrong or out of date, please open an issue.
+
+</details>
+
+## Everything else a server needs
+
+- **Apps** from GitHub, GitLab, Gitea, Bitbucket or any Git address, from a Docker image or a zip file. Next.js,
+  Laravel, Django, Spring Boot, .NET, Go, PHP, Rails, Rust and plain HTML need no Dockerfile. Previews for pull requests
+  at GitHub, and one click back to an older version.
+- **Docker Compose**, Swarm stacks and hundreds of ready-made templates.
+- **Databases:** PostgreSQL, MySQL, MariaDB, MongoDB, Redis and libSQL. Backups to S3 storage on a timetable, with
+  restore.
+- **Domains** with certificates from Let's Encrypt, a free address until you have your own, DNS records at Cloudflare,
+  Route 53, Porkbun, Infomaniak and OVH, and Cloudflare Tunnel for a computer at home.
+- **Servers:** updates, firewall, services, files and a terminal in the browser. Add more servers with an IP address and
+  password or an SSH key. A message when one is overloaded or gone.
+- **People** with rights for each project and service, two-factor sign-in and passkeys.
+- **Security from the first minute:** the firewall goes on, addresses that guess passwords are blocked, and security
+  updates install themselves.
+- **Automation:** API with keys, webhooks, scheduled commands, and news by email, Slack, Discord, Telegram and Teams.
+
+## Updates
+
+A new version appears as a button in the panel. Press it, and the download is checked and the new version opens by
+itself. Your apps keep running, and the version before is kept.
 
 ## Learn more
 
-- [Guide](docs/guide.md): install options, HTTPS, connecting servers, updates, going back, moving from Dokploy
-- [Status](docs/status.md): every part, how it was tested, and what is missing
+- [Docs](https://opendeploy.xiomtech.net/docs) on the website
+- [Guide](docs/guide.md): install options, HTTPS, connecting servers, going back, running it from source
+- [Status](docs/status.md): every part and how it was tested
 
-## Development
-
-Needs Rust and PostgreSQL. [How to run it](docs/guide.md#run-it-by-hand)
-
-```sh
-cargo test
-```
-
-`tests/quick-connect.sh` connects to an SSH server in a container. It needs PostgreSQL and Docker, and runs on
-GitHub for every push to `main`.
+Found a problem, or missing something? [Open an issue](https://github.com/mh-miyad/OpenDeploy/issues). And if
+OpenDeploy is useful to you, give it a star.
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). OpenDeploy began as a port of
-[Dokploy](https://github.com/Dokploy/dokploy) to Rust and is not affiliated with it. Code under the `proprietary`
-directories of Dokploy has a separate license and is not part of OpenDeploy. The terminal in the browser is
-[xterm.js](https://github.com/xtermjs/xterm.js) (MIT license).
+OpenDeploy is a project of [XiomTech](https://xiomtech.net), under the Apache License 2.0, see [LICENSE](LICENSE) and
+[NOTICE](NOTICE). It began as a port of [Dokploy](https://github.com/Dokploy/dokploy) to Rust and is not affiliated with
+it. Code under the `proprietary` directories of Dokploy has a separate license and is not part of OpenDeploy. The
+terminal in the browser is [xterm.js](https://github.com/xtermjs/xterm.js) (MIT license). Dokploy and Coolify are names
+of their owners.

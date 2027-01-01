@@ -1,7 +1,9 @@
 # Status of every part
 
 "The TypeScript build" is [Dokploy](https://github.com/Dokploy/dokploy), from which OpenDeploy was ported. "Done" means
-that it works in the tests named here. None of it has run on a rented server yet.
+that it works in the tests named here. Since 1 January 2027 OpenDeploy also runs on a rented server with Ubuntu, 4
+processor cores and 16 GB of memory: installer, updates with the button, domains with HTTPS, apps, AI models and the
+move from Dokploy.
 
 | Area | State |
 | --- | --- |
@@ -51,6 +53,9 @@ that it works in the tests named here. None of it has run on a rented server yet
 | Traefik: editing its files, more ports, variables, dashboard behind a password | Done |
 | Single sign-on in front of a domain | Not part of this port: it belongs to the enterprise edition. Domains that use it are refused, so that they do not become public |
 | Docker Compose and Swarm stacks: written in the UI or from Git, variables, files, domains, logs | Done |
+| AI models: check of the server, models from Hugging Face, API with a key, website chat, voice | Done; tried with Gemma 4 E2B, Bonsai 2 2B and Qwen models on a rented x86 server. Not tried on ARM or on a second server. Graphics cards are not used |
+| Drop a folder or a zip file, also as the next version of an application | Done; tried with plain HTML, Vite, Astro, Node.js and a Dockerfile, and with an upload that was cut off in the middle |
+| Moving everything from a Dokploy on the same server | Done; tried with Dokploy 0.32.2 on a test machine and with a rented server in use, whose websites kept running |
 | Templates, importing an exported template, showing the Compose file as it will be deployed | Done; tried with a local template source, not with templates.dokploy.com |
 | Compose: isolated deployments, suffix on all names, extra networks, own command | Done; Docker's own YAML tags such as `!reset` are refused in combination with these |
 | Docker networks: create, import, delete; join applications, databases and Compose services to them | Done |
