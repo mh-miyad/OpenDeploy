@@ -76,8 +76,10 @@ const useDrop = (onDrop: (data: DataTransfer) => void, enabled: boolean) => {
 		};
 		const drop = (event: DragEvent) => {
 			if (!isFiles(event) || !event.dataTransfer) return;
-			event.preventDefault();
 			setIsOver(false);
+			// Another place on the page took the files already.
+			if (event.defaultPrevented) return;
+			event.preventDefault();
 			onDrop(event.dataTransfer);
 		};
 		window.addEventListener("dragover", over);
@@ -95,9 +97,11 @@ const useDrop = (onDrop: (data: DataTransfer) => void, enabled: boolean) => {
 
 const Result = ({
 	started,
+	isInside,
 	onAgain,
 }: {
 	started: Started;
+	isInside: boolean;
 	onAgain: () => void;
 }) => {
 	const utils = api.useUtils();
@@ -122,6 +126,7 @@ const Result = ({
 			utils.project.all.invalidate();
 			utils.environment.one.invalidate();
 			utils.application.one.invalidate();
+			utils.deployment.invalidate();
 		}
 	}, [isLive, hasFailed, utils]);
 
@@ -138,14 +143,18 @@ const Result = ({
 				<div className="flex min-w-0 flex-col gap-0.5">
 					<p className="font-medium">
 						{isLive
-							? `${started.name} is live`
+							? isInside
+								? `The new version of ${started.name} is live`
+								: `${started.name} is live`
 							: hasFailed
 								? `${started.name} could not be deployed`
 								: `Deploying ${started.name}`}
 					</p>
 					<p className="text-sm text-muted-foreground">
 						{hasFailed
-							? "The log of the application says why."
+							? isInside
+								? "The log under Deployments says why. Visitors get the version before again."
+								: "The log of the application says why."
 							: kind
 								? `Recognised as: ${kind}`
 								: "Finding out what it is"}
@@ -189,26 +198,28 @@ const Result = ({
 						</a>
 					</Button>
 				)}
-				<Button size="sm" variant="outline" asChild>
-					<Link
-						to="/project/$projectId"
-						params={{ projectId: started.projectId }}
-						search={{
-							environmentId: started.environmentId,
-							service: started.applicationId,
-							tab: hasFailed ? "deployments" : isLive ? "domains" : undefined,
-						}}
-					>
-						{hasFailed
-							? "Show the log"
-							: isLive
-								? "Use your own domain"
-								: "Show the application"}
-					</Link>
-				</Button>
+				{!isInside && (
+					<Button size="sm" variant="outline" asChild>
+						<Link
+							to="/project/$projectId"
+							params={{ projectId: started.projectId }}
+							search={{
+								environmentId: started.environmentId,
+								service: started.applicationId,
+								tab: hasFailed ? "deployments" : isLive ? "domains" : undefined,
+							}}
+						>
+							{hasFailed
+								? "Show the log"
+								: isLive
+									? "Use your own domain"
+									: "Show the application"}
+						</Link>
+					</Button>
+				)}
 				{(isLive || hasFailed) && (
 					<Button size="sm" variant="ghost" onClick={onAgain}>
-						Drop something else
+						{isInside ? "Drop another version" : "Drop something else"}
 					</Button>
 				)}
 			</div>
@@ -222,12 +233,15 @@ interface Props {
 	/** An application that gets new files, instead of a new one. */
 	application?: Existing;
 	buildPath?: string;
+	/** Shown on the page of that application. */
+	isInside?: boolean;
 }
 
 export const DropDeploy = ({
 	environmentId,
 	application,
 	buildPath,
+	isInside = false,
 }: Props) => {
 	const utils = api.useUtils();
 	const { data: permissions } = api.user.getPermissions.useQuery();
@@ -266,7 +280,9 @@ export const DropDeploy = ({
 			dropped,
 			(part) => setStep({ at: "sending", dropped, part }),
 		);
-		const domain = app.domains?.[0];
+		const domain =
+			app.domains?.find(({ https }: { https: boolean }) => https) ??
+			app.domains?.[0];
 		setStep({
 			at: "deploying",
 			started: {
@@ -357,6 +373,7 @@ export const DropDeploy = ({
 		return (
 			<Result
 				started={step.started}
+				isInside={isInside}
 				onAgain={() => setStep({ at: "waiting" })}
 			/>
 		);
@@ -410,24 +427,31 @@ export const DropDeploy = ({
 			<div
 				className={cn(
 					"flex flex-col items-center gap-4 rounded-xl border border-dashed px-4 py-8 text-center transition-colors",
+					isInside && "py-5 sm:flex-row sm:text-left",
 					isOver && "border-primary bg-primary/5",
 				)}
 			>
-				<FolderUp className="size-7 text-muted-foreground" aria-hidden />
-				<div className="flex max-w-md flex-col gap-1">
+				<FolderUp
+					className="size-7 shrink-0 text-muted-foreground"
+					aria-hidden
+				/>
+				<div
+					className={cn("flex max-w-md flex-col gap-1", isInside && "sm:flex-1")}
+				>
 					<p className="font-medium">
 						{isOver
 							? "Let go to deploy"
 							: application
-								? "Drop the new files here"
+								? "Drop the new version here"
 								: "Drop a folder or a zip file here"}
 					</p>
 					<p className="text-sm text-balance text-muted-foreground">
-						A finished site such as dist, or a whole project. OpenDeploy finds
-						out what it is, builds it and puts it online.
+						{isInside
+							? "A folder or a zip file. The address and the settings stay as they are."
+							: "A finished site such as dist, or a whole project. OpenDeploy finds out what it is, builds it and puts it online."}
 					</p>
 				</div>
-				<div className="flex flex-wrap justify-center gap-2">
+				<div className="flex shrink-0 flex-wrap justify-center gap-2">
 					<Button
 						type="button"
 						size="sm"

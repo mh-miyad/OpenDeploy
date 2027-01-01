@@ -89,6 +89,48 @@ const PATCHES: Record<string, [string, string][]> = {
 			'"Invalid schedule. Use 5 or 6 fields (e.g. 0 3 * * * for every day at 03:00) or an alias like @daily"',
 		],
 	],
+	// Dropped files have no push to Git, so the next version is dropped on the page of the application.
+	"src/components/dashboard/project/application-panel.tsx": [
+		[
+			`import { TransferService } from "~/components/dashboard/shared/transfer-service";
+`,
+			`import { NewVersion } from "~/components/dashboard/drop/new-version";
+import { TransferService } from "~/components/dashboard/shared/transfer-service";
+`,
+		],
+		[
+			`					content: (
+						<ShowDeployments
+							id={applicationId}
+							type="application"
+							serverId={serverId}
+							refreshToken={data?.refreshToken || ""}
+							initialOpenId={deployment}
+						/>
+					),`,
+			`					content: (
+						<>
+							<NewVersion applicationId={applicationId} />
+							<ShowDeployments
+								id={applicationId}
+								type="application"
+								serverId={serverId}
+								refreshToken={data?.refreshToken || ""}
+								initialOpenId={deployment}
+							/>
+						</>
+					),`,
+		],
+		[
+			`					content: <ShowGeneralApplication applicationId={applicationId} />,`,
+			`					content: (
+						<>
+							<NewVersion applicationId={applicationId} />
+							<ShowGeneralApplication applicationId={applicationId} />
+						</>
+					),`,
+		],
+	],
 	// People read a schedule in words more easily than as a cron expression.
 	"src/components/dashboard/application/schedules/show-schedules.tsx": [
 		[

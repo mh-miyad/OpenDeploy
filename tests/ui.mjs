@@ -167,18 +167,26 @@ try {
 		await live();
 		assert.match(serves("/"), /<p>two</);
 
+		const own = new URL(
+			await page.getByRole("link", { name: "Use your own domain" }).getAttribute("href"),
+			baseURL,
+		);
+		write("three");
+		await page.goto(`${own.pathname}?environmentId=${own.searchParams.get("environmentId")}&service=${own.searchParams.get("service")}`);
+		await page.getByText("Drop the new version here").waitFor();
+		await page.getByLabel("Folder to deploy").setInputFiles(site);
+		await page.getByText(`The new version of ${title} is live`).waitFor({ timeout: 150000 });
+		await shot("new-version");
+		assert.match(serves("/"), /<p>three</);
+
 		if (process.env.SQL) {
-			const project = new URL(
-				await page.getByRole("link", { name: "Use your own domain" }).getAttribute("href"),
-				baseURL,
-			);
-			const environmentId = project.searchParams.get("environmentId");
+			const environmentId = own.searchParams.get("environmentId");
 			const answer = await page.request.post("/api/trpc/application.create", {
 				headers: { origin: baseURL },
 				data: { json: { name: "Git", appName: `git-${mark}`, environmentId } },
 			});
 			const { applicationId } = (await answer.json()).result.data.json;
-			await showsGitAccounts(`${project.pathname}?environmentId=${environmentId}&service=${applicationId}`);
+			await showsGitAccounts(`${own.pathname}?environmentId=${environmentId}&service=${applicationId}`);
 		}
 	} finally {
 		rmSync(temporary, { recursive: true });
