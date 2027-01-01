@@ -1,4 +1,4 @@
-import { type ComponentProps, type PointerEvent, useId } from "react";
+import { type ComponentProps, useId } from "react";
 import { cn } from "~/lib/utils";
 
 const Star = () => {
@@ -28,26 +28,12 @@ export const GlassOrb = ({ className }: { className?: string }) => (
 	</span>
 );
 
-const followPointer = (event: PointerEvent<HTMLButtonElement>) => {
-	const box = event.currentTarget.getBoundingClientRect();
-	const part = ((event.clientX - box.left) / box.width) * 100;
-	event.currentTarget.style.setProperty("--glint", `${part.toFixed(1)}%`);
-};
-
 export const GlassButton = ({
 	className,
 	children,
 	...props
 }: ComponentProps<"button">) => (
-	<button
-		type="button"
-		className={cn("glass-button", className)}
-		onPointerMove={followPointer}
-		onPointerLeave={(event) =>
-			event.currentTarget.style.removeProperty("--glint")
-		}
-		{...props}
-	>
+	<button type="button" className={cn("glass-button", className)} {...props}>
 		<GlassOrb />
 		{children}
 	</button>

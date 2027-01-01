@@ -42,6 +42,8 @@ html {
 	--soft-from: #353539;
 	--soft-to: #29292c;
 	--soft-edge: rgb(255 255 255 / 0.1);
+	--strong-run: #7c7c86;
+	--soft-run: rgb(255 255 255 / 0.75);
 }
 
 html.light {
@@ -76,6 +78,8 @@ html.light {
 	--soft-from: #fdfdfd;
 	--soft-to: #e9e9ec;
 	--soft-edge: #ffffff;
+	--strong-run: #ffffff;
+	--soft-run: rgb(20 20 30 / 0.45);
 }
 
 body {
@@ -213,6 +217,65 @@ main .border-dashed {
 	filter: brightness(0.975);
 }
 
+/* A light runs along the edge. A wheel turns behind the button, and the filling leaves only the rim
+   free: the graphics card turns it, while a moving gradient would keep the processor busy. Buttons
+   that open a list look like a field and stay still, and so do those without a surface. */
+:is(button, a)[data-size]:is(
+		[data-variant="default"],
+		[data-variant="outline"],
+		[data-variant="secondary"],
+		[data-variant="destructive"]
+	):not([role="combobox"], [data-slot="popover-trigger"], [data-slot="table-head"] *),
+[data-app-shell] aside a[target="_blank"],
+.glass-button {
+	--run: var(--soft-run);
+	--light:
+		transparent 0 4%, var(--run) 17%, transparent 30% 54%, var(--run) 67%,
+		transparent 80%;
+	--gloss: inset 0 1px 0 var(--edge);
+	isolation: isolate;
+	overflow: clip;
+	border-radius: 999px;
+
+	&:not(.absolute) {
+		position: relative;
+	}
+
+	&[data-variant="default"] {
+		--run: var(--strong-run);
+	}
+
+	&[data-variant="destructive"] {
+		--run: var(--destructive);
+		background: color-mix(in srgb, var(--destructive) 16%, var(--card));
+	}
+
+	&::before,
+	&::after {
+		content: "";
+		position: absolute;
+		pointer-events: none;
+	}
+
+	&::before {
+		z-index: -2;
+		top: 50%;
+		left: 50%;
+		width: 150%;
+		aspect-ratio: 1;
+		translate: -50% -50%;
+		background: conic-gradient(var(--light));
+	}
+
+	&::after {
+		z-index: -1;
+		inset: 1.5px;
+		border-radius: inherit;
+		background: inherit;
+		box-shadow: var(--gloss);
+	}
+}
+
 /* Fields are filled. Their edge shows when they are used. The id, which nothing has, outranks the
    long selectors with which the interface draws an outline. */
 html:not(#_)
@@ -282,33 +345,21 @@ html:not(#_)
 	}
 }
 
-@property --glint {
-	syntax: "<percentage>";
-	inherits: true;
-	initial-value: 22%;
-}
-
-@property --turn {
-	syntax: "<angle>";
-	inherits: true;
-	initial-value: 0deg;
-}
-
-/* The one button of glass, for the models. Two lights run along its edge. */
+/* The one button of glass, for the models. Its light has all colors. */
 .glass-button {
-	--rainbow:
-		transparent calc(var(--glint) - 18%), #b98cff calc(var(--glint) - 9%),
-		#7fd6ff calc(var(--glint) - 3%), #fff3a0 calc(var(--glint) + 3%),
-		#ff9ecb calc(var(--glint) + 9%), transparent calc(var(--glint) + 18%);
-	position: relative;
-	isolation: isolate;
+	--light:
+		transparent 0 3%, #b98cff 10%, #7fd6ff 15%, #fff3a0 19%, #ff9ecb 24%,
+		transparent 31% 53%, #b98cff 60%, #7fd6ff 65%, #fff3a0 69%, #ff9ecb 74%,
+		transparent 81%;
+	--gloss:
+		inset 0 1px 1px rgb(255 255 255 / 0.35),
+		inset 0 0 12px rgb(255 255 255 / 0.1);
 	display: inline-flex;
 	flex: none;
 	align-items: center;
 	gap: 0.625rem;
 	height: 2.75rem;
 	padding: 0 1.125rem 0 0.3125rem;
-	border-radius: 999px;
 	color: #ffffff;
 	font-size: 0.9375rem;
 	font-weight: 500;
@@ -321,36 +372,16 @@ html:not(#_)
 			rgb(255 255 255 / 0.28),
 			transparent 60%
 		),
-		linear-gradient(rgb(92 96 102 / 0.94), rgb(62 65 70 / 0.94));
+		linear-gradient(#5c6066, #3e4146);
 	box-shadow:
-		inset 0 1px 1px rgb(255 255 255 / 0.5),
-		inset 0 -1px 1px rgb(255 255 255 / 0.25),
-		inset 0 0 12px rgb(255 255 255 / 0.12),
 		0 1px 2px rgb(0 0 0 / 0.2),
 		0 14px 28px -14px rgb(90 110 130 / 0.75);
 	transition:
-		--glint 700ms cubic-bezier(0.22, 1, 0.36, 1),
 		transform 200ms,
 		filter 200ms;
 
-	&::before {
-		content: "";
-		position: absolute;
-		inset: 0;
-		padding: 1.5px;
-		border-radius: inherit;
-		background:
-			linear-gradient(90deg, var(--rainbow)),
-			linear-gradient(rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.12));
-		mask:
-			linear-gradient(#000 0 0) content-box exclude,
-			linear-gradient(#000 0 0);
-		pointer-events: none;
-	}
-
 	&:is(:hover, :focus-visible) {
-		--glint: 78%;
-		filter: brightness(1.07);
+		filter: brightness(1.12);
 	}
 
 	&:focus-visible {
@@ -375,11 +406,8 @@ html:not(#_)
 			rgb(255 255 255 / 0.16),
 			transparent 60%
 		),
-		linear-gradient(rgb(52 52 55 / 0.9), rgb(34 34 36 / 0.9));
-	box-shadow:
-		inset 0 1px 1px rgb(255 255 255 / 0.22),
-		inset 0 0 12px rgb(255 255 255 / 0.06),
-		0 14px 28px -14px rgb(0 0 0 / 0.9);
+		linear-gradient(#37373a, #232325);
+	box-shadow: 0 14px 28px -14px rgb(0 0 0 / 0.9);
 }
 
 aside .glass-button,
@@ -391,10 +419,6 @@ aside .glass-button,
 	color: #ffffff;
 	font-size: 0.875rem;
 	--orb: 1.75rem;
-
-	&[aria-current="page"] {
-		--glint: 78%;
-	}
 }
 
 .glass-orb {
@@ -426,7 +450,6 @@ aside .glass-button,
 		padding: 7%;
 		border-radius: inherit;
 		background: conic-gradient(
-			from var(--turn),
 			#ffffff 0 8%,
 			#8fb7cf 12%,
 			#ffffff 20%,
@@ -455,13 +478,19 @@ aside .glass-button,
 }
 
 @media (prefers-reduced-motion: no-preference) {
-	:is(.glass-button:hover, .glass-button:focus-visible) .glass-orb::before {
-		animation: glass-turn 3s linear infinite;
+	[data-app-shell] aside a[target="_blank"]::before,
+	:is(button, a)[data-variant][data-size]:not(:disabled)::before {
+		animation: edge-turn 5s linear infinite;
+	}
+
+	.glass-button::before,
+	.glass-orb::before {
+		animation: edge-turn 4s linear infinite;
 	}
 }
 
-@keyframes glass-turn {
+@keyframes edge-turn {
 	to {
-		--turn: 360deg;
+		rotate: 1turn;
 	}
 }
