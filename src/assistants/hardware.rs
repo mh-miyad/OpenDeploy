@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::model::Model;
+use super::model::{Engine, Model, VOICE_DISK, VOICE_MEMORY};
 use crate::error::AppResult;
 use crate::exec::Target;
 
@@ -16,9 +16,6 @@ if root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null); then echo dock
 [ -d "$root" ] || root=/
 df -Pk "$root" | awk 'NR==2{print "disk="$4}'
 "#;
-
-/// The two programs around the model, which are downloaded once.
-const PROGRAMS_MB: u64 = 1500;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Level {
@@ -89,8 +86,12 @@ impl Facts {
         })
     }
 
-    pub fn fit(&self, model: &Model) -> (Level, String) {
-        let disk = model.megabytes() + PROGRAMS_MB;
+    pub fn fit(&self, model: &Model, voice: bool) -> (Level, String) {
+        let (mut memory, mut disk) = (model.memory, model.disk());
+        if voice {
+            memory += VOICE_MEMORY;
+            disk += VOICE_DISK;
+        }
         if !self.docker {
             return (Level::No, "Docker does not run on this server yet.".into());
         }
@@ -100,12 +101,18 @@ impl Facts {
                 format!("There is no build for this processor ({}).", self.arch),
             );
         }
-        if self.total < model.memory {
+        if model.engine == Engine::Openset && !self.avx2 {
+            return (
+                Level::No,
+                "Needs an x86 processor with AVX2, which this server does not have.".into(),
+            );
+        }
+        if self.total < memory {
             return (
                 Level::No,
                 format!(
                     "Needs {} of memory. This server has {}.",
-                    gb(model.memory),
+                    gb(memory),
                     gb(self.total)
                 ),
             );
@@ -120,12 +127,12 @@ impl Facts {
                 ),
             );
         }
-        if self.free < model.memory {
+        if self.free < memory {
             return (
                 Level::Tight,
                 format!(
                     "Needs {} of memory, and only {} is free. Other services may become slow or stop.",
-                    gb(model.memory),
+                    gb(memory),
                     gb(self.free)
                 ),
             );
@@ -156,23 +163,28 @@ mod tests {
 
     #[test]
     fn a_model_is_only_offered_where_it_fits() {
-        let model = &CATALOG[0];
-        let level = |f: &Facts| f.fit(model).0;
-        assert_eq!(level(&facts(8000, 6000)), Level::Good);
-        assert_eq!(level(&facts(8000, model.memory - 1)), Level::Tight);
-        assert_eq!(level(&facts(model.memory - 1, 500)), Level::No);
+        let (fast, simple) = (&CATALOG[0], &CATALOG[1]);
+        let level = |f: &Facts, m, voice| f.fit(m, voice).0;
+        assert_eq!(level(&facts(8000, 6000), fast, true), Level::Good);
+        assert_eq!(level(&facts(8000, fast.memory), fast, false), Level::Good);
+        assert_eq!(level(&facts(8000, fast.memory), fast, true), Level::Tight);
+        assert_eq!(level(&facts(fast.memory - 1, 500), fast, false), Level::No);
 
         let mut small_disk = facts(8000, 6000);
-        small_disk.disk = model.megabytes();
-        assert_eq!(level(&small_disk), Level::No);
+        small_disk.disk = fast.disk();
+        assert_eq!(level(&small_disk, fast, false), Level::Good);
+        assert_eq!(level(&small_disk, fast, true), Level::No);
+
         let mut old = facts(8000, 6000);
         old.avx2 = false;
-        assert_eq!(level(&old), Level::Tight);
+        assert_eq!(level(&old, fast, false), Level::No);
+        assert_eq!(level(&old, simple, false), Level::Tight);
         old.arch = "aarch64".into();
-        assert_eq!(level(&old), Level::Good);
+        assert_eq!(level(&old, fast, false), Level::No);
+        assert_eq!(level(&old, simple, false), Level::Good);
         old.arch = "riscv64".into();
-        assert_eq!(level(&old), Level::No);
-        assert_eq!(level(&Facts::default()), Level::No);
+        assert_eq!(level(&old, simple, false), Level::No);
+        assert_eq!(level(&Facts::default(), simple, false), Level::No);
     }
 
     #[test]

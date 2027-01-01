@@ -18,7 +18,7 @@ use crate::util::{app_name, random};
 use crate::{App, databases, notify, servers};
 use hardware::Level;
 
-const MAX_INSTRUCTIONS: usize = 6000;
+const MAX_INSTRUCTIONS: usize = 4000;
 const MAX_GREETING: usize = 300;
 const MAX_SITES: usize = 20;
 
@@ -40,9 +40,10 @@ pub async fn read(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResul
             let facts = hardware::look(&target).await?;
             let fits: Vec<Value> = model::CATALOG
                 .iter()
-                .map(|m| {
-                    let (level, text) = facts.fit(m);
-                    json!({"model": m.id, "level": level.name(), "text": text})
+                .flat_map(|m| [(m, false), (m, true)])
+                .map(|(m, voice)| {
+                    let (level, text) = facts.fit(m, voice);
+                    json!({"model": m.id, "voice": voice, "level": level.name(), "text": text})
                 })
                 .collect();
             Ok(json!({"facts": facts.json(), "fits": fits}))
@@ -82,7 +83,7 @@ pub async fn write(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResu
 async fn overview(app: &App, actor: &Actor) -> AppResult<Value> {
     let installed: Vec<Value> = sqlx::query_scalar(
         r#"select jsonb_build_object('composeId', c."composeId", 'name', c.name, 'model', m.model,
-             'status', c."composeStatus", 'server', coalesce(s.name, 'This server'),
+             'voice', m.voice, 'status', c."composeStatus", 'server', coalesce(s.name, 'This server'),
              'projectId', e."projectId", 'environmentId', e."environmentId")
            from opendeploy.local_model m join compose c on c."composeId" = m.compose_id
            join environment e on e."environmentId" = c."environmentId"
@@ -115,7 +116,7 @@ async fn overview(app: &App, actor: &Actor) -> AppResult<Value> {
 
 async fn installed(app: &App, actor: &Actor, compose: &str) -> AppResult<sqlx::postgres::PgRow> {
     Ok(sqlx::query(
-        r#"select m.model, c."appName" as app_name, c."serverId" as server
+        r#"select m.model, m.voice, c."appName" as app_name, c."serverId" as server
            from opendeploy.local_model m join compose c on c."composeId" = m.compose_id
            join environment e on e."environmentId" = c."environmentId"
            join project p on p."projectId" = e."projectId"
@@ -128,11 +129,11 @@ async fn installed(app: &App, actor: &Actor, compose: &str) -> AppResult<sqlx::p
 }
 
 async fn install(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
-    let model = model::find(&i.text("model"))?;
+    let (model, voice) = (model::find(&i.text("model"))?, i.flag("voice"));
     let (server, environment) = (i.server(), i.text("environmentId"));
     let place = check_place(app, actor, &server, &environment).await?;
     let (_, target) = servers::open(app, actor, &server).await?;
-    if let (Level::No, reason) = hardware::look(&target).await?.fit(model) {
+    if let (Level::No, reason) = hardware::look(&target).await?.fit(model, voice) {
         return bad(reason);
     }
     let new = NewService {
@@ -140,7 +141,7 @@ async fn install(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
         app_name: &app_name("local-ai"),
         environment: &environment,
         server: place,
-        file: &model::compose_file(model),
+        file: &model::compose_file(model, voice),
     };
     let nothing = Filled {
         env: String::new(),
@@ -148,9 +149,10 @@ async fn install(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
         domains: Vec::new(),
     };
     let compose = api::last_part(&add_service(app, actor, new, &nothing).await?);
-    sqlx::query("insert into opendeploy.local_model (compose_id, model) values ($1, $2)")
+    sqlx::query("insert into opendeploy.local_model (compose_id, model, voice) values ($1, $2, $3)")
         .bind(&compose)
         .bind(model.id)
+        .bind(voice)
         .execute(&app.pool)
         .await?;
     let job = compose::start_deploy(app, actor, &compose, Some("Install the local AI")).await?;
@@ -206,10 +208,14 @@ async fn save(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
         return bad(format!("Up to {MAX_SITES} websites are possible."));
     }
     let compose = i.text("composeId");
-    installed(app, actor, &compose).await.map_err(|e| match e {
+    let model = installed(app, actor, &compose).await.map_err(|e| match e {
         AppError::NotFound => AppError::BadRequest("Choose one of the installed models.".into()),
         e => e,
     })?;
+    let speech = i.flag("speech");
+    if speech && !model.get::<bool, _>("voice") {
+        return bad("This model was installed without a voice, so it cannot read answers aloud.");
+    }
     let id = match i.text("assistantId") {
         id if id.is_empty() => random(21),
         id => id,
@@ -231,7 +237,7 @@ async fn save(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
     .bind(greeting.trim())
     .bind(&color)
     .bind(&sites)
-    .bind(i.flag("speech"))
+    .bind(speech)
     .bind(i.flag("enabled"))
     .execute(&app.pool)
     .await?;
