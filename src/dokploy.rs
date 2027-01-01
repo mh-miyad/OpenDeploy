@@ -139,7 +139,7 @@ pub async fn remove(app: &App, actor: &Actor) -> AppResult<Value> {
     if is_on(&target).await? {
         return bad("Dokploy still runs. Move everything first.");
     }
-    let script = "for name in dokploy dokploy-redis dokploy-postgres; do
+    let script = "for name in dokploy dokploy-agent dokploy-redis dokploy-postgres; do
   ! docker service inspect $name >/dev/null 2>&1 || docker service rm $name >/dev/null || exit 1
 done";
     target.root(script).await?.ok()?;
