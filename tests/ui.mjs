@@ -5,6 +5,8 @@
 //   OWNER_EMAIL, OWNER_PASSWORD           signs in, on a server that has an owner; otherwise it creates one
 //   HEADED=1                              shows the browser
 //   DOCKER                                how to reach the Docker of the server, if not with "docker"
+//   SQL                                   a command that runs the SQL after it on the server's database;
+//                                         without it, the pages for connected Git accounts are left out
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -25,7 +27,8 @@ const page = await browser.newPage({ baseURL, viewport: { width: 1366, height: 8
 page.setDefaultTimeout(20000);
 const errors = [];
 page.on("pageerror", (e) => errors.push(`${new URL(page.url()).pathname}: ${e.message}`));
-page.on("response", (r) => r.status() >= 500 && errors.push(`${r.status()} ${r.url()}`));
+// The made-up Git accounts of this test cannot list repositories.
+page.on("response", (r) => r.status() >= 500 && !/get\w+Repositories/.test(r.url()) && errors.push(`${r.status()} ${r.url()}`));
 
 const shot = (name) => page.screenshot({ path: `evidence/${name}.png`, animations: "disabled" });
 const arrives = (path) => page.waitForURL((url) => url.pathname.startsWith(path));
@@ -42,6 +45,36 @@ const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
 		automaticPresenceSimulation: true,
 	},
 });
+
+// Git accounts normally arrive after a sign-in at the Git host, so these are written into the database.
+const showsGitAccounts = async (application) => {
+	const [command, ...first] = process.env.SQL.split(" ");
+	const hosts = [
+		["GitHub", "github", '"githubPrivateKey", "githubInstallationId"'],
+		["GitLab", "gitlab", "access_token, refresh_token"],
+		["Gitea", "gitea", "access_token, refresh_token"],
+		["Bitbucket", "bitbucket", '"appPassword", "apiToken"'],
+	];
+	for (const [, kind, columns] of hosts) {
+		const id = `${kind}-${mark}`;
+		execFileSync(command, [
+			...first,
+			`insert into git_provider ("gitProviderId", name, "providerType", "createdAt", "organizationId", "userId")
+			   select '${id}', 'My ${kind}', '${kind}', now()::text, organization_id, user_id from member limit 1;
+			 insert into ${kind} ("${kind}Id", "gitProviderId", ${columns}) values ('${id}', '${id}', 'x', 'x')`,
+		]);
+	}
+	await page.goto(application);
+	await page.getByRole("button", { name: "Repository", exact: true }).click();
+	const main = page.getByRole("main");
+	for (const [label, kind] of hosts) {
+		await main.getByRole("combobox").first().click();
+		await page.getByRole("option", { name: label }).click();
+		await main.getByRole("combobox").filter({ hasText: /^Select a \w+ Account$/i }).click();
+		await page.getByRole("option", { name: `My ${kind}` }).click();
+	}
+	await shot("git-accounts");
+};
 
 const signOut = async () => {
 	await page.getByRole("button", { name: "Account menu" }).click();
@@ -127,6 +160,20 @@ try {
 		await page.getByRole("button", { name: `Update ${title}` }).click();
 		await live();
 		assert.match(serves("/"), /<p>two</);
+
+		if (process.env.SQL) {
+			const project = new URL(
+				await page.getByRole("link", { name: "Use your own domain" }).getAttribute("href"),
+				baseURL,
+			);
+			const environmentId = project.searchParams.get("environmentId");
+			const answer = await page.request.post("/api/trpc/application.create", {
+				headers: { origin: baseURL },
+				data: { json: { name: "Git", appName: `git-${mark}`, environmentId } },
+			});
+			const { applicationId } = (await answer.json()).result.data.json;
+			await showsGitAccounts(`${project.pathname}?environmentId=${environmentId}&service=${applicationId}`);
+		}
 	} finally {
 		rmSync(temporary, { recursive: true });
 	}

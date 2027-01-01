@@ -76,10 +76,14 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             rows.retain(|a| a["aiId"] == i.text("aiId").as_str());
             only(rows)?
         }
-        "bitbucket.bitbucketProviders" => {
+        "github.githubProviders"
+        | "gitlab.gitlabProviders"
+        | "gitea.giteaProviders"
+        | "bitbucket.bitbucketProviders" => {
+            let (table, key, shown) = git_host(name);
             let rows = public(app, actor, name, i, &[]).await?;
-            let ids = shape::ids(rows.as_array().map_or(&[], Vec::as_slice), "bitbucketId");
-            let mut rows = find(app, &shape::BITBUCKET, "bitbucketId", &ids).await?;
+            let ids = shape::ids(rows.as_array().map_or(&[], Vec::as_slice), key);
+            let mut rows = find(app, table, key, &ids).await?;
             shape::one(
                 app,
                 &mut rows,
@@ -88,17 +92,10 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
                 &shape::GIT_PROVIDER,
             )
             .await?;
-            rows.iter()
-                .map(|r| pick(r, &["bitbucketId", "gitProvider"]))
-                .collect()
+            rows.iter().map(|r| pick(r, shown)).collect()
         }
         "github.one" | "gitlab.one" | "gitea.one" | "bitbucket.one" => {
-            let (table, key) = match name {
-                "github.one" => (&shape::GITHUB, "githubId"),
-                "gitlab.one" => (&shape::GITLAB, "gitlabId"),
-                "gitea.one" => (&shape::GITEA, "giteaId"),
-                _ => (&shape::BITBUCKET, "bitbucketId"),
-            };
+            let (table, key, _) = git_host(name);
             // Refuses providers the caller may not see.
             public(app, actor, name, i, &[key]).await?;
             let mut rows = find(app, table, key, &[i.text(key)]).await?;
@@ -134,6 +131,28 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         "telemetryProvider.serverStatus" => agents(app, actor, name, i).await?,
         _ => return Ok(None),
     }))
+}
+
+/// The table of a Git host, its key, and what the list of its accounts shows.
+fn git_host(name: &str) -> (&'static Table, &'static str, &'static [&'static str]) {
+    match name.split('.').next() {
+        Some("github") => (
+            &shape::GITHUB,
+            "githubId",
+            &["githubId", "githubUrl", "gitProvider"],
+        ),
+        Some("gitlab") => (
+            &shape::GITLAB,
+            "gitlabId",
+            &["gitlabId", "gitlabUrl", "gitProvider"],
+        ),
+        Some("gitea") => (&shape::GITEA, "giteaId", &["giteaId", "gitProvider"]),
+        _ => (
+            &shape::BITBUCKET,
+            "bitbucketId",
+            &["bitbucketId", "gitProvider"],
+        ),
+    }
 }
 
 async fn one_of(app: &App, actor: &Actor, t: &'static Table, id: &str) -> AppResult<Value> {

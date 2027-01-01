@@ -14,4 +14,4 @@ target/release/opendeploy > "$RUNNER_TEMP/panel.log" 2>&1 &
 panel=$!
 trap 'kill "$panel" 2>/dev/null || true; tail -n 50 "$RUNNER_TEMP/panel.log"' EXIT
 curl -fsS --retry 25 --retry-connrefused --retry-delay 1 "http://$HOST:$PORT/health"
-BASE_URL="http://localhost:$PORT" node "$RUNNER_TEMP/ui.mjs"
+SQL="psql $DATABASE_URL -qc" BASE_URL="http://localhost:$PORT" node "$RUNNER_TEMP/ui.mjs"
