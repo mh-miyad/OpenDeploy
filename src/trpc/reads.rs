@@ -99,6 +99,7 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
             None => return Ok(None),
         },
         ("gitProvider", "getAll") => git_providers(app, actor).await?,
+        ("github", "setupState") => crate::git::github_state(actor, &i.text("githubUrl"))?.into(),
         ("gitProvider", "allForPermissions") => json!([]),
         ("mcp", "settings") => crate::mcp::settings(app).await?,
         ("mcp", "connections") => crate::mcp::connections(app, &actor.id).await?,

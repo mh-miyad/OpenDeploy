@@ -592,6 +592,7 @@ fn router(app: App) -> Router {
         )
         .route("/api/providers/github/setup", get(git::github_setup))
         .route("/api/providers/{kind}/callback", get(git::oauth_callback))
+        .route("/api/providers/{kind}/authorize", get(git::authorize))
         .route(
             "/applications/{id}/repository",
             get(git::application_page).post(git::choose_application),

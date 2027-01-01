@@ -787,6 +787,14 @@ fn mark(actor: &Actor, what: &str) -> String {
     URL_SAFE_NO_PAD.encode(&digest[..18])
 }
 
+/// What the browser takes along to GitHub when it creates an app there, for `github_setup`.
+pub fn github_state(actor: &Actor, url: &str) -> AppResult<String> {
+    if !actor.may("git") {
+        return Err(AppError::Forbidden("You may not add Git accounts."));
+    }
+    Ok(format!("gh_init.{}", mark(actor, &github_url(url)?)))
+}
+
 pub async fn list(State(app): State<App>, actor: Actor) -> AppResult<Html> {
     let accounts = accounts(&app, &actor).await?;
     Ok(ui::page(
@@ -997,8 +1005,8 @@ fn new_github(
         o => format!("/organizations/{o}"),
     };
     let action = format!(
-        "{url}{place}/settings/apps/new?state=gh_init.{}",
-        mark(actor, &url)
+        "{url}{place}/settings/apps/new?state={}",
+        github_state(actor, &url)?
     );
     let mut response = ui::page(actor, "Connect GitHub", html! {
         p { "GitHub now asks for the name of the app. Afterwards, come back here and press Install to choose the repositories." }
@@ -1314,6 +1322,33 @@ pub async fn connect(
     Ok(Redirect::to(&to))
 }
 
+/// The addresses that the interface opens, under the names of Dokploy.
+#[derive(Deserialize)]
+pub struct AuthorizeQuery {
+    #[serde(alias = "githubId", alias = "gitlabId", alias = "giteaId")]
+    id: String,
+}
+
+pub async fn authorize(
+    State(app): State<App>,
+    actor: Actor,
+    Path(kind): Path<String>,
+    Query(q): Query<AuthorizeQuery>,
+) -> AppResult<Redirect> {
+    if editable(&app, &actor, &q.id).await?.kind.id != kind {
+        return Err(AppError::NotFound);
+    }
+    connect(State(app), actor, Path(q.id)).await
+}
+
+/// Where people see that an account is connected.
+fn connected(kind: &str) -> Redirect {
+    Redirect::to(match kind {
+        "gitea" => "/settings/git-providers?connected=true",
+        _ => "/settings/git-providers",
+    })
+}
+
 #[derive(Deserialize)]
 pub struct Returned {
     #[serde(default)]
@@ -1330,8 +1365,7 @@ pub struct Returned {
     error_description: String,
 }
 
-const STALE: &str =
-    "This link does not belong to your session. Start again under Git accounts, in this browser.";
+const STALE: &str = "This link does not belong to your session. Start again under Settings, Git providers, in this browser.";
 
 async fn returned(app: &App, actor: &Actor, q: &Returned, kind: &str) -> AppResult<Account> {
     if !q.error.is_empty() {
@@ -1371,10 +1405,7 @@ pub async fn oauth_callback(
     ];
     exchange(&account, &form, &mut tx).await?;
     tx.commit().await?;
-    Ok(Redirect::to(&format!(
-        "/git-accounts/{}/repositories",
-        account.id
-    )))
+    Ok(connected(&kind))
 }
 
 pub async fn github_setup(
@@ -1419,10 +1450,7 @@ async fn install(app: &App, account: &Account, installation: &str) -> AppResult<
         .bind(&account.id)
         .execute(&app.pool)
         .await?;
-    Ok(Redirect::to(&format!(
-        "/git-accounts/{}/repositories",
-        account.id
-    )))
+    Ok(connected("github"))
 }
 
 /// For an app that was installed at GitHub without coming from here.

@@ -258,6 +258,46 @@ import { Input } from "~/components/ui/input";
 			"const updateData = await getUpdateData({ manual: true } as never);",
 		],
 	],
+	// The server only accepts people back from GitHub with the proof that it gave them before.
+	"src/components/dashboard/settings/git/github/add-github-provider.tsx": [
+		[
+			"	const { baseUrl, error: githubUrlError } = resolveGithubBaseUrl(githubUrl);\n",
+			`	const { baseUrl, error: githubUrlError } = resolveGithubBaseUrl(githubUrl);
+	const { data: state, error: stateError } = api.github.setupState.useQuery(
+		{ githubUrl: baseUrl },
+		{ enabled: !githubUrlError },
+	);
+`,
+		],
+		[
+			'organizations/${organizationName}/settings/apps/new?state=gh_init:${activeOrganization?.id}:${session?.user?.id ?? ""}`',
+			"organizations/${organizationName}/settings/apps/new?state=${state}`",
+		],
+		[
+			'{baseUrl}/settings/apps/new?state=gh_init:${activeOrganization?.id}:${session?.user?.id ?? ""}`',
+			"{baseUrl}/settings/apps/new?state=${state}`",
+		],
+		[
+			"			<DialogFooter>\n",
+			`			{stateError && (
+				<p role="alert" className="text-sm text-destructive">
+					{stateError.message}
+				</p>
+			)}
+			<DialogFooter>
+`,
+		],
+		[
+			"						!!githubUrlError || (",
+			"						!!githubUrlError || !state || (",
+		],
+	],
+	"src/components/dashboard/settings/git/show-git-providers.tsx": [
+		[
+			"`${gitProvider.github?.githubAppName}/installations/new?state=gh_setup:${gitProvider.github?.githubId}`",
+			"`/api/providers/github/authorize?githubId=${gitProvider.github?.githubId}`",
+		],
+	],
 	// The server never sends the secret back, and keeps the saved one when the field is empty.
 	"src/components/dashboard/settings/git/gitea/edit-gitea-provider.tsx": [
 		[
