@@ -287,6 +287,13 @@ import { Input } from "~/components/ui/input";
 			'<span className="max-md:hidden">Update to {updateData.latestVersion}</span>\n			</Button>',
 		],
 	],
+	// An application is asked for its port, so nobody has to know it.
+	"src/components/dashboard/application/domains/handle-domain.tsx": [
+		[
+			'placeholder="3000"',
+			'placeholder={type === "application" ? "Automatic" : "3000"}',
+		],
+	],
 	// The server only accepts people back from GitHub with the proof that it gave them before.
 	"src/components/dashboard/settings/git/github/add-github-provider.tsx": [
 		[

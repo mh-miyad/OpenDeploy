@@ -60,6 +60,7 @@ mod ownership;
 mod packages;
 mod passkeys;
 mod patches;
+mod pieces;
 mod previews;
 mod project_bundle;
 mod projects;
@@ -1086,6 +1087,7 @@ fn router(app: App) -> Router {
         .route("/assets/{*path}", get(spa::asset))
         .route("/{*path}", get(spa::root_file))
         .fallback(spa::index)
+        .layer(middleware::from_fn_with_state(app.clone(), pieces::gather))
         .layer(middleware::from_fn(auth::guard))
         .with_state(app)
 }

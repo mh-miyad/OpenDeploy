@@ -16,7 +16,7 @@ use crate::exec::{Input, Target, as_root};
 use crate::jobs::{self, Job};
 use crate::swarm::{self, Service};
 use crate::util::quote;
-use crate::{App, crypto, domains};
+use crate::{App, crypto, domains, servers};
 
 /// What was found at the last deployment.
 #[derive(Default)]
@@ -376,21 +376,60 @@ fn listening(table: &str) -> (Vec<u16>, Vec<u16>) {
     (open, own)
 }
 
+fn ports_script(s: &Service) -> AppResult<String> {
+    Ok(format!(
+        "id=$(docker ps -q --filter label=com.docker.swarm.service.name={} | head -n 1); [ -n \"$id\" ] || exit 0
+pid=$(docker inspect -f '{{{{.State.Pid}}}}' \"$id\"); echo running; cat /proc/$pid/net/tcp /proc/$pid/net/tcp6 2>/dev/null; true",
+        quote(s.app_name()?)
+    ))
+}
+
+fn choose(open: &[u16], before: u16) -> u16 {
+    match open.first() {
+        Some(first) if !open.contains(&before) => match open.contains(&PORT) {
+            true => PORT,
+            false => *first,
+        },
+        _ => before,
+    }
+}
+
+/// The port for a domain that names none: where the application listens now, or listened last.
+pub async fn port(app: &App, actor: &Actor, id: &str) -> AppResult<u16> {
+    let s = swarm::load(app, actor, "application", id).await?;
+    let before = u16::try_from(known(app, id).await?.port).unwrap_or(PORT);
+    let (_, target) = servers::open(app, actor, s.server_id()).await?;
+    let out = target.root(&ports_script(&s)?).await?.stdout;
+    Ok(choose(&listening(&out).0, before))
+}
+
 /// Sends the domains to the port on which the application really listens. Many choose one by
-/// themselves, whatever their Dockerfile or `PORT` says.
+/// themselves, whatever their Dockerfile or `PORT` says. Where a person chose how to build, it only
+/// says which domains lead nowhere.
 pub async fn follow_port(
     app: &App,
     actor: &Actor,
     s: &Service,
     target: &Target,
     job: &Job,
+    automatic: bool,
 ) -> AppResult<()> {
-    let script = format!(
-        "id=$(docker ps -q --filter label=com.docker.swarm.service.name={} | head -n 1); [ -n \"$id\" ] || exit 0
-pid=$(docker inspect -f '{{{{.State.Pid}}}}' \"$id\"); echo running; cat /proc/$pid/net/tcp /proc/$pid/net/tcp6 2>/dev/null; true",
-        quote(s.app_name()?)
-    );
+    let domains: Vec<(String, i32)> = sqlx::query_as(
+        r#"select host, coalesce(port, $2) from domain where "applicationId" = $1 order by host"#,
+    )
+    .bind(&s.id)
+    .bind(i32::from(PORT))
+    .fetch_all(&app.pool)
+    .await?;
+    if domains.is_empty() && !automatic {
+        return Ok(());
+    }
+    let script = ports_script(s)?;
     let before = known(app, &s.id).await?.port;
+    let lost = |open: &[u16]| -> Vec<&(String, i32)> {
+        let answers = |port: i32| open.iter().any(|p| i32::from(*p) == port);
+        domains.iter().filter(|(_, p)| !answers(*p)).collect()
+    };
     let mut last = Default::default();
     for turn in 0..15 {
         let out = target.root(&script).await?.stdout;
@@ -398,8 +437,18 @@ pid=$(docker inspect -f '{{{{.State.Pid}}}}' \"$id\"); echo running; cat /proc/$
             return Ok(());
         }
         last = listening(&out);
-        let settled = u16::try_from(before).is_ok_and(|p| last.0.contains(&p));
-        if settled || !last.0.is_empty() && turn > 2 {
+        let missing = lost(&last.0);
+        let settled = match domains.is_empty() {
+            true => last.0.iter().any(|p| i32::from(*p) == before),
+            false => missing.is_empty(),
+        };
+        // A port that a person entered may belong to a second program, which starts later.
+        let patience = if missing.iter().all(|(_, p)| *p == before) {
+            2
+        } else {
+            7
+        };
+        if settled || !last.0.is_empty() && turn > patience {
             break;
         }
         job.pause(Duration::from_secs(2)).await?;
@@ -412,11 +461,21 @@ pid=$(docker inspect -f '{{{{.State.Pid}}}}' \"$id\"); echo running; cat /proc/$
         });
         return Ok(());
     }
-    let port = match u16::try_from(before) {
-        Ok(port) if open.contains(&port) => return Ok(()),
-        _ if open.contains(&PORT) => PORT,
-        _ => open[0],
-    };
+    let lost = lost(&open);
+    if !automatic {
+        let open: Vec<_> = open.iter().map(u16::to_string).collect();
+        for (host, port) in lost {
+            job.line(&format!(
+                "Note: {host} leads to port {port}, where nothing answers. The application listens on {}. Change the container port of this domain.",
+                open.join(", ")
+            ));
+        }
+        return Ok(());
+    }
+    let port = choose(&open, u16::try_from(before).unwrap_or(PORT));
+    if i32::from(port) == before && lost.is_empty() {
+        return Ok(());
+    }
     sqlx::query(
         "insert into opendeploy.automatic (application_id, port) values ($1, $2)
          on conflict (application_id) do update set port = excluded.port",
@@ -427,10 +486,11 @@ pid=$(docker inspect -f '{{{{.State.Pid}}}}' \"$id\"); echo running; cat /proc/$
     .await?;
     let mut tx = app.pool.begin().await?;
     let changed =
-        sqlx::query(r#"update domain set port = $1 where "applicationId" = $2 and port = $3"#)
+        sqlx::query(r#"update domain set port = $1 where "applicationId" = $2 and not (coalesce(port, $3) = any($4))"#)
             .bind(i32::from(port))
             .bind(&s.id)
-            .bind(before)
+            .bind(i32::from(PORT))
+            .bind(open.iter().map(|p| i32::from(*p)).collect::<Vec<_>>())
             .execute(&mut *tx)
             .await?
             .rows_affected();
@@ -445,6 +505,14 @@ pid=$(docker inspect -f '{{{{.State.Pid}}}}' \"$id\"); echo running; cat /proc/$
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_port_that_answers_is_chosen() {
+        assert_eq!(choose(&[80], 3000), 80);
+        assert_eq!(choose(&[9000, 3000], 80), 3000);
+        assert_eq!(choose(&[9000, 80], 80), 80);
+        assert_eq!(choose(&[], 8080), 8080);
+    }
 
     #[test]
     fn reads_the_ports_of_a_container() {

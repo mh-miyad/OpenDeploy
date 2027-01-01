@@ -10,7 +10,7 @@ mod wants;
 use std::fmt::Write;
 
 pub use files::{Files, script as facts_script};
-pub use run::{Later, address, follow_port, known, set_services};
+pub use run::{Later, address, follow_port, known, port, set_services};
 pub use wants::{Database, Link, Wants, fill};
 
 use regex::Regex;

@@ -20,9 +20,10 @@ use crate::runs::{SERVICES, table as service_table};
 use crate::swarm::{self, Service};
 use crate::util::{in_words, quote};
 use crate::{
-    App, ai, api_files, api_more, api_people, api_servers, api_services, api_update, apps, backups,
-    build, compose, crypto, databases, dns, domains, files, git, icons, jobs, notify, patches,
-    projects, schedules, servers, telemetry, ui, update, vaults, volumes, web_files, webhook,
+    App, ai, api_files, api_more, api_people, api_servers, api_services, api_update, apps, auto,
+    backups, build, compose, crypto, databases, dns, domains, files, git, icons, jobs, notify,
+    patches, projects, schedules, servers, telemetry, ui, update, vaults, volumes, web_files,
+    webhook,
 };
 
 /// Room for an icon of the largest size.
@@ -1487,8 +1488,14 @@ async fn add_domain(app: App, actor: Actor, i: Input) -> AppResult<Value> {
         (true, "custom") => "custom",
         _ => return bad("certificateType must be letsencrypt, none or custom."),
     };
+    let port = match i.text("port").is_empty() && !i.text("applicationId").is_empty() {
+        true => auto::port(&app, &actor, &i.text("applicationId"))
+            .await?
+            .into(),
+        false => i.number("port", 3000)?,
+    };
     let input = form(json!({
-        "service": i.text("serviceName"), "host": i.text("host"), "port": i.number("port", 3000)?, "https": https,
+        "service": i.text("serviceName"), "host": i.text("host"), "port": port, "https": https,
         "path": i.text("path"), "internal": i.text("internalPath"), "strip": i.checked("stripPath"),
         "resolver": i.text("customCertResolver"), "entrypoint": i.text("customEntrypoint"), "middlewares": i.lines("middlewares"),
     }))?;

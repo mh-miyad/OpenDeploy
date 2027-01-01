@@ -50,7 +50,7 @@ pub fn form(s: &Service, base: &str) -> Html {
 pub struct Temporary(pub PathBuf);
 
 impl Temporary {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self(std::env::temp_dir().join(format!("opendeploy-upload-{}", random(20))))
     }
 }

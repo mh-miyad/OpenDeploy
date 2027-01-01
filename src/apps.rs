@@ -936,8 +936,9 @@ async fn start(app: &App, actor: &Actor, plan: Plan) -> AppResult<String> {
             }
             job.line("Starting service.");
             swarm::deploy(&target, spec, plan.auth.as_ref(), &job).await?;
-            if plan.automatic.is_some() && plan.preview.is_none() {
-                auto::follow_port(&app_, &actor_, &s, &target, &job).await?;
+            if plan.preview.is_none() {
+                let automatic = plan.automatic.is_some();
+                auto::follow_port(&app_, &actor_, &s, &target, &job, automatic).await?;
             }
             Ok(())
         }

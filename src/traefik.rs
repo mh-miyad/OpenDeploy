@@ -220,6 +220,8 @@ pub async fn apply(target: &Target, routes: &Routes) -> AppResult<()> {
 }
 
 fn main_config(email: &str) -> Value {
+    // By itself Traefik ends every upload after 60 seconds.
+    let patient = json!({"respondingTimeouts": {"readTimeout": "30m"}});
     json!({
         "global": {"sendAnonymousUsage": false, "checkNewVersion": false},
         "providers": {
@@ -228,9 +230,10 @@ fn main_config(email: &str) -> Value {
             "file": {"directory": DYNAMIC, "watch": true},
         },
         "entryPoints": {
-            "web": {"address": ":80"},
+            "web": {"address": ":80", "transport": patient},
             "websecure": {
                 "address": ":443",
+                "transport": patient,
                 "http3": {"advertisedPort": 443},
                 "http": {"tls": {"certResolver": "letsencrypt"}},
             },

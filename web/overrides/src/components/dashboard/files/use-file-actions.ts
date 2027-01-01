@@ -1,5 +1,6 @@
 import { useCallback, useRef } from "react";
 import { toast } from "sonner";
+import { sendInPieces } from "~/lib/send-in-pieces";
 import { api } from "~/utils/api";
 import { errorText, join, type Location, nameOf } from "./types";
 
@@ -16,29 +17,21 @@ interface Started {
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-const send = (
+const send = async (
 	to: Location,
 	{ file, name }: Upload,
 	replace: boolean,
 	onProgress: (sent: number) => void,
-) =>
-	new Promise<void>((resolve, reject) => {
-		const query = new URLSearchParams({ place: to.place, path: to.path, name });
-		if (replace) query.set("replace", "yes");
-		const request = new XMLHttpRequest();
-		request.open("POST", `/api/files/upload?${query}`);
-		request.upload.onprogress = (event) => onProgress(event.loaded);
-		request.onload = () => {
-			if (request.status < 300) return resolve();
-			let message = "The upload failed";
-			try {
-				message = JSON.parse(request.responseText).message ?? message;
-			} catch {}
-			reject(new Error(message));
-		};
-		request.onerror = () => reject(new Error("The upload was interrupted"));
-		request.send(file);
-	});
+) => {
+	const query = new URLSearchParams({ place: to.place, path: to.path, name });
+	if (replace) query.set("replace", "yes");
+	await sendInPieces(
+		`/api/files/upload?${query}`,
+		file,
+		file.type || "application/octet-stream",
+		onProgress,
+	);
+};
 
 /** Everything that changes files. Long work runs as a job, whose end is announced in a toast. */
 export const useFileActions = (

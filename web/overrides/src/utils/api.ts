@@ -10,6 +10,7 @@ import {
 import { createTRPCReact } from "@trpc/react-query";
 import { observable } from "@trpc/server/observable";
 import superjson from "superjson";
+import { fetchInPieces } from "~/lib/send-in-pieces";
 import {
 	isSensitiveVerificationError,
 	requestSensitiveVerification,
@@ -111,7 +112,7 @@ export const links: TRPCLink<AppRouter>[] = [
 		false: splitLink({
 			condition: (op) =>
 				op.input instanceof FormData || op.context.skipBatch === true,
-			true: httpLink({ url, transformer }),
+			true: httpLink({ url, transformer, fetch: fetchInPieces }),
 			// Long lists of ids would otherwise make addresses that proxies refuse.
 			false: httpBatchLink({ url, transformer, maxURLLength: 6000 }),
 		}),

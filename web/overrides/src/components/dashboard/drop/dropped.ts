@@ -1,4 +1,5 @@
 import type { Upload } from "~/components/dashboard/files/use-file-actions";
+import { sendInPieces } from "~/lib/send-in-pieces";
 
 export interface Dropped {
 	name: string;
@@ -69,33 +70,46 @@ export const read = async (all: Upload[]): Promise<Dropped> => {
 	};
 };
 
-/** Sends the files with progress, which `fetch` cannot tell. */
-export const send = <T>(
+/**
+ * What a browser makes of `FormData`. Put together here, because only a `Blob` can be cut into
+ * pieces, and the files are not read into memory for it.
+ */
+const asForm = (fields: [string, string][], field: string, files: Upload[]) => {
+	const boundary = `opendeploy-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+	const quoted = (name: string) =>
+		name
+			.replace(/\r?\n|\r/g, "%0D%0A")
+			.replace(/"/g, "%22");
+	const begin = (name: string, more = "") =>
+		`--${boundary}\r\nContent-Disposition: form-data; name="${name}"${more}\r\n\r\n`;
+	const parts: BlobPart[] = [];
+	for (const [name, value] of fields) parts.push(begin(name), value, "\r\n");
+	for (const { file, name } of files) {
+		parts.push(begin(field, `; filename="${quoted(name)}"`), file, "\r\n");
+	}
+	parts.push(`--${boundary}--\r\n`);
+	return {
+		body: new Blob(parts),
+		type: `multipart/form-data; boundary=${boundary}`,
+	};
+};
+
+export const send = async <T>(
 	operation: "application.drop" | "application.dropDeployment",
 	fields: Record<string, string>,
 	{ files }: Dropped,
 	onProgress: (part: number) => void,
-) =>
-	new Promise<T>((resolve, reject) => {
-		const form = new FormData();
-		for (const [name, value] of Object.entries(fields)) {
-			if (value) form.append(name, value);
-		}
-		const field = isZip(files) ? "zip" : "files";
-		for (const { file, name } of files) form.append(field, file, name);
-		const request = new XMLHttpRequest();
-		request.open("POST", `/api/trpc/${operation}`);
-		request.upload.onprogress = ({ loaded, total }) =>
-			onProgress(total ? loaded / total : 0);
-		request.onload = () => {
-			try {
-				const { result, error } = JSON.parse(request.responseText);
-				if (result) return resolve(result.data.json);
-				reject(new Error(error.json?.message ?? error.message));
-			} catch {
-				reject(new Error(`The upload failed (${request.status})`));
-			}
-		};
-		request.onerror = () => reject(new Error("The upload was interrupted"));
-		request.send(form);
-	});
+): Promise<T> => {
+	const { body, type } = asForm(
+		Object.entries(fields).filter(([, value]) => value),
+		isZip(files) ? "zip" : "files",
+		files,
+	);
+	const answer = await sendInPieces(
+		`/api/trpc/${operation}`,
+		body,
+		type,
+		(sent) => onProgress(sent / body.size),
+	);
+	return JSON.parse(answer).result.data.json;
+};

@@ -9,7 +9,7 @@
 //                                         without it, the pages for connected Git accounts are left out
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -138,12 +138,16 @@ try {
 			writeFileSync(join(site, "index.html"), `<title>${title}</title><p>${text}</p><script src="/assets/app.js"></script>`);
 		mkdirSync(join(site, "assets"), { recursive: true });
 		writeFileSync(join(site, "assets", "app.js"), "");
+		// Large enough to be sent in several pieces.
+		const large = randomBytes(3 * 1024 * 1024);
+		writeFileSync(join(site, "assets", "large.bin"), large);
 		const [command, ...first] = (process.env.DOCKER || "docker").split(" ");
 		const docker = (...args) => execFileSync(command, [...first, ...args], { encoding: "utf8" }).trim();
-		const serves = (path) => {
+		const inside = (...command) => {
 			const [container] = docker("ps", "-q", "--filter", `name=drop-${mark}`).split("\n");
-			return docker("exec", container, "wget", "-qO-", `http://127.0.0.1:3000${path}`);
+			return docker("exec", container, ...command);
 		};
+		const serves = (path) => inside("wget", "-qO-", `http://127.0.0.1:3000${path}`);
 		const live = () => page.getByText(`${title} is live`).waitFor({ timeout: 150000 });
 
 		write("one");
@@ -153,6 +157,8 @@ try {
 		await page.getByText("Recognised as: Static files").waitFor();
 		await shot("drop");
 		assert.match(serves("/an/address/of/the/app"), /<p>one</);
+		const sum = createHash("sha256").update(large).digest("hex");
+		assert.ok(inside("sha256sum", "/site/assets/large.bin").startsWith(sum));
 
 		write("two");
 		await page.getByRole("button", { name: "Drop something else" }).click();
