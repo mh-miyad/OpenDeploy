@@ -796,7 +796,8 @@ fn check_zip_listing(output: &str) -> AppResult<()> {
         if mode.starts_with('l') {
             return bad("The archive contains symbolic links and cannot be extracted.");
         }
-        if !mode.starts_with(['-', 'd']) {
+        // Many libraries leave the file type out, which shows as `?` and unpacks as a plain file.
+        if !mode.starts_with(['-', 'd', '?']) {
             return bad("The archive contains unsupported special files and cannot be extracted.");
         }
         detail_count += 1;
@@ -966,7 +967,7 @@ pub async fn extract(app: &App, actor: &Actor, i: &api::Input) -> AppResult<Valu
         "zip" => {
             let inspect = with_zip(
                 &folder,
-                &format!("unzip -Z -1 {archive} && printf '\\035' && unzip -Z -h- -t- {archive}"),
+                &format!("unzip -Z -1 {archive} && printf '\\035' && unzip -Z -s {archive}"),
             );
             let out = place.run(&inspect, Input::None).await?;
             check_zip_listing(&out)?;
@@ -1336,6 +1337,17 @@ mod tests {
             drwx---     2.0 fat        0 b- stor 26-Jan-01 12:00 dir/\n\
             -rw-a--     2.0 fat       10 t- defN 26-Jan-01 12:00 dir/readme.txt\n";
         assert!(check_zip_listing(dos).is_ok());
+
+        let untyped = "a/it s.txt\nb.txt\n\x1d\
+            Archive:  ./py.zip\n\
+            Zip file size: 208 bytes, number of entries: 2\n\
+            ?rw-------  2.0 unx        2 b- stor 27-Jan-01 08:32 a/it s.txt\n\
+            ?rw-------  2.0 unx        2 b- stor 27-Jan-01 08:32 b.txt\n\
+            2 files, 4 bytes uncompressed, 4 bytes compressed:  0.0%\n";
+        assert!(check_zip_listing(untyped).is_ok());
+
+        let fifo = "p\n\x1dprw-r--r--  2.0 unx        0 b- stor 80-Jan-01 00:00 p\n";
+        assert!(check_zip_listing(fifo).is_err());
 
         let abs = "/etc/passwd\n\x1d-rw-r--r--  3.0 unx 10 tx stor 26-Jan-01 12:00 /etc/passwd\n";
         assert!(check_zip_listing(abs).is_err());
