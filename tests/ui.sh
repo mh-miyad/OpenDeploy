@@ -6,7 +6,6 @@ test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 export DATABASE_URL="postgresql:///panel_fixture?host=/var/run/postgresql"
 export OPENDEPLOY_LEAVE_MACHINE=1 HOST=127.0.0.1 PORT=3081
 export BETTER_AUTH_SECRET="$(openssl rand -hex 32)"
-export OPENDEPLOY_SETUP_TOKEN="$(openssl rand -hex 32)"
 export RUST_LOG=warn
 mkdir -p evidence
 docker swarm init --advertise-addr 127.0.0.1 >/dev/null

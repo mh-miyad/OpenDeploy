@@ -18,7 +18,6 @@ import { Button } from "~/components/ui/button";
 import {
 	Form,
 	FormControl,
-	FormDescription,
 	FormField,
 	FormItem,
 	FormLabel,
@@ -37,7 +36,6 @@ const registerSchema = z
 			.max(72, "Password must be at most 72 characters")
 			.regex(STRONG_PASSWORD_REGEX, STRONG_PASSWORD_MESSAGE),
 		confirmPassword: z.string().min(1, "Repeat the password"),
-		setupToken: z.string().trim().min(1, "The setup token is required"),
 	})
 	.refine((data) => data.password === data.confirmPassword, {
 		message: "Passwords do not match",
@@ -47,9 +45,6 @@ const registerSchema = z
 type Register = z.infer<typeof registerSchema>;
 
 export const Route = createFileRoute("/register")({
-	validateSearch: (search: Record<string, unknown>): { token?: string } => ({
-		token: typeof search.token === "string" ? search.token : undefined,
-	}),
 	beforeLoad: async ({ context }) => {
 		if (await context.trpc.settings.isAdminPresent.fetch()) {
 			throw redirect({ to: "/" });
@@ -60,7 +55,6 @@ export const Route = createFileRoute("/register")({
 });
 
 function Register() {
-	const { token } = Route.useSearch() as { token?: string };
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [error, setError] = useState<string | null>(null);
@@ -72,7 +66,6 @@ function Register() {
 			email: "",
 			password: "",
 			confirmPassword: "",
-			setupToken: token ?? "",
 		},
 		resolver: zodResolver(registerSchema),
 	});
@@ -93,7 +86,6 @@ function Register() {
 		name: keyof Register,
 		label: string,
 		props: React.ComponentProps<typeof Input> = {},
-		description?: React.ReactNode,
 	) => (
 		<FormField
 			control={form.control}
@@ -104,7 +96,6 @@ function Register() {
 					<FormControl>
 						<Input {...props} {...field} />
 					</FormControl>
-					{description && <FormDescription>{description}</FormDescription>}
 					<FormMessage />
 				</FormItem>
 			)}
@@ -154,16 +145,6 @@ function Register() {
 						type: "password",
 						autoComplete: "new-password",
 					})}
-					{!token &&
-						field(
-							"setupToken",
-							"Setup token",
-							{ type: "password", autoComplete: "off" },
-							<>
-								The installer printed a link that fills it in. It is also in{" "}
-								<code>/etc/opendeploy.env</code>.
-							</>,
-						)}
 					<Button
 						type="submit"
 						isLoading={form.formState.isSubmitting}

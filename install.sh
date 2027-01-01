@@ -179,7 +179,6 @@ if [ ! -f "$settings" ]; then
    cat >"$settings.part" <<SETTINGS
 DATABASE_URL=postgres://opendeploy:$password@127.0.0.1:$database_port/opendeploy
 BETTER_AUTH_SECRET=$(secret)
-OPENDEPLOY_SETUP_TOKEN=$(secret)
 OPENDEPLOY_REPOSITORY=$repository
 HOST=$listen
 PORT=$port
@@ -204,9 +203,6 @@ if [ -n "$listen" ]; then
       firewall-cmd -q --permanent --add-port="$port/tcp"; firewall-cmd -q --add-port="$port/tcp"
     fi
   fi
-fi
-if ! grep -q '^OPENDEPLOY_SETUP_TOKEN=' "$settings"; then
-  printf '\nOPENDEPLOY_SETUP_TOKEN=%s\n' "$(secret)" >>"$settings"
 fi
 # The server that only sets up the files of a new database answers on its socket, not on this address.
 ready=
@@ -254,11 +250,10 @@ for _ in $(seq 60); do
       printf 'Dokploy runs on this server too and stays as it is. OpenDeploy can take over its projects,\ndatabases and domains whenever you want: sign in and press "Move everything here".\n\n'
     fi
     page=/login
-    token=/setup?token=$(sed -n 's/^OPENDEPLOY_SETUP_TOKEN=//p' "$settings")
     # Once there is an owner, this page sends the browser to the login.
-    if [ "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' "http://127.0.0.1:$port$token")" = 200 ]; then
-      page=$token
-      printf 'Create your account in the browser. The link works once:\n'
+    if [ "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' "http://127.0.0.1:$port/setup")" = 200 ]; then
+      page=/setup
+      printf 'Create your account in the browser now. Whoever does it first owns this server,\nso the page closes after an hour:\n'
     else
       printf 'Open it in the browser:\n'
     fi

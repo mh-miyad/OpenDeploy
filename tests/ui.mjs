@@ -2,8 +2,7 @@
 // a project, and a passkey made and used with Chromium's virtual authenticator.
 //
 //   BASE_URL                              http://localhost:3081; an IP address cannot hold passkeys
-//   OPENDEPLOY_SETUP_TOKEN                creates the owner, on a server that has none
-//   OWNER_EMAIL, OWNER_PASSWORD           signs in instead, on a server that has one
+//   OWNER_EMAIL, OWNER_PASSWORD           signs in, on a server that has an owner; otherwise it creates one
 //   HEADED=1                              shows the browser
 //   DOCKER                                how to reach the Docker of the server, if not with "docker"
 import assert from "node:assert/strict";
@@ -15,7 +14,7 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 
 const baseURL = process.env.BASE_URL || "http://localhost:3081";
-const token = process.env.OPENDEPLOY_SETUP_TOKEN;
+const isNew = !process.env.OWNER_EMAIL;
 const email = process.env.OWNER_EMAIL || "owner@example.test";
 const password = process.env.OWNER_PASSWORD || `Aa1!${randomBytes(18).toString("hex")}`;
 const mark = randomBytes(3).toString("hex");
@@ -51,8 +50,8 @@ const signOut = async () => {
 };
 
 try {
-	if (token) {
-		await page.goto(`/setup?token=${token}`);
+	if (isNew) {
+		await page.goto("/setup");
 		await page.locator('input[name="name"]').fill("Test");
 		await page.locator('input[name="lastName"]').fill("Owner");
 		await page.locator('input[name="email"]').fill(email);
@@ -72,6 +71,7 @@ try {
 		"/projects",
 		"/services",
 		"/infrastructure",
+		"/models",
 		"/settings/profile",
 		"/settings/server",
 		"/settings/users",

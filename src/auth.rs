@@ -5,14 +5,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use axum::Form;
-use axum::extract::{ConnectInfo, FromRequestParts, Query, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use maud::html;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
 
 use crate::access::Actor;
@@ -27,17 +26,25 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 static DUMMY_HASH: LazyLock<String> =
     LazyLock::new(|| bcrypt::hash("no such account", 10).expect("bcrypt cost is valid"));
 
-/// Whoever knows this may create the owner account, once.
-static SETUP_TOKEN: LazyLock<String> = LazyLock::new(|| {
-    std::env::var("OPENDEPLOY_SETUP_TOKEN")
-        .ok()
-        .filter(|t| t.len() >= 32)
-        .unwrap_or_else(|| random(48))
-});
+/// The owner controls the whole machine, and the first visitor becomes the owner. A panel that was
+/// installed and forgotten must not wait for a stranger, so only a fresh start allows it.
+const CLAIM_WINDOW: Duration = Duration::from_secs(60 * 60);
 
-/// The page that creates the owner account, while there is none.
-pub async fn setup_link(app: &App) -> AppResult<Option<String>> {
-    Ok((!has_owner(app).await?).then(|| format!("/setup?token={}", *SETUP_TOKEN)))
+static STARTED: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// Starts the time in which the owner account can be created, and tells whether it is missing.
+pub async fn await_owner(app: &App) -> AppResult<bool> {
+    LazyLock::force(&STARTED);
+    Ok(!has_owner(app).await?)
+}
+
+fn may_claim(since_start: Duration) -> AppResult<()> {
+    if since_start > CLAIM_WINDOW {
+        return bad(
+            "For safety, the first account can only be created within an hour after OpenDeploy starts. Run this on the server, then try again: sudo systemctl restart opendeploy",
+        );
+    }
+    Ok(())
 }
 
 type Failures = HashMap<(IpAddr, String), Vec<Instant>>;
@@ -373,19 +380,9 @@ pub struct SetupInput {
     password: String,
     #[serde(default)]
     confirm_password: String,
-    setup_token: String,
 }
 
-#[derive(Default, Deserialize)]
-pub struct SetupQuery {
-    #[serde(default)]
-    token: String,
-}
-
-pub async fn setup_form(
-    State(app): State<App>,
-    Query(query): Query<SetupQuery>,
-) -> AppResult<Response> {
+pub async fn setup_form(State(app): State<App>) -> AppResult<Response> {
     if has_owner(&app).await? {
         return Ok(Redirect::to("/login").into_response());
     }
@@ -394,14 +391,8 @@ pub async fn setup_form(
         html! {
             p.muted { "Enter your email and password to setup the server" }
             form method="post" action="/setup" {
-                @if query.token.is_empty() {
-                    label { "Setup token" input name="setup_token" type="password" required autocomplete="off"; }
-                    p.muted { "The installer printed a link that fills it in. It is also in /etc/opendeploy.env as OPENDEPLOY_SETUP_TOKEN." }
-                } @else {
-                    input type="hidden" name="setup_token" value=(query.token);
-                }
                 label { "First Name" input name="name" required autocomplete="name" placeholder="John"; }
-                label { "Email" input name="email" type="email" required autocomplete="username" placeholder="email@dokploy.com"; }
+                label { "Email" input name="email" type="email" required autocomplete="username" placeholder="you@example.com"; }
                 label { "Password" input name="password" type="password" required minlength="8" autocomplete="new-password" placeholder="Password"; }
                 label { "Confirm password" input name="confirm_password" type="password" required minlength="8" autocomplete="new-password" placeholder="Password"; }
                 button { "Register" }
@@ -426,7 +417,6 @@ pub async fn setup(
             last_name: String::new(),
             email: input.email,
             password: input.password,
-            setup_token: input.setup_token,
         },
     )
     .await?;
@@ -438,16 +428,11 @@ pub struct NewOwner {
     pub last_name: String,
     pub email: String,
     pub password: String,
-    pub setup_token: String,
 }
 
 /// Creates the first account and returns its id.
 pub async fn create_owner(app: &App, input: NewOwner) -> AppResult<String> {
-    if Sha256::digest(&input.setup_token) != Sha256::digest(&*SETUP_TOKEN) {
-        return bad(
-            "The setup token is wrong. Use the link that the installer printed, or OPENDEPLOY_SETUP_TOKEN from /etc/opendeploy.env.",
-        );
-    }
+    may_claim(STARTED.elapsed())?;
     let email = input.email.trim().to_lowercase();
     if !email.contains('@') || input.name.trim().is_empty() {
         return bad("Enter your name and a valid email address.");
@@ -690,6 +675,12 @@ pub async fn logout(State(app): State<App>, user: Session) -> AppResult<Response
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forgotten_panel_does_not_wait_for_a_stranger() {
+        assert!(may_claim(Duration::from_secs(59 * 60)).is_ok());
+        assert!(may_claim(Duration::from_secs(61 * 60)).is_err());
+    }
 
     #[test]
     fn forwarded_addresses_count_only_from_a_proxy() {

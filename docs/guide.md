@@ -22,8 +22,9 @@ sudo bash install.sh
 ```
 
 The installer brings Docker and the database, runs OpenDeploy as the systemd service `opendeploy`, and prints a
-link such as `http://203.0.113.5:3000/setup?token=...`. It creates your account and works once. If the page does
-not open, allow TCP port 3000 in the firewall on your provider's website.
+link such as `http://203.0.113.5:3000/setup`. Open it right away and create your account: whoever does it first
+owns the server, so the page closes an hour after the start. `sudo systemctl restart opendeploy` opens it for
+another hour. If the page does not open, allow TCP port 3000 in the firewall on your provider's website.
 
 When you have an account, OpenDeploy sets up the web server for your applications, turns on the firewall, blocks
 addresses that guess SSH passwords, and lets security updates install themselves.
@@ -76,7 +77,7 @@ docker compose up -d
 docker compose logs opendeploy
 ```
 
-The first start builds the program, which takes several minutes. The log shows the link that creates your
+The first start builds the program, which takes several minutes. The log shows the address where you create your
 account. This version manages your servers and deploys to them. It does not deploy to the computer it runs on.
 Only programs on that computer can open it.
 
@@ -130,7 +131,8 @@ server tab of the server.
 
 ## Security
 
-- The first account needs the link that the installer prints. Nobody else can take over a new install.
+- Whoever opens a new install first creates the owner account, so do it right after the installer ends. An hour after
+  OpenDeploy starts that page closes, and only a restart on the server opens it again.
 - Connecting servers by password works only over HTTPS, or in a browser on the computer where OpenDeploy runs. If
   your own reverse proxy handles HTTPS, set `OPENDEPLOY_TRUSTED_PROXY` to its IP address, and let it overwrite
   `X-Forwarded-Proto` and pass on `Host`.
@@ -142,10 +144,9 @@ server tab of the server.
 
 ## Releases and updates
 
-To publish a release, raise `version` in `Cargo.toml` and `Cargo.lock` on `main`. Then open Actions on GitHub, choose
-Release and press "Run workflow". It tests and builds that version for x86_64 and aarch64, and publishes it with its
-tag. Pushing a tag such as `v0.2.0` does the same. The Updates page then offers the release. An update checks the
-download, keeps the program and the database from before in `/var/lib/opendeploy/before-update`, and starts OpenDeploy
+To publish a release, raise `version` in `Cargo.toml` and `Cargo.lock` on `main`. GitHub then checks the formatting,
+the lint rules, the types and all tests, builds that version for x86_64 and aarch64, and publishes it with its tag.
+Every OpenDeploy offers it within an hour. An update checks the download, keeps the program and the database from before in `/var/lib/opendeploy/before-update`, and starts OpenDeploy
 again. The installer keeps them too. To go back:
 
 ```sh
@@ -173,7 +174,7 @@ HOST=127.0.0.1 ./target/release/opendeploy
 ```
 
 `HOST` (default `0.0.0.0`) and `PORT` (default `3000`) are optional. With an empty database the log shows
-the link that creates your account.
+the address where you create your account.
 
 Do not run this and the TypeScript build against the same database at the same time: both would run
 every backup and schedule. Backups need Docker on the server they run on, because they use the

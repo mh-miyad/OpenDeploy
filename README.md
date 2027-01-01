@@ -55,8 +55,8 @@ It also runs on [your own computer](docs/guide.md#on-your-own-computer) with Lin
   database and passes its address to the application.
 - **The server too, not only the apps.** Install updates, change firewall rules, edit files and restart services
   without typing commands.
-- **Protected from the first minute.** The installer's link is the only way to create the owner account. The firewall
-  goes on, addresses that guess passwords are blocked, and security updates install themselves.
+- **Protected from the first minute.** The page that creates the owner account closes an hour after the start. The
+  firewall goes on, addresses that guess passwords are blocked, and security updates install themselves.
 - **At home with Dokploy.** The same look, templates, Compose files and backups.
 
 ## Features

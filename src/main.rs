@@ -186,8 +186,8 @@ async fn main() -> Result<()> {
         tracing::warn!("nobody was told about the start: {e:?}");
     }
     tracing::info!("listening on http://{}", listener.local_addr()?);
-    if let Ok(Some(link)) = auth::setup_link(&app).await {
-        tracing::info!("Create the owner account at http://localhost:{port}{link}");
+    if auth::await_owner(&app).await.unwrap_or(false) {
+        tracing::info!("Create the owner account at http://localhost:{port}/setup");
     }
     let service = router(app).into_make_service_with_connect_info::<SocketAddr>();
     if listener.local_addr()?.ip().is_loopback() {

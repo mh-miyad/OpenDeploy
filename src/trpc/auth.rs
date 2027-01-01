@@ -121,7 +121,6 @@ async fn open(
                     last_name: text("lastName"),
                     email: text("email"),
                     password: text("password"),
-                    setup_token: text("setupToken"),
                 };
                 auth::create_owner(app, owner).await?
             } else {
