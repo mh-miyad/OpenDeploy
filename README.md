@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://opendeploy.xiomtech.net">
+  <a href="https://opendeploy.fyi">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.webp">
       <img src="docs/images/banner-light.webp" alt="OpenDeploy. A whole cloud in 17 MB: websites, AI models, files and security on your own server.">
@@ -8,8 +8,8 @@
 </p>
 
 <p align="center">
-  <a href="https://opendeploy.xiomtech.net"><b>Website</b></a>&emsp;
-  <a href="https://opendeploy.xiomtech.net/docs"><b>Docs</b></a>&emsp;
+  <a href="https://opendeploy.fyi"><b>Website</b></a>&emsp;
+  <a href="https://opendeploy.fyi/docs"><b>Docs</b></a>&emsp;
   <a href="#install"><b>Install</b></a>&emsp;
   <a href="#compared-with-dokploy-and-coolify"><b>Comparison</b></a>&emsp;
   <a href="https://github.com/mh-miyad/OpenDeploy/releases"><b>Releases</b></a>
@@ -26,14 +26,14 @@
 files and keeps it safe. It is fast, written in Rust, and needs so little memory that a small 1 GB server is enough. Free
 and open source.
 
-<a href="https://opendeploy.xiomtech.net/clips/opendeploy.mp4">
+<a href="https://opendeploy.fyi/clips/opendeploy.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/film-still.webp">
     <img src="docs/images/film.webp" alt="A short film: one click starts an AI model, a folder goes online, and OpenDeploy answers almost three times as many requests as Dokploy with 17 MB of memory">
   </picture>
 </a>
 
-<p align="center"><a href="https://opendeploy.xiomtech.net/clips/opendeploy.mp4">Watch it with sound</a></p>
+<p align="center"><a href="https://opendeploy.fyi/clips/opendeploy.mp4">Watch it with sound</a></p>
 
 ## Install
 
@@ -56,7 +56,7 @@ Dokploy that is already there.
 
 OpenDeploy reads the processor, memory and disk of your server and marks the models that fit, from Gemma and Qwen to
 what you find on Hugging Face. You get an API that works like the one of OpenAI, and a chat for your website with one
-line of code. [AI models](https://opendeploy.xiomtech.net/docs/ai-models)
+line of code. [AI models](https://opendeploy.fyi/docs/ai-models)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/deploy-ai-model-still.webp">
@@ -67,7 +67,7 @@ line of code. [AI models](https://opendeploy.xiomtech.net/docs/ai-models)
 
 Drop a finished site or a whole project. OpenDeploy finds out what it is, builds it and gives it an address. For the
 next version, drop the new files on the page of that app. Or connect Git, and every push goes online by itself.
-[Put an app online](https://opendeploy.xiomtech.net/docs/apps)
+[Put an app online](https://opendeploy.fyi/docs/apps)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/drop-a-folder-still.webp">
@@ -77,7 +77,7 @@ next version, drop the new files on the page of that app. Or connect Git, and ev
 ### Move from Dokploy with one button
 
 Install OpenDeploy next to Dokploy and press "Move everything here". Projects, databases, domains and accounts come
-along, and your apps keep running. [Move from Dokploy](https://opendeploy.xiomtech.net/docs/move)
+along, and your apps keep running. [Move from Dokploy](https://opendeploy.fyi/docs/move)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/move-from-dokploy-still.webp">
@@ -87,7 +87,7 @@ along, and your apps keep running. [Move from Dokploy](https://opendeploy.xiomte
 ### Or just ask Claude
 
 OpenDeploy has an MCP server. Claude, Cursor and VS Code can deploy your apps, read the logs and tell you why
-something failed. [MCP server](https://opendeploy.xiomtech.net/docs/mcp)
+something failed. [MCP server](https://opendeploy.fyi/docs/mcp)
 
 ## Compared with Dokploy and Coolify
 
@@ -142,7 +142,7 @@ itself. Your apps keep running, and the version before is kept.
 
 ## Learn more
 
-- [Docs](https://opendeploy.xiomtech.net/docs) on the website
+- [Docs](https://opendeploy.fyi/docs) on the website
 - [Guide](docs/guide.md): install options, HTTPS, connecting servers, going back, running it from source
 - [Status](docs/status.md): every part and how it was tested
 
@@ -159,7 +159,7 @@ OpenDeploy is a project of [XiomTech](https://xiomtech.net). It is free and open
 - Keep the credit to XiomTech. Do not present OpenDeploy as your own work, and give your version its own name.
 
 Does your company want to keep its changes private, or put its own name on OpenDeploy? Get a
-[paid license](https://opendeploy.xiomtech.net/docs/license/).
+[paid license](https://opendeploy.fyi/docs/license/).
 
 By sending a change you agree that XiomTech may publish it under the AGPL and offer it in the paid license.
 

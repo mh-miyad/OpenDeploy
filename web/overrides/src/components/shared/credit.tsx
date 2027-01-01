@@ -1,7 +1,7 @@
 import { cn } from "~/lib/utils";
 import { api } from "~/utils/api";
 
-export const WEBSITE = "https://opendeploy.xiomtech.net";
+export const WEBSITE = "https://opendeploy.fyi";
 const SOURCE = "https://github.com/mh-miyad/OpenDeploy";
 
 export interface CompanyLicense {
