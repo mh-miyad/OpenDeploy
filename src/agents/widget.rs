@@ -116,7 +116,7 @@ fn allowed(headers: &HeaderMap, sites: &[String]) -> bool {
 
 pub async fn show(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap) -> Response {
     let Ok(agent) = find(&app, &id).await else {
-        return refuse(StatusCode::NOT_FOUND, "This agent is turned off.");
+        return refuse(StatusCode::NOT_FOUND, "This chat is turned off.");
     };
     // Browsers leave the origin out when a page of the panel itself asks.
     if headers.contains_key(header::ORIGIN) && !allowed(&headers, &agent.sites) {
@@ -129,7 +129,7 @@ pub async fn show(State(app): State<App>, Path(id): Path<String>, headers: Heade
     (OPEN, axum::Json(looks)).into_response()
 }
 
-const NOT_HERE: &str = "This agent is not meant for this website.";
+const NOT_HERE: &str = "This chat is not meant for this website.";
 
 type Recent = HashMap<IpAddr, Vec<Instant>>;
 static RECENT: LazyLock<Mutex<Recent>> = LazyLock::new(Default::default);
@@ -190,7 +190,7 @@ async fn admit(
     headers: &HeaderMap,
 ) -> Result<Agent, Response> {
     let Ok(agent) = find(app, id).await else {
-        return Err(refuse(StatusCode::NOT_FOUND, "This agent is turned off."));
+        return Err(refuse(StatusCode::NOT_FOUND, "This chat is turned off."));
     };
     if !allowed(headers, &agent.sites) {
         return Err(refuse(StatusCode::FORBIDDEN, NOT_HERE));
@@ -217,7 +217,7 @@ fn unreachable(e: crate::error::AppError) -> Response {
     refuse(StatusCode::SERVICE_UNAVAILABLE, NOT_READY)
 }
 
-const NOT_READY: &str = "The agent is not ready. Please try again later.";
+const NOT_READY: &str = "The chat is not ready. Please try again later.";
 
 #[derive(Deserialize, Clone)]
 struct Message {
@@ -396,7 +396,7 @@ pub async fn speak(
 ) -> Response {
     let agent = match admit(&app, &id, peer, &headers).await {
         Ok(agent) if agent.speech => agent,
-        Ok(_) => return refuse(StatusCode::NOT_FOUND, "This agent has no voice."),
+        Ok(_) => return refuse(StatusCode::NOT_FOUND, "This chat has no voice."),
         Err(refusal) => return refusal,
     };
     let text: String = match serde_json::from_slice::<Speech>(&body) {

@@ -71,6 +71,7 @@ export const AgentDialog = ({
 	const change = (part: Partial<typeof form>) =>
 		setForm((old) => ({ ...old, ...part }));
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the list of models is fetched again while the dialog is open, which must not reset it
 	useEffect(() => {
 		if (!agent) return;
 		const first = installed[0]?.composeId ?? "";
@@ -92,17 +93,15 @@ export const AgentDialog = ({
 						sites: agent.sites.join("\n"),
 					},
 		);
-		// The list of models is fetched again while the dialog is open, which must not reset it.
-		// biome-ignore lint/correctness/useExhaustiveDependencies: see above
 	}, [agent]);
 
 	const save = api.agents.save.useMutation({
 		onSuccess: () => {
-			toast.success("Agent saved");
+			toast.success("Chat saved");
 			onSaved();
 		},
 		onError: (e: { message: string }) =>
-			toast.error("The agent could not be saved", {
+			toast.error("The chat could not be saved", {
 				description: e.message,
 			}),
 	});
@@ -127,7 +126,7 @@ export const AgentDialog = ({
 			<DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
 				<DialogHeader>
 					<DialogTitle>
-						{agent === "new" ? "New agent" : "Edit agent"}
+						{agent === "new" ? "New chat" : "Edit chat"}
 					</DialogTitle>
 					<DialogDescription>
 						It answers visitors in their own language, from what you write here.
@@ -190,7 +189,7 @@ export const AgentDialog = ({
 					<Field
 						id="agent-sites"
 						label="Websites"
-						hint="One address per line. The agent answers only there."
+						hint="One address per line. The chat answers only there."
 					>
 						<Textarea
 							id="agent-sites"
@@ -221,7 +220,7 @@ export const AgentDialog = ({
 							/>
 						</Field>
 					</div>
-					<div className="divide-y rounded-lg border">
+					<div className="app-choice divide-y rounded-xl">
 						<SwitchRow
 							label="Answer visitors"
 							description="Turned off, the chat button disappears from your websites."

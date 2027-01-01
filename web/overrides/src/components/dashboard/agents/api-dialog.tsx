@@ -29,7 +29,7 @@ const Line = ({ label, text }: { label: string; text: string }) => (
 				Copy
 			</Button>
 		</div>
-		<pre className="overflow-x-auto rounded-lg border bg-muted p-3 text-xs">
+		<pre className="overflow-x-auto rounded-xl bg-muted p-3.5 text-xs">
 			{text}
 		</pre>
 	</div>
@@ -80,7 +80,7 @@ export const ApiDialog = ({
 							</p>
 						)}
 						<p className="text-sm text-muted-foreground">
-							Keep the key on your server. For a website, create an agent
+							Keep the key on your server. For a website, create a chat
 							instead, which needs no key.
 						</p>
 					</div>

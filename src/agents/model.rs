@@ -40,7 +40,7 @@ pub const CATALOG: &[Model] = &[
         id: Cow::Borrowed("gemma-4-e2b"),
         name: Cow::Borrowed("Gemma 4 E2B"),
         about: Cow::Borrowed(
-            "Answers well in Bangla and English. The best choice for a website agent.",
+            "Answers well in Bangla and English. The best choice for a website chat.",
         ),
         engine: Engine::LlamaCpp,
         url: Cow::Borrowed(

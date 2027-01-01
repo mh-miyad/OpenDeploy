@@ -8,7 +8,8 @@ unchanged. No code from its "proprietary" directories is included.
 OpenDeploy is not affiliated with or endorsed by Dokploy Technology, Inc.
 
 Third-party parts keep their own licenses: the Inter font (assets/fonts/LICENSE), the Geist Mono font
-(SIL Open Font License 1.1, Copyright 2024 The Geist Project Authors), Lucide icons
+(SIL Open Font License 1.1, Copyright 2024 The Geist Project Authors), the Poppins font (SIL Open Font
+License 1.1, Copyright 2020 The Poppins Project Authors), Lucide icons
 (assets/icons/LICENSE-lucide), Simple Icons (CC0) and xterm.js (assets/xterm).
 
 The web interface is that of Dokploy, Apache License 2.0. Its files are in web/upstream, unchanged; the

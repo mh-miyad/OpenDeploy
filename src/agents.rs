@@ -16,7 +16,7 @@ use crate::error::{AppError, AppResult, bad};
 use crate::orgs::clean_name;
 use crate::templates::{Filled, NewService, add_service};
 use crate::util::{app_name, is_host, random};
-use crate::{App, crypto, databases, domains, notify, servers};
+use crate::{App, crypto, databases, domains, notify, projects, servers};
 use hardware::Level;
 
 const MAX_INSTRUCTIONS: usize = 4000;
@@ -27,7 +27,7 @@ fn admin_only(actor: &Actor) -> AppResult<()> {
     match actor.is_admin() {
         true => Ok(()),
         false => Err(AppError::Forbidden(
-            "Only owners and admins can use AI agents.",
+            "Only owners and admins can use AI models.",
         )),
     }
 }
@@ -158,12 +158,22 @@ async fn installed(app: &App, actor: &Actor, compose: &str) -> AppResult<sqlx::p
 async fn install(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
     let model = &model::find(&i.text("model")).await?;
     let voice = i.flag("voice");
-    let (server, environment) = (i.server(), i.text("environmentId"));
-    let place = check_place(app, actor, &server, &environment).await?;
+    let (server, mut environment) = (i.server(), i.text("environmentId"));
+    let own = i.text("host").trim().to_lowercase();
+    if !own.is_empty() && !is_host(&own) {
+        return bad("Enter a domain such as ai.example.com.");
+    }
     let (_, target) = servers::open(app, actor, &server).await?;
     if let (Level::No, reason) = hardware::look(&target).await?.fit(model, voice) {
         return bad(reason);
     }
+    let actor = &if environment.is_empty() {
+        environment = projects::insert(app, actor, "AI", "").await?.1;
+        api::fresh(app, actor.clone()).await?
+    } else {
+        actor.clone()
+    };
+    let place = check_place(app, actor, &server, &environment).await?;
     let new = NewService {
         name: &model.name,
         app_name: &app_name("local-ai"),
@@ -171,10 +181,6 @@ async fn install(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
         server: place,
         file: &model::compose_file(model, voice),
     };
-    let own = i.text("host").trim().to_lowercase();
-    if !own.is_empty() && !is_host(&own) {
-        return bad("Enter a domain such as ai.example.com.");
-    }
     let host = match (i.flag("public"), own.is_empty()) {
         (false, _) => None,
         (true, false) => Some(own),

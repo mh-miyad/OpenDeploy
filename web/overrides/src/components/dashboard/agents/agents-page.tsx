@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import copy from "copy-to-clipboard";
 import {
 	Bot,
@@ -8,7 +8,6 @@ import {
 	MessageCircle,
 	Pencil,
 	Plus,
-	Rocket,
 	Store,
 	Trash2,
 } from "lucide-react";
@@ -17,6 +16,7 @@ import { toast } from "sonner";
 import { ShowDeployment } from "~/components/dashboard/application/deployments/show-deployment";
 import { AddTemplate } from "~/components/dashboard/project/add-template";
 import { DialogAction } from "~/components/shared/dialog-action";
+import { GlassButton } from "~/components/shared/glass-button";
 import { EmptyState, ListLoader } from "~/components/shared/list-states";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -32,6 +32,7 @@ import { api } from "~/utils/api";
 import { AgentDialog } from "./agent-dialog";
 import { ApiDialog } from "./api-dialog";
 import { InstallDialog } from "./install-dialog";
+import { modelsPage } from "./models-link";
 import type { Agent, Installed, Overview } from "./types";
 
 const snippet = (base: string, id: string) =>
@@ -146,7 +147,7 @@ const CodeDialog = ({
 						show the chat.
 					</DialogDescription>
 				</DialogHeader>
-				<pre className="overflow-x-auto rounded-lg border bg-muted p-3 text-xs">
+				<pre className="overflow-x-auto rounded-xl bg-muted p-3.5 text-xs">
 					{code}
 				</pre>
 				{!base.startsWith("https://") && (
@@ -157,7 +158,7 @@ const CodeDialog = ({
 				)}
 				{agent?.sites.length === 0 && (
 					<p className="text-sm text-destructive">
-						No website is entered for this agent yet, so it will not answer
+						No website is entered for this chat yet, so it will not answer
 						anywhere. Add one with Edit.
 					</p>
 				)}
@@ -178,7 +179,10 @@ const CodeDialog = ({
 
 export const AgentsPage = () => {
 	const { data, error, refetch } = api.agents.overview.useQuery();
-	const [installing, setInstalling] = useState(false);
+	const navigate = useNavigate();
+	const { deploy } = useSearch({ strict: false }) as { deploy?: boolean };
+	const setInstalling = (open: boolean) =>
+		navigate({ ...modelsPage(open), replace: true });
 	const [used, setUsed] = useState<Installed | null>(null);
 	const [jobId, setJobId] = useState<string>();
 	const [edited, setEdited] = useState<Agent | "new" | null>(null);
@@ -186,11 +190,11 @@ export const AgentsPage = () => {
 	const remove = api.agents.remove.useMutation({
 		onSuccess: () => {
 			closeWidget();
-			toast.success("Agent deleted");
+			toast.success("Chat deleted");
 			refetch();
 		},
 		onError: (e: { message: string }) =>
-			toast.error("The agent could not be deleted", {
+			toast.error("The chat could not be deleted", {
 				description: e.message,
 			}),
 	});
@@ -199,13 +203,9 @@ export const AgentsPage = () => {
 	const overview = data as Overview | undefined;
 	const hasModel = !!overview?.installed.length;
 	const install = (
-		<Button
-			variant={hasModel ? "outline" : "default"}
-			onClick={() => setInstalling(true)}
-		>
-			<Rocket className="size-4" />
-			Deploy a model
-		</Button>
+		<GlassButton onClick={() => setInstalling(true)}>
+			Deploy AI model
+		</GlassButton>
 	);
 
 	return (
@@ -213,14 +213,13 @@ export const AgentsPage = () => {
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div className="flex flex-col gap-1">
 					<h1 className="text-xl font-semibold tracking-[-0.01em]">
-						AI agents
+						AI models
 					</h1>
 					<p className="text-sm text-muted-foreground">
-						AI models and agents on your own servers, for your websites and
-						apps.
+						Run AI on your own servers, for your websites and apps.
 					</p>
 				</div>
-				<div className="flex flex-wrap gap-2">
+				<div className="flex flex-wrap items-center gap-2">
 					{overview?.environments[0] && (
 						<AddTemplate
 							environmentId={overview.environments[0].id}
@@ -239,7 +238,7 @@ export const AgentsPage = () => {
 			{error ? (
 				<EmptyState
 					icon={Bot}
-					title="Agents cannot be shown"
+					title="Models cannot be shown"
 					description={error.message}
 				/>
 			) : !overview ? (
@@ -267,16 +266,16 @@ export const AgentsPage = () => {
 					</section>
 					<section className="flex flex-col gap-3">
 						<div className="flex flex-wrap items-center justify-between gap-3">
-							<h2 className="text-sm font-medium">Agents on your websites</h2>
+							<h2 className="text-sm font-medium">Chats on your websites</h2>
 							<Button size="sm" onClick={() => setEdited("new")}>
 								<Plus className="size-4" />
-								New agent
+								New chat
 							</Button>
 						</div>
 						{overview.agents.length === 0 ? (
 							<EmptyState
 								icon={MessageCircle}
-								title="No agent yet"
+								title="No chat yet"
 								description="Tell it what it should know, and add it to your website with one line."
 							/>
 						) : (
@@ -358,7 +357,7 @@ export const AgentsPage = () => {
 			{overview && (
 				<InstallDialog
 					overview={overview}
-					open={installing}
+					open={!!deploy}
 					onClose={() => setInstalling(false)}
 					onStarted={(id) => {
 						setInstalling(false);

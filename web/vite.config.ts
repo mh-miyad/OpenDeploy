@@ -324,10 +324,22 @@ import { Input } from "~/components/ui/input";
 		`await test${kind}Connection({ notificationId: notificationId || undefined,`,
 	]),
 	"src/components/layouts/sidebar.tsx": [
-		["	FolderKanban,\n", "	Bot,\n	FolderKanban,\n	FolderOpen,\n"],
+		["	FolderKanban,\n", "	FolderKanban,\n	FolderOpen,\n	Sparkles,\n"],
+		[
+			'import { api } from "~/utils/api";\n',
+			'import { GlassOrb } from "~/components/shared/glass-button";\nimport { api } from "~/utils/api";\n',
+		],
+		[
+			'								className={cn(\n									itemClass(active, collapsed),\n',
+			'								className={cn(\n									item.to === "/models" && "glass-button",\n									itemClass(active, collapsed),\n',
+		],
+		[
+			'								<item.icon className="size-4 flex-none text-sidebar-foreground" />\n',
+			'								{item.to === "/models" ? (\n									<GlassOrb />\n								) : (\n									<item.icon className="size-4 flex-none text-sidebar-foreground" />\n								)}\n',
+		],
 		[
 			'to: "/home" | "/projects" | "/services" | "/infrastructure";',
-			'to: "/home" | "/projects" | "/services" | "/infrastructure" | "/files" | "/agents";',
+			'to: "/home" | "/projects" | "/services" | "/infrastructure" | "/files" | "/models";',
 		],
 		[
 			"	];\n	return items.filter((item) => item.allowed);",
@@ -339,20 +351,28 @@ import { Input } from "~/components/ui/input";
 			allowed: !!permissions?.organization.update,
 		},
 		{
-			label: "AI agents",
-			icon: Bot,
-			to: "/agents",
-			match: /^\\/agents(\\/|$)/,
+			label: "AI models",
+			icon: Sparkles,
+			to: "/models",
+			match: /^\\/models(\\/|$)/,
 			allowed: !!permissions?.organization.update,
 		},
 	];
 	return items.filter((item) => item.allowed);`,
 		],
 	],
+	"src/components/dashboard/settings/web-domain.tsx": [
+		['placeholder={"dokploy.com"}', 'placeholder={"panel.example.com"}'],
+		['placeholder={"Dp4kz@example.com"}', 'placeholder={"you@example.com"}'],
+	],
 	"src/components/dashboard/projects/dashboard-home.tsx": [
 		[
 			'import { api } from "~/utils/api";\n',
-			'import { DropCard } from "~/components/dashboard/drop/drop-card";\nimport { api } from "~/utils/api";\n',
+			'import { DeployModelButton } from "~/components/dashboard/agents/deploy-model-button";\nimport { DropCard } from "~/components/dashboard/drop/drop-card";\nimport { api } from "~/utils/api";\n',
+		],
+		[
+			"				{permissions?.project.create && <HandleProject />}\n",
+			"				<DeployModelButton />\n				{permissions?.project.create && <HandleProject />}\n",
 		],
 		[
 			"			<ProjectsStats rows={rows} />\n",

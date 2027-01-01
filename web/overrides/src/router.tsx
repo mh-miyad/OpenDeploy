@@ -3,6 +3,7 @@ import {
 	createRoute,
 	createRouter,
 	lazyRouteComponent,
+	redirect,
 } from "@tanstack/react-router";
 import { createTRPCQueryUtils } from "@trpc/react-query";
 import { Route as AppRoute } from "~/routes/_app/route";
@@ -26,17 +27,28 @@ const FilesRoute = createRoute({
 		"FileManager",
 	),
 });
-const AgentsRoute = createRoute({
+const ModelsRoute = createRoute({
 	getParentRoute: () => AppRoute,
-	path: "/agents",
+	path: "/models",
+	validateSearch: (search: Record<string, unknown>): { deploy?: boolean } => ({
+		deploy: search.deploy === true || undefined,
+	}),
 	component: lazyRouteComponent(
 		() => import("~/components/dashboard/agents/agents-page"),
 		"AgentsPage",
 	),
 });
+const AgentsRoute = createRoute({
+	getParentRoute: () => AppRoute,
+	path: "/agents",
+	beforeLoad: () => {
+		throw redirect({ to: "/models" as string, replace: true });
+	},
+});
 AppRoute.addChildren({
 	...(AppRoute.children as object),
 	FilesRoute,
+	ModelsRoute,
 	AgentsRoute,
 });
 

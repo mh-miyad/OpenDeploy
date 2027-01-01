@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { GlassButton } from "~/components/shared/glass-button";
 import { SwitchRow } from "~/components/shared/switch-row";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -75,10 +76,12 @@ const Choice = ({
 
 const count = new Intl.NumberFormat("en", { notation: "compact" });
 
+const NEW_PROJECT = "new";
+
 const ModelChoice = ({ model, fit }: { model: Model; fit?: Fit }) => (
 	<label
 		htmlFor={`model-${model.id}`}
-		className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 has-data-checked:border-primary has-disabled:cursor-not-allowed has-disabled:opacity-60"
+		className="app-choice flex cursor-pointer items-start gap-3 rounded-xl p-3.5 has-disabled:cursor-not-allowed has-disabled:opacity-60"
 	>
 		<RadioGroupItem
 			id={`model-${model.id}`}
@@ -143,7 +146,10 @@ export const InstallDialog = ({
 	const [typed, setTyped] = useState("");
 	const [search, setSearch] = useState("");
 	const serverId = server || overview.servers[0]?.id || "";
-	const environmentId = environment || overview.environments[0]?.id || "";
+	const projects = overview.environments.length
+		? overview.environments
+		: [{ id: NEW_PROJECT, name: "A new project" }];
+	const environmentId = environment || projects[0]?.id || "";
 
 	useEffect(() => {
 		const timer = setTimeout(() => setSearch(typed.trim()), 500);
@@ -194,7 +200,7 @@ export const InstallDialog = ({
 		<Dialog open={open} onOpenChange={(next) => !next && onClose()}>
 			<DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
 				<DialogHeader>
-					<DialogTitle>Deploy a model</DialogTitle>
+					<DialogTitle>Deploy an AI model</DialogTitle>
 					<DialogDescription>
 						OpenDeploy checks the server and shows only models that run on it.
 					</DialogDescription>
@@ -209,15 +215,10 @@ export const InstallDialog = ({
 					<Choice
 						label="Project"
 						value={environmentId}
-						options={overview.environments}
+						options={projects}
 						onChange={setEnvironment}
 					/>
 				</div>
-				{overview.environments.length === 0 && (
-					<p className="text-sm text-destructive">
-						Create a project first. The model becomes one of its services.
-					</p>
-				)}
 
 				{check.error ? (
 					<p role="alert" className="text-sm text-destructive">
@@ -290,7 +291,7 @@ export const InstallDialog = ({
 								)}
 							</div>
 						</RadioGroup>
-						<div className="divide-y rounded-lg border">
+						<div className="app-choice divide-y rounded-xl">
 							<SwitchRow
 								label="Public API address"
 								description="Your apps reach the model over a domain, with a secret key."
@@ -315,7 +316,7 @@ export const InstallDialog = ({
 							)}
 							<SwitchRow
 								label="Read answers aloud"
-								description="Adds a Bangla and an English voice for agents on websites. Takes about 1.3 GB more disk space and 0.6 GB more memory."
+								description="Adds a Bangla and an English voice for the chats on your websites. Takes about 1.3 GB more disk space and 0.6 GB more memory."
 								checked={voice}
 								onCheckedChange={setVoice}
 							/>
@@ -326,12 +327,13 @@ export const InstallDialog = ({
 					<Button variant="outline" onClick={onClose}>
 						Cancel
 					</Button>
-					<Button
-						disabled={!model || !environmentId || install.isPending}
+					<GlassButton
+						disabled={!model || install.isPending}
 						onClick={() =>
 							install.mutate({
 								serverId,
-								environmentId,
+								environmentId:
+									environmentId === NEW_PROJECT ? "" : environmentId,
 								model,
 								voice,
 								public: isPublic,
@@ -339,9 +341,8 @@ export const InstallDialog = ({
 							})
 						}
 					>
-						{install.isPending && <Loader2 className="size-4 animate-spin" />}
-						Deploy
-					</Button>
+						{install.isPending ? "Starting" : "Deploy"}
+					</GlassButton>
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>

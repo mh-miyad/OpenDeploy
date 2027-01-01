@@ -1,0 +1,467 @@
+/* The look of OpenDeploy. It comes after the styles of the interface and changes them through their
+   tokens and data attributes, so that no component has to be copied for it. */
+@import "@fontsource/poppins/400.css";
+@import "@fontsource/poppins/500.css";
+@import "@fontsource/poppins/600.css";
+@import "@fontsource/poppins/700.css";
+
+:root {
+	--font-sans:
+		"Poppins", "Hind Siliguri", "Noto Sans Bengali", ui-sans-serif, system-ui,
+		sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
+}
+
+html {
+	--background: #161617;
+	--card: #1f1f21;
+	--card-head: transparent;
+	--card-hover: #262628;
+	--card-head-hover: transparent;
+	--popover: #232325;
+	--secondary: #2c2c2f;
+	--muted: #28282b;
+	--accent: #313135;
+	--border: rgb(255 255 255 / 0.07);
+	--input: rgb(255 255 255 / 0.1);
+	--field: rgb(255 255 255 / 0.06);
+	--sidebar: #0e0e0f;
+	--sidebar-border: rgb(255 255 255 / 0.06);
+	--sidebar-accent: #1f1f21;
+	--radius: 0.75rem;
+
+	--surface-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.3),
+		0 12px 32px -16px rgb(0 0 0 / 0.6);
+	--float-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 0.1), 0 0 0 1px rgb(0 0 0 / 0.4),
+		0 24px 64px -16px rgb(0 0 0 / 0.8);
+	--glass: rgb(38 38 41 / 0.72);
+	--strong-from: #ffffff;
+	--strong-to: #d4d4d6;
+	--strong-edge: rgb(255 255 255 / 0.9);
+	--soft-from: #353539;
+	--soft-to: #29292c;
+	--soft-edge: rgb(255 255 255 / 0.1);
+}
+
+html.light {
+	--background: #f7f7f8;
+	--card: #ffffff;
+	--card-head: transparent;
+	--card-hover: #fbfbfc;
+	--card-head-hover: transparent;
+	--popover: #ffffff;
+	--primary: #1d1d1f;
+	--primary-foreground: #ffffff;
+	--secondary: #ededef;
+	--muted: #f0f0f2;
+	--muted-foreground: #63636a;
+	--accent: #ececef;
+	--border: rgb(20 20 30 / 0.07);
+	--input: rgb(20 20 30 / 0.1);
+	--field: rgb(20 20 30 / 0.05);
+	--sidebar: #ebebed;
+	--sidebar-border: rgb(20 20 30 / 0.07);
+	--sidebar-accent: #ffffff;
+
+	--surface-shadow:
+		0 1px 2px rgb(20 20 30 / 0.05), 0 12px 32px -18px rgb(20 20 30 / 0.18);
+	--float-shadow:
+		inset 0 1px 0 #ffffff, 0 0 0 1px rgb(20 20 30 / 0.05),
+		0 24px 64px -16px rgb(20 20 30 / 0.28);
+	--glass: rgb(255 255 255 / 0.78);
+	--strong-from: #47474b;
+	--strong-to: #1a1a1c;
+	--strong-edge: rgb(255 255 255 / 0.28);
+	--soft-from: #fdfdfd;
+	--soft-to: #e9e9ec;
+	--soft-edge: #ffffff;
+}
+
+body {
+	font-family: var(--font-sans);
+	letter-spacing: -0.005em;
+}
+
+:is(h1, h2, h3) {
+	letter-spacing: -0.02em;
+}
+
+/* Surfaces are told apart by light and shadow. Lines stay inside lists, where they separate rows. */
+.app-stack,
+.app-sheet,
+.app-stack:has(> .app-sheet),
+:is(.app-flat, [aria-label="Service details"])
+	[data-slot="card"]:not([data-slot="card"] *),
+[data-slot="card"] {
+	border-color: transparent;
+	box-shadow: var(--surface-shadow);
+	--tw-ring-color: transparent;
+}
+
+.app-stack .app-sheet,
+.app-stack:has(> .app-sheet) > .app-sheet,
+.app-sheet > :is(.app-sheet, .app-empty):only-child,
+[data-slot="card"] [data-slot="card"],
+html [data-solo-card] [data-slot="card"]:not([data-slot="card"] *) {
+	box-shadow: none;
+}
+
+.app-stack:has(> .app-sheet) > :first-child:not(.app-sheet) {
+	border-bottom-color: transparent;
+	padding-top: 0.625rem;
+
+	h2 {
+		color: var(--foreground);
+		font-size: 0.8125rem;
+		font-weight: 500;
+		letter-spacing: 0;
+	}
+}
+
+.app-stack:has(> .app-sheet) > :first-child:not(.app-sheet) + .app-sheet {
+	padding-top: 0.5rem;
+}
+
+.app-toolbar:has(+ .app-sheet) {
+	border-color: transparent;
+	background: var(--card);
+	box-shadow: var(--surface-shadow);
+	clip-path: inset(-24px -24px 0 -24px);
+}
+
+[data-app-shell] {
+	:is(header, aside) .border-input {
+		border-color: transparent;
+		background-color: var(--sidebar-accent);
+		box-shadow: var(--surface-shadow);
+	}
+
+	aside :is(.border-t, .border-l) {
+		border-color: transparent;
+	}
+
+	> div > div:has(> main) {
+		border-color: transparent;
+		box-shadow: var(--surface-shadow);
+
+		@media (width >= 48rem) {
+			margin: 0 0.5rem 0.5rem 0;
+			border-radius: 1.5rem;
+			overflow: clip;
+		}
+	}
+
+	nav[aria-label="Primary"] a[aria-current="page"]:not(.glass-button) {
+		box-shadow: var(--surface-shadow);
+	}
+}
+
+main .border-dashed {
+	border-color: color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+
+.app-choice {
+	background-color: var(--field);
+
+	&:has([data-slot="radio-group-item"][data-state="checked"]) {
+		box-shadow: inset 0 0 0 1.5px var(--primary);
+	}
+}
+
+/* Buttons: a light edge on top, a soft shadow below. What opens a dialog has the slot of its
+   trigger, so the size tells that it is a button. */
+:is(button, a)[data-variant][data-size] {
+	--edge: transparent;
+	font-weight: 500;
+	transition:
+		filter 150ms,
+		box-shadow 150ms,
+		background-color 150ms,
+		transform 150ms;
+
+	&[data-variant="default"] {
+		--edge: var(--strong-edge);
+		background: linear-gradient(var(--strong-from), var(--strong-to));
+		box-shadow:
+			inset 0 1px 0 var(--edge),
+			0 1px 2px rgb(0 0 0 / 0.25),
+			0 6px 14px -8px rgb(0 0 0 / 0.45);
+	}
+
+	&:is([data-variant="outline"], [data-variant="secondary"]) {
+		--edge: var(--soft-edge);
+		border-color: transparent;
+		background: linear-gradient(var(--soft-from), var(--soft-to));
+		box-shadow:
+			inset 0 1px 0 var(--edge),
+			0 0 0 1px rgb(0 0 0 / 0.05),
+			0 1px 2px rgb(0 0 0 / 0.12);
+	}
+
+	&:is([data-variant="default"], [data-variant="outline"], [data-variant="secondary"]):hover {
+		filter: brightness(1.06);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--ring);
+		outline-offset: 2px;
+	}
+}
+
+.light :is(button, a)[data-size]:is([data-variant="outline"], [data-variant="secondary"]):hover {
+	filter: brightness(0.975);
+}
+
+/* Fields are filled. Their edge shows when they are used. The id, which nothing has, outranks the
+   long selectors with which the interface draws an outline. */
+html:not(#_)
+	:is(
+		[data-slot="input"],
+		[data-slot="textarea"],
+		[data-slot="select-trigger"],
+		[data-slot="input-group"],
+		.app-field
+	) {
+	border-color: transparent;
+	background-color: var(--field);
+
+	&:focus-visible,
+	&:focus-within {
+		box-shadow: inset 0 0 0 1.5px var(--ring);
+	}
+
+	&[aria-invalid="true"] {
+		box-shadow: inset 0 0 0 1.5px var(--destructive);
+	}
+}
+
+/* What floats above the page is frosted glass. */
+:is(
+		[data-slot="dialog-content"],
+		[data-slot="alert-dialog-content"],
+		[data-slot="popover-content"],
+		[data-slot="dropdown-menu-content"],
+		[data-slot="dropdown-menu-sub-content"],
+		[data-slot="context-menu-content"],
+		[data-slot="select-content"]
+	) {
+	border-radius: 1.25rem;
+	background-color: var(--glass);
+	box-shadow: var(--float-shadow);
+	--tw-ring-color: transparent;
+
+	@supports (backdrop-filter: blur(1px)) {
+		backdrop-filter: blur(28px) saturate(1.7);
+	}
+
+	[data-slot="command"] {
+		background-color: transparent;
+	}
+}
+
+:is(
+		[data-slot="popover-content"],
+		[data-slot="dropdown-menu-content"],
+		[data-slot="dropdown-menu-sub-content"],
+		[data-slot="context-menu-content"],
+		[data-slot="select-content"]
+	) {
+	border-radius: 1rem;
+}
+
+[data-slot="alert-dialog-footer"] {
+	border-color: transparent;
+	background: none;
+	padding-top: 0;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+	html {
+		--glass: var(--popover);
+	}
+}
+
+@property --glint {
+	syntax: "<percentage>";
+	inherits: true;
+	initial-value: 22%;
+}
+
+@property --turn {
+	syntax: "<angle>";
+	inherits: true;
+	initial-value: 0deg;
+}
+
+/* The one button of glass, for the models. Two lights run along its edge. */
+.glass-button {
+	--rainbow:
+		transparent calc(var(--glint) - 18%), #b98cff calc(var(--glint) - 9%),
+		#7fd6ff calc(var(--glint) - 3%), #fff3a0 calc(var(--glint) + 3%),
+		#ff9ecb calc(var(--glint) + 9%), transparent calc(var(--glint) + 18%);
+	position: relative;
+	isolation: isolate;
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 0.625rem;
+	height: 2.75rem;
+	padding: 0 1.125rem 0 0.3125rem;
+	border-radius: 999px;
+	color: #ffffff;
+	font-size: 0.9375rem;
+	font-weight: 500;
+	white-space: nowrap;
+	cursor: pointer;
+	outline: none;
+	background:
+		radial-gradient(
+			120% 90% at 50% -20%,
+			rgb(255 255 255 / 0.28),
+			transparent 60%
+		),
+		linear-gradient(rgb(92 96 102 / 0.94), rgb(62 65 70 / 0.94));
+	box-shadow:
+		inset 0 1px 1px rgb(255 255 255 / 0.5),
+		inset 0 -1px 1px rgb(255 255 255 / 0.25),
+		inset 0 0 12px rgb(255 255 255 / 0.12),
+		0 1px 2px rgb(0 0 0 / 0.2),
+		0 14px 28px -14px rgb(90 110 130 / 0.75);
+	transition:
+		--glint 700ms cubic-bezier(0.22, 1, 0.36, 1),
+		transform 200ms,
+		filter 200ms;
+
+	&::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		padding: 1.5px;
+		border-radius: inherit;
+		background:
+			linear-gradient(90deg, var(--rainbow)),
+			linear-gradient(rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.12));
+		mask:
+			linear-gradient(#000 0 0) content-box exclude,
+			linear-gradient(#000 0 0);
+		pointer-events: none;
+	}
+
+	&:is(:hover, :focus-visible) {
+		--glint: 78%;
+		filter: brightness(1.07);
+	}
+
+	&:focus-visible {
+		outline: 2px solid var(--ring);
+		outline-offset: 3px;
+	}
+
+	&:active {
+		transform: scale(0.98);
+	}
+
+	&:disabled {
+		opacity: 0.5;
+		pointer-events: none;
+	}
+}
+
+.dark .glass-button {
+	background:
+		radial-gradient(
+			120% 90% at 50% -20%,
+			rgb(255 255 255 / 0.16),
+			transparent 60%
+		),
+		linear-gradient(rgb(52 52 55 / 0.9), rgb(34 34 36 / 0.9));
+	box-shadow:
+		inset 0 1px 1px rgb(255 255 255 / 0.22),
+		inset 0 0 12px rgb(255 255 255 / 0.06),
+		0 14px 28px -14px rgb(0 0 0 / 0.9);
+}
+
+aside .glass-button,
+[data-slot="sheet-content"] .glass-button {
+	height: 2.25rem;
+	margin: 0.125rem 0;
+	padding: 0 0.875rem 0 0.25rem;
+	border-radius: 999px;
+	color: #ffffff;
+	font-size: 0.875rem;
+	--orb: 1.75rem;
+
+	&[aria-current="page"] {
+		--glint: 78%;
+	}
+}
+
+.glass-orb {
+	position: relative;
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: var(--orb, 2.125rem);
+	aspect-ratio: 1;
+	border-radius: 50%;
+	background:
+		radial-gradient(
+			80% 45% at 50% 12%,
+			rgb(150 170 180 / 0.55),
+			transparent 70%
+		),
+		radial-gradient(
+			70% 50% at 35% 95%,
+			rgb(150 165 160 / 0.6),
+			transparent 70%
+		),
+		#3d4244;
+	box-shadow: 0 3px 8px -2px rgb(0 0 0 / 0.5);
+
+	&::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		padding: 7%;
+		border-radius: inherit;
+		background: conic-gradient(
+			from var(--turn),
+			#ffffff 0 8%,
+			#8fb7cf 12%,
+			#ffffff 20%,
+			#ffe14d 24%,
+			#ff3d6e 26%,
+			#ffffff 30% 42%,
+			#5b7f95 47%,
+			#ffffff 54%,
+			#3b5bff 58%,
+			#ffe14d 61%,
+			#ff3d6e 63%,
+			#ffffff 67% 80%,
+			#9fc3d6 86%,
+			#ffffff 92%
+		);
+		mask:
+			linear-gradient(#000 0 0) content-box exclude,
+			linear-gradient(#000 0 0);
+	}
+
+	svg {
+		position: relative;
+		width: 52%;
+		height: 52%;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	:is(.glass-button:hover, .glass-button:focus-visible) .glass-orb::before {
+		animation: glass-turn 3s linear infinite;
+	}
+}
+
+@keyframes glass-turn {
+	to {
+		--turn: 360deg;
+	}
+}

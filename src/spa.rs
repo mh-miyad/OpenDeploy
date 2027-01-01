@@ -24,6 +24,7 @@ const PAGES: &[&str] = &[
     "/invitation",
     "/login",
     "/mcp-consent",
+    "/models",
     "/monitoring",
     "/onboarding",
     "/ownership-transfer",
@@ -153,7 +154,7 @@ mod tests {
             "/projects",
             "/project/abc?environmentId=x",
             "/settings/profile",
-            "/setup?token=x",
+            "/setup?from=x",
         ] {
             assert!(opened(path, "text/html,*/*"), "{path}");
             assert!(!opened(path, "*/*"), "{path}");
@@ -172,7 +173,7 @@ mod tests {
                 .unwrap()
                 .to_string()
         };
-        assert_eq!(to("/setup?token=abc"), "/register?token=abc");
+        assert_eq!(to("/setup?from=x"), "/register?from=x");
         assert_eq!(to("/login"), "/");
         assert_eq!(to("/dashboard"), "/home");
     }

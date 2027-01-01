@@ -24,7 +24,7 @@ const Root = () => (
 	<TooltipProvider>
 		<ThemeProvider
 			attribute="class"
-			defaultTheme="dark"
+			defaultTheme="light"
 			enableSystem
 			disableTransitionOnChange
 		>

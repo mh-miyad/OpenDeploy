@@ -2,6 +2,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "~/styles.css";
+import "./theme.css";
 import { getRouter } from "~/router";
 
 // A tab that was open during an update of OpenDeploy asks for files that are gone by then.
