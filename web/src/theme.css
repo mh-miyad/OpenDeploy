@@ -227,7 +227,8 @@ main .border-dashed {
 		[data-variant="destructive"]
 	):not([role="combobox"], [data-slot="popover-trigger"], [data-slot="table-head"] *),
 [data-app-shell] aside a[target="_blank"],
-.glass-button {
+.glass-button,
+.glass-lane {
 	--run: var(--soft-run);
 	--light:
 		transparent 0 4%, var(--run) 17%, transparent 30% 54%, var(--run) 67%,
@@ -345,8 +346,9 @@ html:not(#_)
 	}
 }
 
-/* The one button of glass, for the models. Its light has all colors. */
-.glass-button {
+/* Glass, for the models and for an update on its way. Its light has all colors. */
+.glass-button,
+.glass-lane {
 	--light:
 		transparent 0 3%, #b98cff 10%, #7fd6ff 15%, #fff3a0 19%, #ff9ecb 24%,
 		transparent 31% 53%, #b98cff 60%, #7fd6ff 65%, #fff3a0 69%, #ff9ecb 74%,
@@ -354,6 +356,19 @@ html:not(#_)
 	--gloss:
 		inset 0 1px 1px rgb(255 255 255 / 0.35),
 		inset 0 0 12px rgb(255 255 255 / 0.1);
+	background:
+		radial-gradient(
+			120% 90% at 50% -20%,
+			rgb(255 255 255 / 0.28),
+			transparent 60%
+		),
+		linear-gradient(#5c6066, #3e4146);
+	box-shadow:
+		0 1px 2px rgb(0 0 0 / 0.2),
+		0 14px 28px -14px rgb(90 110 130 / 0.75);
+}
+
+.glass-button {
 	display: inline-flex;
 	flex: none;
 	align-items: center;
@@ -366,16 +381,6 @@ html:not(#_)
 	white-space: nowrap;
 	cursor: pointer;
 	outline: none;
-	background:
-		radial-gradient(
-			120% 90% at 50% -20%,
-			rgb(255 255 255 / 0.28),
-			transparent 60%
-		),
-		linear-gradient(#5c6066, #3e4146);
-	box-shadow:
-		0 1px 2px rgb(0 0 0 / 0.2),
-		0 14px 28px -14px rgb(90 110 130 / 0.75);
 	transition:
 		transform 200ms,
 		filter 200ms;
@@ -399,7 +404,7 @@ html:not(#_)
 	}
 }
 
-.dark .glass-button {
+.dark :is(.glass-button, .glass-lane) {
 	background:
 		radial-gradient(
 			120% 90% at 50% -20%,
@@ -408,6 +413,39 @@ html:not(#_)
 		),
 		linear-gradient(#37373a, #232325);
 	box-shadow: 0 14px 28px -14px rgb(0 0 0 / 0.9);
+}
+
+/* The star travels to the new version. Only transforms move, so that the graphics card does the work. */
+.glass-lane {
+	--orb: 2.75rem;
+	--way: calc(100cqw - var(--orb) - 0.5rem);
+	container-type: inline-size;
+	height: 3.25rem;
+}
+
+.glass-lane-trail,
+.glass-lane-runner {
+	position: absolute;
+	transition: transform 260ms linear;
+}
+
+.glass-lane-trail {
+	inset: 0.25rem;
+	border-radius: inherit;
+	background: linear-gradient(
+		90deg,
+		rgb(255 255 255 / 0.04),
+		rgb(185 140 255 / 0.3) 45%,
+		rgb(127 214 255 / 0.5) 80%,
+		rgb(255 243 160 / 0.75)
+	);
+	transform: translateX(calc((var(--place) - 1) * var(--way)));
+}
+
+.glass-lane-runner {
+	top: 0.25rem;
+	left: 0.25rem;
+	transform: translateX(calc(var(--place) * var(--way)));
 }
 
 aside .glass-button,
@@ -484,13 +522,24 @@ aside .glass-button,
 	}
 
 	.glass-button::before,
+	.glass-lane::before,
 	.glass-orb::before {
 		animation: edge-turn 4s linear infinite;
+	}
+
+	.glass-lane.is-ready .glass-orb {
+		animation: arrive 500ms cubic-bezier(0.2, 0.8, 0.3, 1);
 	}
 }
 
 @keyframes edge-turn {
 	to {
 		rotate: 1turn;
+	}
+}
+
+@keyframes arrive {
+	40% {
+		scale: 1.22;
 	}
 }

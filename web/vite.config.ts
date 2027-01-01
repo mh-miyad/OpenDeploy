@@ -257,6 +257,35 @@ import { Input } from "~/components/ui/input";
 			"const updateData = await getUpdateData();",
 			"const updateData = await getUpdateData({ manual: true } as never);",
 		],
+		// A check that failed says nothing about the version.
+		[
+			"setHasCheckedUpdate(true);\n\t\t\tsetIsUpdateAvailable(false);",
+			"setHasCheckedUpdate(false);\n\t\t\tsetIsUpdateAvailable(false);",
+		],
+		[
+			`									size="sm"
+									onClick={() => onOpenChange?.(true)}`,
+			`									size="sm"
+									onClick={() => {
+										onOpenChange?.(true);
+										if (!updateData) void handleCheckUpdates();
+									}}`,
+		],
+	],
+	"src/components/layouts/update-server.tsx": [
+		[
+			'import { api } from "~/utils/api";',
+			'import { Button } from "~/components/ui/button";\nimport { api } from "~/utils/api";',
+		],
+		['			<button\n				type="button"\n', '			<Button\n				variant="outline"\n				size="sm"\n'],
+		[
+			'				className="flex h-[34px] items-center gap-2 rounded-md border border-border px-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"\n',
+			"",
+		],
+		[
+			'<span className="max-md:hidden">Update</span>\n			</button>',
+			'<span className="max-md:hidden">Update to {updateData.latestVersion}</span>\n			</Button>',
+		],
 	],
 	// The server only accepts people back from GitHub with the proof that it gave them before.
 	"src/components/dashboard/settings/git/github/add-github-provider.tsx": [

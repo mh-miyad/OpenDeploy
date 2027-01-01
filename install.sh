@@ -68,11 +68,16 @@ packages() {
 }
 command -v curl >/dev/null || packages curl ca-certificates
 
-# The newest release that is not a preview, as "version".
+# The newest release that is not a preview, as "version". GitHub gives its list only 60 times an hour to
+# one address, which many homes may share, so the link to the newest release is the second way.
 newest() {
-  curl -fsSL "https://api.github.com/repos/$repository/releases?per_page=50" 2>/dev/null |
+  local found
+  found=$(curl -fsSL "https://api.github.com/repos/$repository/releases?per_page=50" 2>/dev/null |
     tr -d ' \n' | grep -o '"tag_name":"v[0-9.]*"[^{}]*"prerelease":false' |
-    sed 's/.*"v\([0-9.]*\)".*/\1/' | sort -V | tail -n 1 || true
+    sed 's/.*"v\([0-9.]*\)".*/\1/' | sort -V | tail -n 1 || true)
+  [ -n "$found" ] || found=$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+    "https://github.com/$repository/releases/latest" 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+$' || true)
+  printf '%s' "$found"
 }
 
 download() {
@@ -80,7 +85,11 @@ download() {
   file=opendeploy-$(uname -m)-linux
   from=https://github.com/$repository/releases/download/v$1
   say "Downloading version $1"
-  curl -fL --progress-bar "$from/$file" -o "$work/$file"
+  if curl -fsSLI -o /dev/null "$from/$file.gz" 2>/dev/null; then
+    curl -fL --progress-bar "$from/$file.gz" | gzip -d >"$work/$file"
+  else
+    curl -fL --progress-bar "$from/$file" -o "$work/$file"
+  fi
   curl -fsSL "$from/SHA256SUMS" -o "$work/SHA256SUMS"
   (cd "$work" && grep -E " [ *]?$file\$" SHA256SUMS | sha256sum -c -)
   install -m 755 "$work/$file" "$program.new"

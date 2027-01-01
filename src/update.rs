@@ -1,6 +1,7 @@
 //! Updates of OpenDeploy itself from the releases of its repository.
 
 use std::cmp::Reverse;
+use std::io::Write;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -9,6 +10,7 @@ use anyhow::Context;
 use axum::Form;
 use axum::extract::State;
 use axum::response::Redirect;
+use flate2::write::GzDecoder;
 use maud::{Html, html};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -107,12 +109,19 @@ fn sum_of<'a>(sums: &'a str, file: &str) -> Option<&'a str> {
     })
 }
 
+fn set(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+fn repository() -> Option<String> {
+    set("OPENDEPLOY_REPOSITORY").or(REPOSITORY.map(String::from))
+}
+
 fn address() -> AppResult<String> {
-    let set = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     if let Some(url) = set("UPDATE_URL") {
         return Ok(url);
     }
-    match set("OPENDEPLOY_REPOSITORY").or(REPOSITORY.map(String::from)) {
+    match repository() {
         Some(repository) => Ok(format!(
             "https://api.github.com/repos/{repository}/releases?per_page=50"
         )),
@@ -144,6 +153,12 @@ async fn fetch(url: &str) -> AppResult<Vec<u8>> {
         .map_err(|e| AppError::Remote(format!("The releases could not be loaded: {e:#}")))
 }
 
+fn damaged(e: std::io::Error) -> AppError {
+    AppError::Remote(format!(
+        "The download is damaged, so nothing was changed: {e}"
+    ))
+}
+
 struct Staged {
     version: String,
     sum: String,
@@ -173,6 +188,9 @@ async fn download_verified(
     let name = file_name();
     let version = release.version();
     let url = |n: &str| release.asset(n).map(str::to_string).unwrap_or_default();
+    let packed = release.asset(&format!("{name}.gz")).map(str::to_string);
+    let mut unpack = packed.is_some().then(|| GzDecoder::new(Vec::new()));
+    let from = packed.unwrap_or_else(|| url(&name));
     let report = |status: String, downloaded: u64, total: u64, done: u32| {
         let progress = progress.cloned();
         async move {
@@ -202,7 +220,7 @@ async fn download_verified(
     let Some(expected) = sum_of(&sums_text, &name).map(str::to_string) else {
         return bad("The download does not match its checksum, so nothing was changed.");
     };
-    let mut response = async { client()?.get(url(&name)).send().await?.error_for_status() }
+    let mut response = async { client()?.get(from).send().await?.error_for_status() }
         .await
         .map_err(|e| AppError::Remote(format!("The release could not be downloaded: {e:#}")))?;
     let total = response.content_length().unwrap_or(0);
@@ -215,7 +233,7 @@ async fn download_verified(
     let temp = Temporary(path);
 
     let mut hasher = Sha256::new();
-    let mut downloaded = 0u64;
+    let (mut downloaded, mut size) = (0u64, 0u64);
     let mut last_report = Instant::now();
     while let Some(piece) = response
         .chunk()
@@ -223,7 +241,15 @@ async fn download_verified(
         .map_err(|e| AppError::Remote(format!("The release could not be downloaded: {e:#}")))?
     {
         downloaded += piece.len() as u64;
-        if downloaded > MAX_SIZE as u64 {
+        let piece = match &mut unpack {
+            Some(unpack) => {
+                unpack.write_all(&piece).map_err(damaged)?;
+                std::mem::take(unpack.get_mut())
+            }
+            None => piece.into(),
+        };
+        size += piece.len() as u64;
+        if size > MAX_SIZE as u64 {
             return Err(AppError::Remote(
                 "The release could not be downloaded: the answer is too large".into(),
             ));
@@ -240,6 +266,11 @@ async fn download_verified(
             .await?;
             last_report = Instant::now();
         }
+    }
+    if let Some(mut unpack) = unpack {
+        unpack.try_finish().map_err(damaged)?;
+        file.write_all(unpack.get_ref()).await?;
+        hasher.update(unpack.get_ref());
     }
     file.flush().await?;
     drop(file);
@@ -367,10 +398,41 @@ pub async fn reload(app: &App, actor: &Actor) -> AppResult<Value> {
 }
 
 async fn releases() -> AppResult<Vec<Release>> {
-    let data = fetch(&address()?).await?;
-    let releases = serde_json::from_slice(&data)
-        .map_err(|e| AppError::Remote(format!("The list of releases is not valid: {e}")))?;
+    let releases = match fetch(&address()?).await {
+        Ok(data) => serde_json::from_slice(&data)
+            .map_err(|e| AppError::Remote(format!("The list of releases is not valid: {e}")))?,
+        Err(e) => vec![latest().await.ok_or(e)?],
+    };
     Ok(newer(releases, VERSION))
+}
+
+/// GitHub gives its list only 60 times an hour to one address, which many homes may share. The link to the
+/// newest release has no such limit, but it does not tell which files there are.
+async fn latest() -> Option<Release> {
+    if set("UPDATE_URL").is_some() {
+        return None;
+    }
+    let home = format!("https://github.com/{}/releases", repository()?);
+    let request = client().ok()?.head(format!("{home}/latest"));
+    let page = request.send().await.ok()?.error_for_status().ok()?;
+    let tag = page.url().path_segments()?.next_back()?.to_string();
+    number(tag.strip_prefix(TAG)?)?;
+    Some(named(&home, tag))
+}
+
+fn named(home: &str, tag_name: String) -> Release {
+    let asset = |name: String| Asset {
+        url: format!("{home}/download/{tag_name}/{name}"),
+        name,
+    };
+    Release {
+        assets: vec![asset(file_name()), asset(SUMS.into())],
+        tag_name,
+        draft: false,
+        prerelease: false,
+        body: None,
+        published_at: None,
+    }
 }
 
 pub async fn page(State(_): State<App>, actor: Actor) -> AppResult<Html> {
@@ -402,7 +464,7 @@ pub async fn page(State(_): State<App>, actor: Actor) -> AppResult<Html> {
 
 /// The interface asks on every page and GitHub allows few requests an hour.
 static LAST: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
-const KEEP: Duration = Duration::from_secs(3600);
+const KEEP: Duration = Duration::from_secs(900);
 
 /// Only a check that a person asked for says what went wrong.
 pub async fn data(actor: &Actor, manual: bool) -> AppResult<Value> {
@@ -461,6 +523,7 @@ pub async fn run(app: &App, actor: &Actor, version: Option<&str>) -> AppResult<S
     let (_, target) = servers::open(app, actor, "local").await?;
     let state = app.clone();
     let title = format!("Update OpenDeploy to {}", release.version());
+    let page_shows_log = version.is_some();
     jobs::spawn(app, actor, title, move |job| async move {
         let _lock = lock;
         let staged = {
@@ -510,8 +573,10 @@ trap - EXIT",
             return bad("Something else was started meanwhile, so nothing was changed. Try again when it has finished.");
         }
         job.line("\nOpenDeploy starts again now. This page is back in a moment.");
-        // Leaves the page that shows this log the time to fetch the last line.
-        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        if page_shows_log {
+            // Time for that page to fetch the last line.
+            tokio::time::sleep(Duration::from_secs(4)).await;
+        }
         target
             .root(&format!("mv -f {} {}", quote(&new), quote(&own)))
             .await?
@@ -554,6 +619,48 @@ mod tests {
         let found: Vec<_> = found.iter().map(Release::version).collect();
         assert_eq!(found, ["0.10.0", "0.9.0"]);
         assert!(number(VERSION).is_some());
+    }
+
+    #[test]
+    fn the_newest_release_is_known_without_the_list() {
+        let release = named("https://example.com/o/r/releases", "v9.0.0".into());
+        let program = format!(
+            "https://example.com/o/r/releases/download/v9.0.0/{}",
+            file_name()
+        );
+        assert_eq!(release.asset(&file_name()), Some(program.as_str()));
+        assert_eq!(newer(vec![release], "0.2.0").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_packed_program_is_checked_after_unpacking() {
+        use axum::{Router, routing::get};
+        let program = b"a program ".repeat(40_000);
+        let sum = hex::encode(Sha256::digest(&program));
+        let mut pack = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        pack.write_all(&program).unwrap();
+        let packed = pack.finish().unwrap();
+        let cut = packed[..packed.len() / 2].to_vec();
+        let sums = format!("{sum}  {}\n", file_name());
+        let app = Router::new()
+            .route("/good", get(move || async { packed }))
+            .route("/cut", get(move || async { cut }))
+            .route("/sums", get(move || async { sums }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let home = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let release = |path: &str| -> Release {
+            serde_json::from_value(json!({"tag_name": "v9.0.0", "assets": [
+                {"name": file_name(), "browser_download_url": format!("{home}/nothing")},
+                {"name": format!("{}.gz", file_name()), "browser_download_url": format!("{home}/{path}")},
+                {"name": SUMS, "browser_download_url": format!("{home}/sums")},
+            ]}))
+            .unwrap()
+        };
+        let (file, found) = download_verified(&release("good"), None).await.unwrap();
+        assert_eq!(found, sum);
+        assert_eq!(std::fs::read(&file.0).unwrap(), program);
+        assert!(download_verified(&release("cut"), None).await.is_err());
     }
 
     #[test]
