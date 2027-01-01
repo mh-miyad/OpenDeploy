@@ -29,7 +29,7 @@ and open source.
 <a href="https://opendeploy.xiomtech.net/clips/opendeploy.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/film-still.webp">
-    <img src="docs/images/film.webp" alt="A short film: deploy an AI model, chat with it on a website, drop a folder to put a site online, and move from Dokploy with one click">
+    <img src="docs/images/film.webp" alt="A short film: one click starts an AI model, a folder goes online, and OpenDeploy answers almost three times as many requests as Dokploy with 17 MB of memory">
   </picture>
 </a>
 
