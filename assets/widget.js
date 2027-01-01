@@ -32,33 +32,54 @@
 
 	const css = `
 :host { all: initial; }
-* { box-sizing: border-box; font-family: system-ui, "Noto Sans Bengali", sans-serif; }
+* { box-sizing: border-box; font-family: Poppins, system-ui, "Noto Sans Bengali", sans-serif; }
 button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0; }
 button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color); outline-offset: 2px; }
-svg { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.launch { position: fixed; right: 20px; bottom: 20px; z-index: 2147483000; width: 56px; height: 56px; border-radius: 50%;
-	display: grid; place-items: center; background: var(--color); color: var(--on); box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
-.box { position: fixed; right: 20px; bottom: 88px; z-index: 2147483000; width: min(370px, calc(100vw - 40px));
-	height: min(560px, calc(100dvh - 110px)); display: flex; flex-direction: column; overflow: hidden; border-radius: 14px;
-	background: #fff; color: #18181b; box-shadow: 0 12px 40px rgb(0 0 0 / .25); font-size: 15px; line-height: 1.5; }
+svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.launch, .send, .message.mine { background: linear-gradient(rgb(255 255 255 / .2), rgb(255 255 255 / 0) 60%), var(--color); color: var(--on); }
+.launch { position: fixed; right: 20px; bottom: 20px; z-index: 2147483000; width: 60px; height: 60px; border-radius: 50%; display: grid;
+	place-items: center; box-shadow: inset 0 1px 1px rgb(255 255 255 / .55), inset 0 -1px 1px rgb(255 255 255 / .2), 0 14px 30px -10px rgb(0 0 0 / .5); }
+.launch svg { width: 26px; height: 26px; }
+.box { position: fixed; right: 20px; bottom: 94px; z-index: 2147483000; width: min(384px, calc(100vw - 40px));
+	height: min(600px, calc(100dvh - 116px)); display: flex; flex-direction: column; overflow: hidden; border-radius: 26px;
+	background: rgb(247 247 249 / .86); backdrop-filter: blur(24px) saturate(1.5); color: #1a1a1c; font-size: 15px; line-height: 1.5;
+	box-shadow: inset 0 1px 1px #fff, 0 2px 6px rgb(40 46 60 / .1), 0 40px 80px -30px rgb(40 46 60 / .55); }
 .box[hidden] { display: none; }
-header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: var(--color); color: var(--on); }
-header strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
-.log { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-.message { max-width: 85%; padding: 8px 12px; border-radius: 12px; background: #f1f1f3; align-self: flex-start;
-	white-space: pre-wrap; overflow-wrap: anywhere; }
-.mine { align-self: flex-end; background: var(--color); color: var(--on); }
+header { display: flex; align-items: center; gap: 12px; padding: 14px 16px 10px 14px; }
+header strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; }
+header button { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: #55585f; }
+header button:hover { background: rgb(0 0 0 / .06); }
+.orb { flex: none; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%;
+	background: radial-gradient(80% 45% at 50% 12%, rgb(150 170 180 / .55), transparent 70%), #3d4244;
+	box-shadow: inset 0 0 0 2px rgb(255 255 255 / .85), 0 4px 10px -3px rgb(0 0 0 / .5); }
+.log { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgb(0 0 0 / .2) transparent; padding: 8px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+.message { max-width: 85%; padding: 10px 14px; border-radius: 18px 18px 18px 6px; background: #fff; align-self: flex-start;
+	white-space: pre-wrap; overflow-wrap: anywhere; box-shadow: 0 1px 2px rgb(40 46 60 / .08); }
+.mine { align-self: flex-end; border-radius: 18px 18px 6px; }
 .trouble { background: #fef2f2; color: #991b1b; }
-.waiting::after { content: "…"; }
-.listen { align-self: flex-start; font-size: 13px; color: #52525b; text-decoration: underline; margin-top: -4px; }
+.waiting:empty::before { content: ""; display: block; width: 31px; height: 7px; margin: 7px 2px;
+	background: radial-gradient(circle, #85898f 3px, transparent 3.5px) 0 0 / 12px 7px; }
+.listen { align-self: flex-start; padding: 2px 14px; font-size: 13px; color: #55585f; text-decoration: underline; }
 .listen:disabled { opacity: .5; cursor: default; }
-form { display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px 4px; border-top: 1px solid #e4e4e7; }
-textarea { flex: 1; resize: none; max-height: 110px; padding: 9px 12px; border: 1px solid #d4d4d8; border-radius: 10px;
-	background: #fff; color: inherit; font-size: 16px; line-height: 1.4; }
-.send { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--color); color: var(--on); }
+form { display: flex; align-items: flex-end; gap: 8px; margin: 0 12px; padding: 6px; border-radius: 24px; background: #fff;
+	box-shadow: 0 1px 2px rgb(40 46 60 / .08), 0 12px 24px -18px rgb(40 46 60 / .5); }
+form:focus-within { box-shadow: 0 0 0 2px var(--color); }
+textarea { flex: 1; resize: none; max-height: 110px; padding: 7px 10px; border: 0; background: none; color: inherit; font-size: 16px; line-height: 1.5; }
+textarea:focus-visible { outline: none; }
+.send { width: 38px; height: 38px; flex: none; border-radius: 50%; display: grid; place-items: center; }
 .send:disabled { opacity: .5; cursor: default; }
-small { padding: 0 12px 8px; color: #71717a; font-size: 12px; }
-@media (max-width: 480px) { .box { inset: 0; width: 100%; height: 100dvh; border-radius: 0; } .box:not([hidden]) + .launch { display: none; } }`;
+small { padding: 8px 20px 12px; color: #6b6f77; font-size: 12px; text-align: center; }
+@media (max-width: 480px) { .box { inset: 0; width: 100%; height: 100dvh; border-radius: 0; background: #f7f7f9; } .box:not([hidden]) + .launch { display: none; } }
+@media (prefers-reduced-motion: no-preference) {
+	.box:not([hidden]) { animation: open .28s cubic-bezier(.22, 1, .36, 1); transform-origin: 100% 100%; }
+	.message { animation: arrive .28s cubic-bezier(.22, 1, .36, 1); }
+	.message span { animation: appear .35s; }
+	.waiting:empty::before { mask: linear-gradient(90deg, rgb(0 0 0 / .3) 40%, #000 50%, rgb(0 0 0 / .3) 60%) 0 0 / 300%; animation: wait 1.1s infinite linear; }
+}
+@keyframes open { from { opacity: 0; transform: translateY(16px) scale(.96); } }
+@keyframes arrive { from { opacity: 0; transform: translateY(10px); } }
+@keyframes appear { from { opacity: 0; } }
+@keyframes wait { from { mask-position: 100% 0; } to { mask-position: 0 0; } }`;
 
 	const shapes = {
 		chat: "M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z",
@@ -74,6 +95,21 @@ small { padding: 0 12px 8px; color: #71717a; font-size: 12px; }
 		path.setAttribute("d", shapes[name]);
 		svg.append(path);
 		return svg;
+	};
+	const star = () => {
+		const draw = (tag, set, ...children) => {
+			const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+			for (const [name, value] of Object.entries(set)) element.setAttribute(name, value);
+			element.append(...children);
+			return element;
+		};
+		const colors = [[0.12, "#ff3d5a"], [0.32, "#ffd84a"], [0.5, "#fff"], [0.68, "#a9c8ff"], [0.9, "#3b5bff"]];
+		const stops = colors.map(([offset, color]) => draw("stop", { offset, "stop-color": color }));
+		return make("span", { className: "orb" },
+			draw("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" },
+				draw("linearGradient", { id: "star", x1: 0.1, y1: 0.1, x2: 0.9, y2: 0.9 }, ...stops),
+				draw("path", { fill: "url(#star)", stroke: "none",
+					d: "M12 0c.7 7.6 4.4 11.3 12 12-7.6.7-11.3 4.4-12 12-.7-7.6-4.4-11.3-12-12 7.6-.7 11.3-4.4 12-12Z" })));
 	};
 	const make = (tag, set = {}, ...children) => {
 		const element = Object.assign(document.createElement(tag), set);
@@ -144,7 +180,7 @@ small { padding: 0 12px 8px; color: #71717a; font-size: 12px; }
 		const close = button("", words.close, "close");
 		const title = make("strong", { textContent: looks.name });
 		const box = make("section", { className: "box", hidden: true },
-			make("header", {}, title, fresh, close), log, form, make("small", { textContent: words.hint }));
+			make("header", {}, star(), title, fresh, close), log, form, make("small", { textContent: words.hint }));
 		box.setAttribute("role", "dialog");
 		box.setAttribute("aria-label", looks.name);
 		const launch = button("launch", words.open, "chat");
@@ -210,7 +246,7 @@ small { padding: 0 12px 8px; color: #71717a; font-size: 12px; }
 					if (event.error) throw new Error(event.error);
 					if (event.text) {
 						answer += event.text;
-						line.textContent = answer;
+						line.append(make("span", { textContent: event.text }));
 						log.scrollTop = log.scrollHeight;
 					}
 				}

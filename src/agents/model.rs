@@ -39,9 +39,7 @@ pub const CATALOG: &[Model] = &[
     Model {
         id: Cow::Borrowed("gemma-4-e2b"),
         name: Cow::Borrowed("Gemma 4 E2B"),
-        about: Cow::Borrowed(
-            "Answers well in Bangla and English. The best choice for a website chat.",
-        ),
+        about: Cow::Borrowed("Answers well in many languages. The best choice for a website chat."),
         engine: Engine::LlamaCpp,
         url: Cow::Borrowed(
             "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/gemma-4-E2B-it-Q4_K_M.gguf",

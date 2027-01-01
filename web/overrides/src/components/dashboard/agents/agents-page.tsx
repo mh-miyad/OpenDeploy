@@ -32,6 +32,7 @@ import { api } from "~/utils/api";
 import { AgentDialog } from "./agent-dialog";
 import { ApiDialog } from "./api-dialog";
 import { InstallDialog } from "./install-dialog";
+import { ModelLogo } from "./model-logo";
 import { modelsPage } from "./models-link";
 import type { Agent, Installed, Overview } from "./types";
 
@@ -72,6 +73,7 @@ const ModelRow = ({
 	const part = loading ? Math.round((data.downloaded / data.bytes) * 100) : 0;
 	return (
 		<li className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center">
+			<ModelLogo model={model.model} />
 			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<Link
 					to="/project/$projectId"

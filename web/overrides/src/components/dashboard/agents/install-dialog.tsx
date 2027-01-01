@@ -31,6 +31,7 @@ import {
 	SelectValue,
 } from "~/components/ui/select";
 import { api } from "~/utils/api";
+import { ModelLogo } from "./model-logo";
 import {
 	type Fit,
 	gb,
@@ -87,8 +88,9 @@ const ModelChoice = ({ model, fit }: { model: Model; fit?: Fit }) => (
 			id={`model-${model.id}`}
 			value={model.id}
 			disabled={!fit || fit.level === "no"}
-			className="mt-0.5"
+			className="mt-3"
 		/>
+		<ModelLogo model={model.id} />
 		<span className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
 			<span className="flex flex-wrap items-center gap-2 font-medium">
 				<span className="break-all">{model.name}</span>
