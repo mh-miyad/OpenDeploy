@@ -117,7 +117,7 @@ Three places are not for editing:
 - `web/upstream/` is the interface of Dokploy, unchanged. Put a file with the same path into `web/overrides/` and it is
   used instead.
 - `migrations/` comes from Dokploy. New tables belong in `src/migrate.rs`.
-- `version` in `Cargo.toml`. A new number on `main` publishes a release, so only the maintainer changes it.
+- `version` in `Cargo.toml`. The maintainer raises it for a release.
 
 ## Rules for code
 
@@ -163,7 +163,8 @@ What happens next:
 
 1. GitHub tests the change. For your first pull request the maintainer has to start the tests.
 2. The maintainer reads it and may ask for changes. Push them to the same branch, and the pull request updates itself.
-3. Only the maintainer merges into `main`. Your change is part of the next release, with your name in the history.
+3. Only the maintainer decides what goes into `main`. Your change is part of the next release, with your name in the
+   history.
 
 If `main` moved on and GitHub reports a conflict:
 
