@@ -86,9 +86,9 @@ step() {
 explain() {
   if [ -n "$live" ] && [ -n "$doing" ] && [ -z "$shown" ]; then
     still
-    printf '  %s %s\n\n' "$red$bad$plain" "$doing" >&4
+    printf '  %s %s\n' "$red$bad$plain" "$doing" >&4
     awk '/^==> / { n = 0; next } NF { line[n++] = $0 }
-      END { for (i = n > 8 ? n - 8 : 0; i < n; i++) print "    " line[i] }' "$log" >&4
+      END { if (n) print ""; for (i = n > 8 ? n - 8 : 0; i < n; i++) print "    " line[i] }' "$log" >&4
     printf '\n  Everything it said is in %s\n' "$log" >&4
     shown=yes
   fi
@@ -331,7 +331,7 @@ keep_before() {
 updated=
 if [ -x "$program" ] && ! cmp -s "$program.new" "$program"; then
   updated=yes
-  step "Keeping the version from before" "The version from before is in $before" keep_before
+  step "Keeping the version from before" "The old version is in $before" keep_before
 fi
 mv -f "$program.new" "$program"
 
