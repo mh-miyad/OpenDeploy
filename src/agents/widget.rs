@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use tokio::sync::mpsc;
 
-use super::model;
+use super::model::{self, Voice};
 use crate::error::AppResult;
 use crate::exec::{Event, Feed, Session, as_root};
 use crate::{App, auth, runs, servers};
@@ -37,6 +37,7 @@ struct Agent {
     color: String,
     sites: Vec<String>,
     speech: bool,
+    language: String,
     organization: String,
     compose: String,
     app_name: String,
@@ -46,7 +47,7 @@ struct Agent {
 async fn find(app: &App, id: &str) -> AppResult<Agent> {
     let row = sqlx::query(
         r#"select a.name, a.instructions, a.greeting, a.color, a.sites, a.speech and m.voice as speech,
-             a.organization_id, c."composeId" as compose, c."appName" as app_name, c."serverId" as server
+             m.language, a.organization_id, c."composeId" as compose, c."appName" as app_name, c."serverId" as server
            from opendeploy.agent a join opendeploy.local_model m on m.compose_id = a.compose_id
            join compose c on c."composeId" = m.compose_id
            where a.id = $1 and a.enabled"#,
@@ -61,6 +62,7 @@ async fn find(app: &App, id: &str) -> AppResult<Agent> {
         color: row.get("color"),
         sites: row.get("sites"),
         speech: row.get("speech"),
+        language: row.get("language"),
         organization: row.get("organization_id"),
         compose: row.get("compose"),
         app_name: row.get("app_name"),
@@ -199,7 +201,7 @@ async fn admit(
     if !within_limit(&mut RECENT.lock().unwrap(), ip, Instant::now()) {
         return Err(refuse(
             StatusCode::TOO_MANY_REQUESTS,
-            "That were many questions. Please try again in a few minutes.",
+            "You have asked many questions. Please try again in a few minutes.",
         ));
     }
     Ok(agent)
@@ -268,7 +270,7 @@ fn request(agent: &Agent, messages: &[Message]) -> Result<Value, &'static str> {
             .iter()
             .map(|m| json!({"role": m.role, "content": m.content})),
     );
-    // Small models leave the facts when they are pushed to vary their words, above all in Bangla.
+    // Small models leave the facts when they are pushed to vary their words, above all in languages they know less well.
     Ok(json!({
         "messages": all, "stream": true, "max_tokens": 400,
         "temperature": 0.2, "top_p": 0.9, "top_k": 20,
@@ -380,13 +382,6 @@ struct Speech {
     text: String,
 }
 
-fn voice(text: &str) -> &'static str {
-    match text.chars().any(|c| ('\u{0980}'..='\u{09ff}').contains(&c)) {
-        true => model::BANGLA,
-        false => model::ENGLISH,
-    }
-}
-
 pub async fn speak(
     State(app): State<App>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -406,7 +401,8 @@ pub async fn speak(
     let Some(_turn) = Turn::take(format!("voice {}", agent.compose)) else {
         return busy();
     };
-    let input = json!({"text": text, "voice": voice(&text)});
+    let voice = Voice::of(&agent.language).unwrap_or(&model::SPOKEN[0]);
+    let input = json!({"text": text, "voice": voice.reading(&text).id()});
     let url = "http://voice:5000/synthesize";
     let mut session = match agent.ask(&app, url, 60, &input).await {
         Ok(session) => session,
@@ -445,6 +441,7 @@ mod tests {
             color: "#2563eb".into(),
             sites: vec!["https://shop.example.com".into()],
             speech: true,
+            language: "en".into(),
             organization: String::new(),
             compose: String::new(),
             app_name: String::new(),
@@ -568,11 +565,5 @@ mod tests {
                 .collect();
             assert_eq!(text, "আমাদের দোকান", "{size}");
         }
-    }
-
-    #[test]
-    fn bangla_gets_its_own_voice() {
-        assert_eq!(voice("OK, ধন্যবাদ"), model::BANGLA);
-        assert_eq!(voice("Thank you"), model::ENGLISH);
     }
 }

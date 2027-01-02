@@ -16,7 +16,33 @@ const HUB: &str = "https://huggingface.co";
 const MAX_LOOKS: usize = 24;
 const KEEP: Duration = Duration::from_secs(900);
 
-static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+/// The kinds of chat models that the version of llama.cpp in `model.rs` knows. New ones appear on
+/// Hugging Face before it can run them.
+const KINDS: &str = "
+    afmoe aion apertus arcee arctic arwkv7 baichuan bailingmoe bailingmoe2 bailingmoe3 beam
+    bienenelfe1 bitnet bloom chameleon chatglm clef clef-omni clef2 clover_moe codeshell cogvlm
+    cohere2 cohere2moe command-r dbrx deci deepseek deepseek2 deepseek32 deepseek4 deepseek41
+    domynedge dots1 dots3note eagle3 ergo ernie4_5 ernie4_5-moe exaone exaone-moe exaone4 falcon
+    falcon-h1 flint gemma gemma2 gemma3 gemma3n gemma4 glm-dsa glm-loop glm4 glm4moe glm5-next gpt-
+    oss gpt2 gptj gptneox granite granite_swa granitehybrid granitemoe graniteswitch grok grovemoe
+    hrm_text hunyuan-dense hunyuan-moe hunyuan_vl hy_v3 hy_v4 hy_v4_flash hy_v4_next_dfly inkling2
+    inkling2_loop internlm2 jais jais2 jamba k2-horizon kimi-k3 kimi-k31 kimi-linear kolibri1 laguna
+    lfm2 lfm2moe lfm3 limite llama llama4 maincoder maion-coder mamba mamba2 maple mellum metis16
+    mimo2 minicpm minicpm3 minicpm5_moe minimax-01 minimax-m2 minimax-m3 mistral-large4 mistral3
+    mistral4 mpt muse-glimmer muse-spark nanbeige nemochonk nemotron nemotron_h nemotron_h_moe olmo
+    olmo2 olmoe openelm orion phi2 phi3 phimoe plamo plamo2 plamo3 plm quark qwen qwen2 qwen2moe
+    qwen2vl qwen3 qwen35 qwen35moe qwen3moe qwen3next qwen3vl qwen3vlmoe qwen4exp raon1 refact
+    ricursive rwkv6 rwkv6qwen2 rwkv7 seed_oss sensenova_u1 smallthinker smollm3 spark2_5 stablelm
+    starcoder starcoder2 step35 talkie vllm-decision2 xing4_0 xverse zaya1
+";
+pub const UNKNOWN_KIND: &str =
+    "This kind of model is too new for OpenDeploy. A later version may run it.";
+
+pub fn runs(kind: &str) -> bool {
+    KINDS.split_whitespace().any(|known| known == kind)
+}
+
+pub static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .user_agent("OpenDeploy")
@@ -24,7 +50,7 @@ static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .expect("the HTTP client can be built")
 });
 
-type Found = HashMap<(String, u64), (Instant, Vec<Model>)>;
+type Found = HashMap<(String, bool, u64), (Instant, Vec<Model>)>;
 static FOUND: LazyLock<Mutex<Found>> = LazyLock::new(Default::default);
 
 async fn get(path: &str, query: &[(&str, &str)]) -> AppResult<Value> {
@@ -61,6 +87,33 @@ fn is_repository(id: &str) -> bool {
         .is_some_and(|(owner, name)| plain(owner) && plain(name))
 }
 
+pub fn hex(text: &str, length: usize) -> Option<String> {
+    (text.len() == length && text.bytes().all(|b| b.is_ascii_hexdigit())).then(|| text.into())
+}
+
+/// MB for the file, a context of 8192 tokens, and what the program itself needs.
+pub fn memory(bytes: u64) -> u64 {
+    bytes / 1_048_576 * 5 / 4 + 500
+}
+
+/// The id of the one model that a pasted address or command means.
+pub fn named(text: &str) -> Option<String> {
+    let text = text.trim().split(['?', '#']).next()?;
+    let text = text.strip_prefix("https://").unwrap_or(text);
+    for start in ["ollama.com/library/", "ollama run ", "ollama pull "] {
+        if let Some(name) = text.strip_prefix(start) {
+            return Some(format!("{}{}", super::ollama::PREFIX, name.trim()));
+        }
+    }
+    let text = ["huggingface.co/", "hf.co/"]
+        .iter()
+        .find_map(|start| text.strip_prefix(start))
+        .unwrap_or(text);
+    let mut parts = text.split('/');
+    let id = format!("{}/{}", parts.next()?, parts.next()?);
+    is_repository(&id).then_some(id)
+}
+
 /// Sizes a model is offered in, the best balance of size and quality first.
 const SIZES: [&str; 7] = [
     "q4_k_m", "q4_k_s", "iq4_xs", "q4_0", "q5_k_m", "q6_k", "q8_0",
@@ -92,10 +145,7 @@ fn best_file(files: &[Value]) -> Option<&Value> {
 fn can_chat(entry: &Value) -> bool {
     entry["gated"] == false
         && entry["gguf"]["chat_template"].is_string()
-        && !matches!(
-            entry["gguf"]["architecture"].as_str(),
-            None | Some("clip" | "dflash")
-        )
+        && entry["gguf"]["architecture"].as_str().is_some_and(runs)
         && entry["siblings"]
             .as_array()
             .is_some_and(|files| best_file(files).is_some())
@@ -103,17 +153,14 @@ fn can_chat(entry: &Value) -> bool {
 
 fn read(entry: &Value) -> Option<Model> {
     let id = entry["id"].as_str().filter(|id| is_repository(id))?;
-    let hex = |value: &Value, length: usize| {
-        value
-            .as_str()
-            .filter(|s| s.len() == length && s.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(str::to_string)
-    };
     if !can_chat(entry) {
         return None;
     }
     let file = best_file(entry["siblings"].as_array()?)?;
-    let (path, commit) = (file["rfilename"].as_str()?, hex(&entry["sha"], 40)?);
+    let (path, commit) = (
+        file["rfilename"].as_str()?,
+        hex(entry["sha"].as_str()?, 40)?,
+    );
     let bytes = file["size"].as_u64()?;
     let short = id.rsplit('/').next().unwrap_or(id);
     let short = ["-GGUF", "-gguf"]
@@ -127,13 +174,17 @@ fn read(entry: &Value) -> Option<Model> {
         engine: Engine::LlamaCpp,
         url: Cow::Owned(format!("{HUB}/{id}/resolve/{commit}/{path}")),
         bytes,
-        sha256: Cow::Owned(hex(&file["lfs"]["sha256"], 64)?),
-        // The file, a context of 8192 tokens, and what the program itself needs.
-        memory: bytes / 1_048_576 * 5 / 4 + 500,
+        sha256: Cow::Owned(hex(file["lfs"]["sha256"].as_str()?, 64)?),
+        memory: memory(bytes),
         license: entry["cardData"]["license"]
             .as_str()
             .map(|l| l.chars().take(40).collect()),
         downloads: entry["downloads"].as_u64(),
+        published: entry["createdAt"]
+            .as_str()
+            .and_then(|at| at.get(..10))
+            .map(str::to_string),
+        page: Some(format!("{HUB}/{id}")),
     })
 }
 
@@ -142,6 +193,12 @@ pub async fn find(id: &str) -> AppResult<Model> {
         return bad("Choose one of the models.");
     }
     let entry = get(&format!("/{id}"), &[("blobs", "true")]).await?;
+    if entry["gguf"]["architecture"]
+        .as_str()
+        .is_some_and(|kind| !runs(kind))
+    {
+        return bad(UNKNOWN_KIND);
+    }
     read(&entry).ok_or_else(|| {
         AppError::BadRequest(
             "This model cannot be installed. It needs a free GGUF file in one piece that can chat."
@@ -150,14 +207,24 @@ pub async fn find(id: &str) -> AppResult<Model> {
     })
 }
 
-/// Chat models for a server with this many MB of memory, the most used first.
-pub async fn search(text: &str, memory: u64) -> AppResult<Vec<Model>> {
+/// Models whose makers took out what keeps them from harmful answers. They only appear when someone
+/// searches for them.
+fn is_unfiltered(entry: &Value) -> bool {
+    let id = entry["id"].as_str().unwrap_or("").to_lowercase();
+    ["uncensored", "abliterat", "heretic", "nsfw"]
+        .iter()
+        .any(|word| id.contains(word))
+}
+
+/// Chat models for a server with this many MB of memory: the most used ones, or the newest of those
+/// that people talk about. Really the newest are mostly tests that nobody has tried.
+pub async fn search(text: &str, newest: bool, memory: u64) -> AppResult<Vec<Model>> {
     let text: String = text.trim().chars().take(80).collect();
     // A parameter takes about 0.6 bytes in the preferred size. The exact file is checked later.
     let billions = (memory.saturating_sub(500) * 4 / 5 * 10 / 6)
         .div_ceil(1000)
         .max(1);
-    let key = (text.to_lowercase(), billions);
+    let key = (text.to_lowercase(), newest, billions);
     if let Some((at, models)) = FOUND.lock().unwrap().get(&key)
         && at.elapsed() < KEEP
     {
@@ -170,11 +237,11 @@ pub async fn search(text: &str, memory: u64) -> AppResult<Vec<Model>> {
             let mut query = vec![
                 ("filter", "gguf"),
                 ("pipeline_tag", task),
-                ("sort", "downloads"),
-                ("limit", "40"),
+                ("sort", if newest { "trendingScore" } else { "downloads" }),
+                ("limit", "60"),
                 ("num_parameters", most.as_str()),
             ];
-            for field in ["gguf", "siblings", "gated", "downloads"] {
+            for field in ["gguf", "siblings", "gated", "downloads", "createdAt"] {
                 query.push(("expand[]", field));
             }
             if !text.is_empty() {
@@ -192,10 +259,14 @@ pub async fn search(text: &str, memory: u64) -> AppResult<Vec<Model>> {
             _ => None,
         })
         .flatten()
-        .filter(can_chat)
+        .filter(|entry| can_chat(entry) && (!text.is_empty() || !is_unfiltered(entry)))
         .collect();
+    let created = |entry: &Value| entry["createdAt"].as_str().unwrap_or("").to_string();
     let downloads = |entry: &Value| entry["downloads"].as_u64().unwrap_or(0);
-    entries.sort_by_key(|entry| std::cmp::Reverse(downloads(entry)));
+    match newest {
+        true => entries.sort_by_key(|entry| std::cmp::Reverse(created(entry))),
+        false => entries.sort_by_key(|entry| std::cmp::Reverse(downloads(entry))),
+    }
     let mut looks = JoinSet::new();
     for entry in entries.iter().take(MAX_LOOKS) {
         if let Some(id) = entry["id"].as_str().map(str::to_string) {
@@ -203,17 +274,14 @@ pub async fn search(text: &str, memory: u64) -> AppResult<Vec<Model>> {
         }
     }
     let mut models: Vec<Model> = looks.join_all().await.into_iter().flatten().collect();
-    models.sort_by_key(|model| std::cmp::Reverse(model.downloads));
+    match newest {
+        true => models.sort_by(|a, b| b.published.cmp(&a.published)),
+        false => models.sort_by_key(|model| std::cmp::Reverse(model.downloads)),
+    }
     let mut found = FOUND.lock().unwrap();
     found.retain(|_, (at, _)| at.elapsed() < KEEP);
     found.insert(key, (Instant::now(), models.clone()));
     Ok(models)
-}
-
-impl Model {
-    pub fn page(&self) -> Option<String> {
-        self.downloads.map(|_| format!("{HUB}/{}", self.id))
-    }
 }
 
 #[cfg(test)]
@@ -228,6 +296,7 @@ mod tests {
             .collect();
         json!({
             "id": "unsloth/Qwen3.5-0.8B-GGUF", "gated": false, "sha": "c".repeat(40), "downloads": 5,
+            "createdAt": "2026-03-02T10:00:00.000Z",
             "gguf": {"architecture": "qwen35", "chat_template": "{{ messages }}"},
             "cardData": {"license": "apache-2.0"}, "siblings": files,
         })
@@ -252,7 +321,33 @@ mod tests {
             )
         );
         assert_eq!(model.memory, 1133);
+        assert_eq!(model.published.as_deref(), Some("2026-03-02"));
         assert!(read(&entry(&["Qwen3.5-0.8B-BF16.gguf"])).is_none());
+    }
+
+    #[test]
+    fn a_pasted_address_means_one_model() {
+        for (text, id) in [
+            (
+                "https://huggingface.co/Qwen/Qwen3-4B-GGUF?library=llama.cpp",
+                Some("Qwen/Qwen3-4B-GGUF"),
+            ),
+            (
+                "hf.co/Qwen/Qwen3-4B-GGUF/tree/main",
+                Some("Qwen/Qwen3-4B-GGUF"),
+            ),
+            (" Qwen/Qwen3-4B-GGUF ", Some("Qwen/Qwen3-4B-GGUF")),
+            (
+                "https://ollama.com/library/qwen3:4b",
+                Some("ollama:qwen3:4b"),
+            ),
+            ("ollama run gemma3", Some("ollama:gemma3")),
+            ("qwen", None),
+            ("small qwen", None),
+            ("a/b c", None),
+        ] {
+            assert_eq!(named(text).as_deref(), id, "{text}");
+        }
     }
 
     #[test]
@@ -268,6 +363,10 @@ mod tests {
                 json!({"architecture": "clip", "chat_template": "x"}),
             ),
             ("gguf", json!({"architecture": "qwen35"})),
+            (
+                "gguf",
+                json!({"architecture": "dory2", "chat_template": "x"}),
+            ),
         ] {
             let mut changed = entry(&["a-Q4_K_M.gguf"]);
             assert!(read(&changed).is_some());

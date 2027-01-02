@@ -7,32 +7,29 @@
 	const openAtOnce = script.dataset.open === "yes";
 	const base = `${new URL(script.src).origin}/api/agent/${encodeURIComponent(id)}`;
 	const memory = `opendeploy-agent-${id}`;
-	const bangla = /^bn/i.test(document.documentElement.lang || navigator.language);
-	const words = bangla
-		? {
-				open: "চ্যাট খুলুন",
-				close: "চ্যাট বন্ধ করুন",
-				write: "আপনার প্রশ্ন লিখুন",
-				send: "পাঠান",
-				fresh: "নতুন কথোপকথন",
-				listen: "শুনুন",
-				failed: "উত্তর আসেনি। আবার চেষ্টা করুন।",
-				hint: "উত্তর একটি AI দেয়, ভুল হতে পারে।",
-			}
-		: {
-				open: "Open the chat",
-				close: "Close the chat",
-				write: "Write your question",
-				send: "Send",
-				fresh: "New conversation",
-				listen: "Listen",
-				failed: "No answer arrived. Please try again.",
-				hint: "Answers come from an AI and can be wrong.",
-			};
+	// The chat speaks the language of the page around it, not that of the browser.
+	const texts = {
+		en: ["Open the chat", "Close the chat", "Write your question", "Send", "New conversation", "Listen", "No answer arrived. Please try again.", "Answers come from an AI and can be wrong."],
+		es: ["Abrir el chat", "Cerrar el chat", "Escribe tu pregunta", "Enviar", "Nueva conversación", "Escuchar", "No llegó ninguna respuesta. Inténtalo de nuevo.", "Las respuestas vienen de una IA y pueden ser incorrectas."],
+		fr: ["Ouvrir le chat", "Fermer le chat", "Écrivez votre question", "Envoyer", "Nouvelle conversation", "Écouter", "Aucune réponse reçue. Veuillez réessayer.", "Les réponses viennent d'une IA et peuvent être fausses."],
+		de: ["Chat öffnen", "Chat schließen", "Schreiben Sie Ihre Frage", "Senden", "Neues Gespräch", "Anhören", "Es kam keine Antwort. Bitte versuchen Sie es erneut.", "Die Antworten kommen von einer KI und können falsch sein."],
+		pt: ["Abrir o chat", "Fechar o chat", "Escreva sua pergunta", "Enviar", "Nova conversa", "Ouvir", "Nenhuma resposta chegou. Tente novamente.", "As respostas vêm de uma IA e podem estar erradas."],
+		it: ["Apri la chat", "Chiudi la chat", "Scrivi la tua domanda", "Invia", "Nuova conversazione", "Ascolta", "Nessuna risposta. Riprova.", "Le risposte vengono da un'IA e possono essere sbagliate."],
+		nl: ["Chat openen", "Chat sluiten", "Schrijf je vraag", "Versturen", "Nieuw gesprek", "Luisteren", "Er kwam geen antwoord. Probeer het opnieuw.", "Antwoorden komen van een AI en kunnen fout zijn."],
+		pl: ["Otwórz czat", "Zamknij czat", "Napisz pytanie", "Wyślij", "Nowa rozmowa", "Posłuchaj", "Brak odpowiedzi. Spróbuj ponownie.", "Odpowiedzi pochodzą od AI i mogą być błędne."],
+		ru: ["Открыть чат", "Закрыть чат", "Напишите вопрос", "Отправить", "Новый разговор", "Прослушать", "Ответ не пришёл. Попробуйте ещё раз.", "Отвечает ИИ, ответы могут быть неверными."],
+		tr: ["Sohbeti aç", "Sohbeti kapat", "Sorunuzu yazın", "Gönder", "Yeni sohbet", "Dinle", "Yanıt gelmedi. Lütfen tekrar deneyin.", "Yanıtlar yapay zekâdan gelir ve yanlış olabilir."],
+		id: ["Buka obrolan", "Tutup obrolan", "Tulis pertanyaan Anda", "Kirim", "Percakapan baru", "Dengarkan", "Tidak ada jawaban. Silakan coba lagi.", "Jawaban berasal dari AI dan bisa salah."],
+		ja: ["チャットを開く", "チャットを閉じる", "質問を入力してください", "送信", "新しい会話", "聞く", "回答がありませんでした。もう一度お試しください。", "AIが回答するため、誤りが含まれる場合があります。"],
+		zh: ["打开聊天", "关闭聊天", "请输入您的问题", "发送", "新对话", "朗读", "没有收到回答，请重试。", "回答由 AI 生成，可能有误。"],
+	};
+	const language = document.documentElement.lang.slice(0, 2).toLowerCase();
+	const [open, close, write, send, fresh, listen, failed, hint] = texts[language] ?? texts.en;
+	const words = { open, close, write, send, fresh, listen, failed, hint };
 
 	const css = `
 :host { all: initial; }
-* { box-sizing: border-box; font-family: Poppins, system-ui, "Noto Sans Bengali", sans-serif; }
+* { box-sizing: border-box; font-family: Poppins, system-ui, sans-serif; }
 button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0; }
 button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color); outline-offset: 2px; }
 svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

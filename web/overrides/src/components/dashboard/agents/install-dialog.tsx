@@ -77,7 +77,22 @@ const Choice = ({
 
 const count = new Intl.NumberFormat("en", { notation: "compact" });
 
+const day = new Intl.DateTimeFormat("en", {
+	dateStyle: "medium",
+	timeZone: "UTC",
+});
+
 const NEW_PROJECT = "new";
+const SOURCES = [
+	{ id: "huggingface", name: "Hugging Face" },
+	{ id: "ollama", name: "Ollama" },
+];
+const ORDERS = [
+	{ id: "popular", name: "Most used" },
+	{ id: "newest", name: "Newest" },
+];
+
+const isOllama = (model: Model) => model.id.startsWith("ollama:");
 
 const ModelChoice = ({ model, fit }: { model: Model; fit?: Fit }) => (
 	<label
@@ -103,7 +118,16 @@ const ModelChoice = ({ model, fit }: { model: Model; fit?: Fit }) => (
 			<span className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
 				<span>{gb(model.bytes / 1_048_576)} download</span>
 				{model.downloads !== null && (
-					<span>{count.format(model.downloads)} downloads a month</span>
+					<span>
+						{count.format(model.downloads)} downloads
+						{!isOllama(model) && " a month"}
+					</span>
+				)}
+				{model.published && (
+					<span>
+						{isOllama(model) ? "Updated" : "Published"}{" "}
+						{day.format(new Date(model.published))}
+					</span>
 				)}
 				{model.license && <span>License: {model.license}</span>}
 				{model.page && (
@@ -113,7 +137,7 @@ const ModelChoice = ({ model, fit }: { model: Model; fit?: Fit }) => (
 						rel="noreferrer"
 						className="flex items-center gap-1 hover:underline"
 					>
-						{model.id.split("/")[0]}
+						{isOllama(model) ? "Ollama" : model.id.split("/")[0]}
 						<ExternalLink className="size-3" />
 					</a>
 				)}
@@ -142,6 +166,9 @@ export const InstallDialog = ({
 	const [server, setServer] = useState("");
 	const [environment, setEnvironment] = useState("");
 	const [voice, setVoice] = useState(false);
+	const [language, setLanguage] = useState("en");
+	const [source, setSource] = useState("huggingface");
+	const [order, setOrder] = useState("popular");
 	const [isPublic, setIsPublic] = useState(true);
 	const [host, setHost] = useState("");
 	const [chosen, setChosen] = useState("");
@@ -167,7 +194,7 @@ export const InstallDialog = ({
 	);
 	const hardware = check.data as Hardware | undefined;
 	const hub = api.agents.hub.useQuery(
-		{ serverId, search },
+		{ serverId, search, source, order },
 		{ enabled: open && !!serverId, retry: false, staleTime: 5 * 60_000 },
 	);
 	const found = (hub.data ?? []) as { model: Model; fits: Fit[] }[];
@@ -258,14 +285,26 @@ export const InstallDialog = ({
 							{own.map((entry) => (
 								<ModelChoice key={entry.model.id} {...entry} />
 							))}
-							<div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
-								<h3 className="text-sm font-medium">From Hugging Face</h3>
+							<h3 className="pt-1 text-sm font-medium">All models</h3>
+							<div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+								<Choice
+									label="From"
+									value={source}
+									options={SOURCES}
+									onChange={setSource}
+								/>
+								<Choice
+									label="Show first"
+									value={order}
+									options={ORDERS}
+									onChange={setOrder}
+								/>
 								<div className="relative sm:w-64">
 									<Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
 									<Input
 										type="search"
-										aria-label="Search Hugging Face"
-										placeholder="Search, for example gemma"
+										aria-label="Search models"
+										placeholder="Name or link of a model"
 										className="pl-8"
 										value={typed}
 										onChange={(e) => setTyped(e.target.value)}
@@ -284,7 +323,7 @@ export const InstallDialog = ({
 									</p>
 								) : others.length === 0 ? (
 									<p className="text-sm text-muted-foreground">
-										No model with this name fits on this server.
+										No model that fits on this server was found.
 									</p>
 								) : (
 									others.map((entry) => (
@@ -318,10 +357,20 @@ export const InstallDialog = ({
 							)}
 							<SwitchRow
 								label="Read answers aloud"
-								description="Adds a Bangla and an English voice for the chats on your websites. Takes about 1.3 GB more disk space and 0.6 GB more memory."
+								description="Adds a voice for the chats on your websites. Takes about 1.3 GB more disk space and 0.6 GB more memory."
 								checked={voice}
 								onCheckedChange={setVoice}
 							/>
+							{voice && (
+								<div className="px-4 py-3">
+									<Choice
+										label="Language of the voice"
+										value={language}
+										options={overview.languages}
+										onChange={setLanguage}
+									/>
+								</div>
+							)}
 						</div>
 					</>
 				)}
@@ -338,6 +387,7 @@ export const InstallDialog = ({
 									environmentId === NEW_PROJECT ? "" : environmentId,
 								model,
 								voice,
+								language,
 								public: isPublic,
 								host: isPublic ? host : "",
 							})

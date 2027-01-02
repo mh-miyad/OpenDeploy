@@ -4,6 +4,7 @@
 mod hardware;
 mod hub;
 mod model;
+mod ollama;
 pub mod widget;
 
 use serde_json::{Value, json};
@@ -18,6 +19,7 @@ use crate::templates::{Filled, NewService, add_service};
 use crate::util::{app_name, is_host, random};
 use crate::{App, crypto, databases, domains, notify, projects, servers};
 use hardware::Level;
+use model::Voice;
 
 const MAX_INSTRUCTIONS: usize = 4000;
 const MAX_GREETING: usize = 300;
@@ -52,10 +54,30 @@ pub async fn read(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResul
         "hub" => {
             let (_, target) = servers::reach(app, actor, &i.server()).await?;
             let facts = hardware::look(&target).await?;
-            let found = hub::search(&i.text("search"), facts.total).await?;
+            let (text, newest) = (i.text("search"), i.text("order") == "newest");
+            let from_ollama = i.text("source") == "ollama";
+            let tagged = from_ollama && text.contains(':') && !text.contains('/');
+            let id = match tagged {
+                true => Some(format!("{}{}", ollama::PREFIX, text.trim())),
+                false => hub::named(&text),
+            };
+            let one = match id {
+                Some(id) => match model::find(&id).await {
+                    Err(AppError::NotFound) => None,
+                    found => Some(found?),
+                },
+                None => None,
+            };
+            // Someone who names a model wants to know why it does not fit.
+            let named = one.is_some();
+            let found = match one {
+                Some(model) => vec![model],
+                None if from_ollama => ollama::search(&text, newest, facts.total).await?,
+                None => hub::search(&text, newest, facts.total).await?,
+            };
             let models: Vec<Value> = found
                 .iter()
-                .filter(|m| facts.fit(m, false).0 != Level::No)
+                .filter(|m| named || facts.fit(m, false).0 != Level::No)
                 .map(|m| {
                     let fit = |voice| {
                         let (level, text) = facts.fit(m, voice);
@@ -77,6 +99,7 @@ pub async fn read(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResul
                 row.get("app_name"),
                 row.get("bytes"),
                 row.get("voice"),
+                row.get::<String, _>("status") == "running",
             )
             .await
         }
@@ -135,6 +158,7 @@ async fn overview(app: &App, actor: &Actor) -> AppResult<Value> {
         "models": model::CATALOG.iter().map(model::Model::json).collect::<Vec<_>>(),
         "servers": servers::options(app, actor).await?.into_iter().map(pair).collect::<Vec<_>>(),
         "environments": databases::environments(app, actor).await?.into_iter().map(pair).collect::<Vec<_>>(),
+        "languages": model::SPOKEN.iter().map(|v| json!({"id": v.language, "name": v.name})).collect::<Vec<_>>(),
         "installed": installed,
         "agents": agents,
         "panelUrl": notify::panel_url(app).await?,
@@ -143,7 +167,8 @@ async fn overview(app: &App, actor: &Actor) -> AppResult<Value> {
 
 async fn installed(app: &App, actor: &Actor, compose: &str) -> AppResult<sqlx::postgres::PgRow> {
     Ok(sqlx::query(
-        r#"select m.bytes, m.voice, c.env, c."appName" as app_name, c."serverId" as server
+        r#"select m.bytes, m.voice, c.env, c."appName" as app_name, c."serverId" as server,
+             c."composeStatus"::text as status
            from opendeploy.local_model m join compose c on c."composeId" = m.compose_id
            join environment e on e."environmentId" = c."environmentId"
            join project p on p."projectId" = e."projectId"
@@ -157,14 +182,20 @@ async fn installed(app: &App, actor: &Actor, compose: &str) -> AppResult<sqlx::p
 
 async fn install(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
     let model = &model::find(&i.text("model")).await?;
-    let voice = i.flag("voice");
+    let voice = match i.flag("voice") {
+        true => Some(
+            Voice::of(&i.text("language"))
+                .ok_or_else(|| AppError::BadRequest("Choose the language of the voice.".into()))?,
+        ),
+        false => None,
+    };
     let (server, mut environment) = (i.server(), i.text("environmentId"));
     let own = i.text("host").trim().to_lowercase();
     if !own.is_empty() && !is_host(&own) {
         return bad("Enter a domain such as ai.example.com.");
     }
     let (_, target) = servers::open(app, actor, &server).await?;
-    if let (Level::No, reason) = hardware::look(&target).await?.fit(model, voice) {
+    if let (Level::No, reason) = hardware::look(&target).await?.fit(model, voice.is_some()) {
         return bad(reason);
     }
     let actor = &if environment.is_empty() {
@@ -205,12 +236,14 @@ async fn install(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
         .await?;
     }
     sqlx::query(
-        "insert into opendeploy.local_model (compose_id, model, bytes, voice) values ($1, $2, $3, $4)",
+        "insert into opendeploy.local_model (compose_id, model, bytes, voice, language)
+         values ($1, $2, $3, $4, $5)",
     )
     .bind(&compose)
     .bind(&*model.id)
     .bind(model.bytes as i64)
-    .bind(voice)
+    .bind(voice.is_some())
+    .bind(voice.map_or("en", |voice| voice.language))
     .execute(&app.pool)
     .await?;
     let job = compose::start_deploy(app, actor, &compose, Some("Deploy the model")).await?;

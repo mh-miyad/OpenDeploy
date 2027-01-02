@@ -10,6 +10,7 @@ export interface Model {
 	bytes: number;
 	license: string | null;
 	downloads: number | null;
+	published: string | null;
 	page: string | null;
 }
 
@@ -40,6 +41,7 @@ export interface Overview {
 	models: Model[];
 	servers: Option[];
 	environments: Option[];
+	languages: Option[];
 	installed: Installed[];
 	agents: Agent[];
 	panelUrl: string | null;

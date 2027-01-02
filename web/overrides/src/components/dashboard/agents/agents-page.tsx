@@ -89,7 +89,7 @@ const ModelRow = ({
 				<span className="text-xs text-muted-foreground">
 					{model.server}
 					{model.voice && ", with voice"}
-					{model.host && ` · ${model.host}`}
+					{model.host && `, ${model.host}`}
 				</span>
 			</div>
 			{error ? (
@@ -245,114 +245,121 @@ export const AgentsPage = () => {
 				/>
 			) : !overview ? (
 				<ListLoader rows={3} />
-			) : !hasModel ? (
-				<EmptyState
-					icon={Bot}
-					title="Start with a model"
-					description="OpenDeploy checks what your server can carry, shows models from Hugging Face that fit, and gives you a working API address."
-					action={install}
-				/>
 			) : (
 				<>
-					<section className="flex flex-col gap-3">
-						<h2 className="text-sm font-medium">Deployed models</h2>
-						<ul className="app-sheet divide-y">
-							{overview.installed.map((model) => (
-								<ModelRow
-									key={model.composeId}
-									model={model}
-									onApi={() => setUsed(model)}
-								/>
-							))}
-						</ul>
-					</section>
-					<section className="flex flex-col gap-3">
-						<div className="flex flex-wrap items-center justify-between gap-3">
-							<h2 className="text-sm font-medium">Chats on your websites</h2>
-							<Button size="sm" onClick={() => setEdited("new")}>
-								<Plus className="size-4" />
-								New chat
-							</Button>
-						</div>
-						{overview.agents.length === 0 ? (
-							<EmptyState
-								icon={MessageCircle}
-								title="No chat yet"
-								description="Tell it what it should know, and add it to your website with one line."
-							/>
-						) : (
+					{hasModel ? (
+						<section className="flex flex-col gap-3">
+							<h2 className="text-sm font-medium">Deployed models</h2>
 							<ul className="app-sheet divide-y">
-								{overview.agents.map((agent) => (
-									<li
-										key={agent.agentId}
-										className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center"
-									>
-										<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-											<span className="flex items-center gap-2 text-sm font-medium">
-												<span
-													className="size-2.5 shrink-0 rounded-full"
-													style={{ backgroundColor: agent.color }}
-												/>
-												<span className="truncate">{agent.name}</span>
-												{!agent.enabled && (
-													<Badge variant="secondary">Turned off</Badge>
-												)}
-												{!agent.composeId && (
-													<Badge variant="red">Its model was deleted</Badge>
-												)}
-											</span>
-											<span className="truncate text-xs text-muted-foreground">
-												{agent.sites.join(", ") || "No website yet"}
-											</span>
-										</div>
-										<div className="flex flex-wrap gap-2">
-											<Button
-												size="sm"
-												variant="outline"
-												disabled={!agent.enabled || !agent.composeId}
-												onClick={() => openWidget(agent.agentId)}
-											>
-												<MessageCircle className="size-4" />
-												Try it
-											</Button>
-											<Button
-												size="sm"
-												variant="outline"
-												onClick={() => setShown(agent)}
-											>
-												<Code className="size-4" />
-												Add to website
-											</Button>
-											<Button
-												size="sm"
-												variant="outline"
-												onClick={() => setEdited(agent)}
-											>
-												<Pencil className="size-4" />
-												Edit
-											</Button>
-											<DialogAction
-												title={`Delete ${agent.name}?`}
-												description="The chat disappears from your websites. The model stays installed."
-												type="destructive"
-												onClick={() =>
-													remove.mutate({ agentId: agent.agentId })
-												}
-											>
+								{overview.installed.map((model) => (
+									<ModelRow
+										key={model.composeId}
+										model={model}
+										onApi={() => setUsed(model)}
+									/>
+								))}
+							</ul>
+						</section>
+					) : (
+						<EmptyState
+							icon={Bot}
+							title="Start with a model"
+							description="OpenDeploy checks what your server can carry, shows models from Hugging Face and Ollama that fit, and gives you a working API address."
+							action={install}
+						/>
+					)}
+					{(hasModel || overview.agents.length > 0) && (
+						<section className="flex flex-col gap-3">
+							<div className="flex flex-wrap items-center justify-between gap-3">
+								<h2 className="text-sm font-medium">Chats on your websites</h2>
+								{hasModel && (
+									<Button size="sm" onClick={() => setEdited("new")}>
+										<Plus className="size-4" />
+										New chat
+									</Button>
+								)}
+							</div>
+							{overview.agents.length === 0 ? (
+								<EmptyState
+									icon={MessageCircle}
+									title="No chat yet"
+									description="Tell it what it should know, and add it to your website with one line."
+								/>
+							) : (
+								<ul className="app-sheet divide-y">
+									{overview.agents.map((agent) => (
+										<li
+											key={agent.agentId}
+											className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center"
+										>
+											<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+												<span className="flex items-center gap-2 text-sm font-medium">
+													<span
+														className="size-2.5 shrink-0 rounded-full"
+														style={{ backgroundColor: agent.color }}
+													/>
+													<span className="truncate">{agent.name}</span>
+													{!agent.enabled && (
+														<Badge variant="secondary">Turned off</Badge>
+													)}
+													{!agent.composeId && (
+														<Badge variant="red">Its model was deleted</Badge>
+													)}
+												</span>
+												<span className="truncate text-xs text-muted-foreground">
+													{agent.sites.join(", ") || "No website yet"}
+												</span>
+											</div>
+											<div className="flex flex-wrap gap-2">
 												<Button
 													size="sm"
 													variant="outline"
-													aria-label={`Delete ${agent.name}`}
+													disabled={!agent.enabled || !agent.composeId}
+													onClick={() => openWidget(agent.agentId)}
 												>
-													<Trash2 className="size-4" />
+													<MessageCircle className="size-4" />
+													Try it
 												</Button>
-											</DialogAction>
-										</div>
-									</li>
-								))}
-							</ul>
-						)}
-					</section>
+												<Button
+													size="sm"
+													variant="outline"
+													onClick={() => setShown(agent)}
+												>
+													<Code className="size-4" />
+													Add to website
+												</Button>
+												<Button
+													size="sm"
+													variant="outline"
+													disabled={!hasModel}
+													onClick={() => setEdited(agent)}
+												>
+													<Pencil className="size-4" />
+													Edit
+												</Button>
+												<DialogAction
+													title={`Delete ${agent.name}?`}
+													description="The chat disappears from your websites. The model stays installed."
+													type="destructive"
+													onClick={() =>
+														remove.mutate({ agentId: agent.agentId })
+													}
+												>
+													<Button
+														size="sm"
+														variant="outline"
+														aria-label={`Delete ${agent.name}`}
+													>
+														<Trash2 className="size-4" />
+													</Button>
+												</DialogAction>
+											</div>
+										</li>
+									))}
+								</ul>
+							)}
+						</section>
+					)}
 				</>
 			)}
 
