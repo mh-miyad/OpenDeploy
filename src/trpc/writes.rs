@@ -107,6 +107,7 @@ pub async fn run(
             super::forms::save_database_environment(app, actor, name, area, &input).await?
         }
         ("agents", _) => crate::agents::write(app, actor, action, &Input::new(input)).await?,
+        ("serverCare", _) => crate::care::write(app, actor, action, &Input::new(input)).await?,
         ("sandbox", _) => crate::sandbox::write(app, actor, action, &Input::new(input)).await?,
         ("sshKey", "generate") => actions::generate_key(actor, &Input::new(input)).await?,
         ("rollback", "rollback") => actions::rollback(app, actor, &Input::new(input)).await?,

@@ -6,6 +6,12 @@ import {
 	redirect,
 } from "@tanstack/react-router";
 import { createTRPCQueryUtils } from "@trpc/react-query";
+import {
+	guardSection,
+	type InfraSection,
+	toServerId,
+} from "~/components/dashboard/infrastructure/sections";
+import { Route as ServerRoute } from "~/routes/_app/infrastructure/$serverId/route";
 import { Route as AppRoute } from "~/routes/_app/route";
 import { api, links } from "~/utils/api";
 import { routeTree } from "../../src/routeTree.gen";
@@ -13,6 +19,10 @@ import { routeTree } from "../../src/routeTree.gen";
 const text = (value: unknown) =>
 	typeof value === "string" && value ? value : undefined;
 
+const ServerCare = lazyRouteComponent(
+	() => import("~/components/dashboard/infrastructure/server-care"),
+	"ServerCare",
+);
 const FilesRoute = createRoute({
 	getParentRoute: () => AppRoute,
 	path: "/files",
@@ -45,6 +55,17 @@ const AgentsRoute = createRoute({
 		throw redirect({ to: "/models" as string, replace: true });
 	},
 });
+const CareRoute = createRoute({
+	getParentRoute: () => ServerRoute,
+	path: "/care",
+	beforeLoad: ({ context, params }) =>
+		guardSection(context.trpc, params.serverId, "care" as InfraSection),
+	component: function Care() {
+		const { serverId } = ServerRoute.useParams();
+		return <ServerCare serverId={toServerId(serverId)} />;
+	},
+});
+ServerRoute.addChildren({ ...(ServerRoute.children as object), CareRoute });
 AppRoute.addChildren({
 	...(AppRoute.children as object),
 	FilesRoute,

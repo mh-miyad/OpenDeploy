@@ -203,6 +203,7 @@ const keepsOthersOut = async (service, container) => {
 	const { id } = (await signedIn.json()).user;
 	const status = async (path) => (await other.request.get(path)).status();
 	assert.equal(await status("/api/me"), 200);
+	assert.equal(await status(`/api/trpc/serverCare.status?input=${encodeURIComponent('{"json":{}}')}`), 403);
 	for (const path of ["", "/local", "/local/docker/containers", "/local/networks", "/local/security", "/local/health", "/local/files"])
 		assert.equal(await status(`/api/servers${path}`), 403, `a member reads servers${path}`);
 
@@ -246,6 +247,53 @@ const keepsOthersOut = async (service, container) => {
 	const back = await other.request.post("/api/auth/sign-in/email", { headers: { origin: baseURL }, data: account });
 	assert.equal(back.status(), 200, "the browser of the member still gets in");
 	await other.close();
+};
+
+// Changes the machine it runs on: packages, swap and caches. The restart is left out.
+const caresForTheServer = async () => {
+	const root = (command) => execFileSync("sudo", ["sh", "-c", command], { encoding: "utf8" }).trim();
+	const version = (name) => root(`dpkg-query -W -f '\${Version}' ${name}`);
+	root("apt-mark hold $(dpkg-query -W -f '${Package} ' | sed 's/ tzdata / /') >/dev/null; apt-get -qq update");
+	root("DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --allow-downgrades tzdata=$(apt-cache madison tzdata | tail -n 1 | cut -d'|' -f2)");
+	const old = version("tzdata");
+	const docker = root("apt-mark showhold | grep -E '^(docker|containerd)' | xargs apt-mark unhold >/dev/null; docker --version");
+
+	await page.goto("/infrastructure/local/care");
+	const guide = page.locator(".driver-popover");
+	await guide.getByText("Look after your server here").waitFor();
+	await guide.getByRole("button", { name: "Next" }).click();
+	await guide.getByText("Once a month is a good habit").waitFor();
+	await shot("care-guide");
+	await page.keyboard.press("Escape");
+	await guide.waitFor({ state: "detached" });
+	await page.getByText("1 update is waiting").waitFor();
+	await shot("care");
+
+	const ends = async (text) => {
+		await page.getByText(text).waitFor({ timeout: 180000 });
+		await shot(`care-${text.split(" ").at(-1).replace(".", "")}`);
+		await page.getByRole("button", { name: "Close" }).last().click();
+	};
+	await page.getByRole("button", { name: "Do everything for me" }).click();
+	await page.getByRole("button", { name: "Start", exact: true }).click();
+	await ends("MB of memory is free again.");
+	await page.getByText("The system is up to date.").waitFor();
+	assert.notEqual(version("tzdata"), old);
+	assert.equal(root("docker --version"), docker, "Docker is left alone");
+	assert.doesNotMatch(root("apt-mark showhold"), /docker|containerd/, "Docker can be updated later");
+
+	const resize = async (size, answer) => {
+		await page.getByLabel("Size of the extra memory").click();
+		await page.getByRole("option", { name: size }).click();
+		await page.getByRole("button", { name: /^(Add|Change)$/ }).click();
+		await page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();
+		await ends(answer);
+	};
+	await resize("1 GB", "The server has 1 GB of extra memory now.");
+	assert.match(root("grep '^/swapfile ' /proc/swaps"), /\b1048572\b/);
+	assert.equal(root("grep -c '^/swapfile ' /etc/fstab"), "1");
+	await resize("None", "The extra memory is removed.");
+	assert.equal(root("grep -c '^/swapfile ' /proc/swaps /etc/fstab | paste -sd,"), "/proc/swaps:0,/etc/fstab:0");
 };
 
 const signOut = async () => {
@@ -365,6 +413,7 @@ try {
 	}
 
 	await connectsAnApp();
+	if (process.env.GITHUB_ACTIONS) await caresForTheServer();
 
 	await page.goto("/settings/profile");
 	await page.getByRole("button", { name: "Manage passkeys" }).click();

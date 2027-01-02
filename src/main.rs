@@ -19,6 +19,7 @@ mod auto;
 mod backups;
 mod build;
 mod bulk;
+mod care;
 mod certs;
 mod checks;
 mod compose;

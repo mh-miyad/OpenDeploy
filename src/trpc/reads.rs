@@ -59,6 +59,7 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         }
         ("environment", "byProjectId") => environments_of(app, actor, &id("projectId")).await?,
         ("agents", _) => crate::agents::read(app, actor, action, i).await?,
+        ("serverCare", "status") => crate::care::status(app, actor, &i.server()).await?,
         ("sandbox", "templates" | "list" | "one" | "readFile" | "listFiles") => {
             crate::sandbox::read(app, actor, action, i).await?
         }
