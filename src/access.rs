@@ -12,7 +12,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, Row};
 
 use crate::App;
-use crate::auth::User;
+use crate::auth::{self, Session, User};
 use crate::error::{AppError, AppResult};
 
 #[derive(Clone, Default)]
@@ -294,6 +294,21 @@ impl Actor {
         self.limits.as_ref().map(|l| &l.environments)
     }
 
+    /// Loads the account again for a connection that stays open, because its rights may have changed.
+    pub async fn again(&self, app: &App) -> AppResult<Self> {
+        if !auth::is_signed_in(app, &self.token).await? {
+            return Err(AppError::LoginRequired);
+        }
+        let session = Session {
+            id: self.id.clone(),
+            email: self.email.clone(),
+            token: self.token.clone(),
+        };
+        let user = User::load(app, session, Some(&self.org_id)).await?;
+        let limits = limits(app, &user.id, &user.org_id, &user.role).await?;
+        Ok(Self { user, limits })
+    }
+
     /// Gives a member access to something they have just created.
     pub async fn created(&self, app: &App, what: Created, id: &str) -> AppResult<()> {
         if self.is_admin() {
@@ -399,25 +414,17 @@ fn permits(l: &Limits, reads: bool, route: &str, id: &str, in_container: bool) -
                         | "jobs"
                         | "overview"
                         | "services/{kind}/{id}"
-                        | "servers"
-                        | "servers/{id}"
-                        | "monitoring/server/{id}"
                         | "monitoring/service/{kind}/{id}"
                         | "templates"
                         | "templates/{id}"
                         | "templates/{id}/logo"
                         | "jobs/{id}"
                         | "search"
-                        | "servers/{id}/docker/containers"
-                        | "servers/{id}/docker/images"
-                        | "servers/{id}/docker/volumes"
-                        | "servers/{id}/networks"
-                        | "servers/{id}/security"
-                        | "servers/{id}/health"
-                        | "servers/{id}/files"
                         | "services/{kind}/{id}/previews"
                         | "services/{kind}/{id}/patches"
-                ) || rest.starts_with("settings/")))
+                ) || rest.starts_with("settings/")
+                    || (l.docker && rest.starts_with("servers/{id}/docker/"))
+                    || ((l.docker || l.traefik_files) && rest == "servers")))
                 || (l.git && rest.starts_with("providers/"))
         }
         "servers" => {
@@ -589,6 +596,40 @@ mod tests {
         ] {
             assert!(!permits(&m, false, route, "s1", false), "{route}");
         }
+    }
+
+    #[test]
+    fn members_read_about_servers_only_with_a_right_to_them() {
+        let docker = Limits {
+            docker: true,
+            ..member()
+        };
+        let list = "/api/servers";
+        let containers = "/api/servers/{id}/docker/containers";
+        for (route, allowed) in [
+            (list, true),
+            (containers, true),
+            ("/api/servers/{id}/docker/images", true),
+            ("/api/servers/{id}/docker/volumes", true),
+            ("/api/servers/{id}", false),
+            ("/api/servers/{id}/networks", false),
+            ("/api/servers/{id}/security", false),
+            ("/api/servers/{id}/health", false),
+            ("/api/servers/{id}/files", false),
+            ("/api/monitoring/server/{id}", false),
+            ("/api/files/download", false),
+        ] {
+            assert!(!permits(&member(), true, route, "local", false), "{route}");
+            let permitted = permits(&docker, true, route, "local", false);
+            assert_eq!(permitted, allowed, "{route}");
+        }
+        let files = Limits {
+            traefik_files: true,
+            ..member()
+        };
+        assert!(permits(&files, true, list, "", false));
+        assert!(!permits(&files, true, containers, "local", false));
+        assert!(permits(&member(), true, "/api/jobs/{id}", "j1", false));
     }
 
     #[test]
