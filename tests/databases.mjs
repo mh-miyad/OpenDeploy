@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
+import { createServer } from "node:http";
 import { chromium } from "playwright";
 
 const baseURL = process.env.BASE_URL;
@@ -16,6 +17,9 @@ const browser = await chromium.launch({ headless: !process.env.HEADED });
 const page = await browser.newPage({ baseURL, viewport: { width: 1366, height: 1000 } });
 page.setDefaultTimeout(30000);
 const errors = [];
+let releases = [];
+const releaseList = createServer((_, answer) => answer.end(JSON.stringify(releases)));
+releaseList.listen(Number(new URL(process.env.UPDATE_URL).port), "127.0.0.1");
 page.on("pageerror", (e) => errors.push(`${new URL(page.url()).pathname}: ${e.message}`));
 page.on("response", (r) => r.status() >= 500 && errors.push(`${r.status()} ${r.url()}`));
 const shot = (name) => page.screenshot({ path: `evidence/databases-${name}.png`, animations: "disabled" });
@@ -86,8 +90,17 @@ try {
 	await page.getByRole("tab", { name: "General" }).waitFor();
 	assert.equal(await page.getByRole("tab", { name: "Connection" }).count(), 0, "nothing runs yet");
 
+	const update = page.getByRole("button", { name: "Update to 99.0.0" });
+	assert.equal(await update.count(), 0);
+	const assets = ["opendeploy-x86_64-linux", "SHA256SUMS"].map((name) => ({ name, browser_download_url: "http://127.0.0.1:9/" }));
+	releases = [{ tag_name: "v99.0.0", assets }];
+	const released = Date.now();
+	const shown = update.waitFor({ timeout: 130000 }).then(() => Math.round((Date.now() - released) / 1000));
+
 	await ask("mutate", "compose.deploy", { composeId });
 	await healthy();
+	console.log(`A release shows up on an open page after ${await shown} s.`);
+	releases = [];
 	await page.getByRole("tab", { name: "Connection" }).click({ timeout: 60000 });
 	const server = page.getByRole("region", { name: "SQL Server (mssql)" });
 	const cache = page.getByRole("region", { name: "Valkey (cache)" });
@@ -198,6 +211,61 @@ try {
 		const kept = docker("exec", id, "ls", "-A", folder);
 		if (files[kind]) assert.ok(kept.split("\n").includes(files[kind]), `${dockerImage} keeps its data in ${folder}: ${kept}`);
 	}
+
+	const databaseOf = (image) => made.find((d) => d.dockerImage === image);
+	const settled = async (kind, id) => {
+		for (let i = 0; i < 90; i++) {
+			const now = await ask("query", `${kind}.one`, { [`${kind}Id`]: id });
+			if (now.applicationStatus !== "running") {
+				assert.equal(now.applicationStatus, "done");
+				return now;
+			}
+			await new Promise((done) => setTimeout(done, 1000));
+		}
+		throw new Error(`${kind} is still being deployed`);
+	};
+	const { redisId, databasePassword } = databaseOf("redis:7");
+	const ping = () => docker("run", "--rm", "--network", "host", "redis:7", "redis-cli", "--no-auth-warning", "-h", "127.0.0.1", "-a", databasePassword, "ping");
+	await settled("redis", redisId);
+	assert.throws(ping, "a new database is private");
+	await page.goto(`/project/${project.projectId}?environmentId=${environmentId}&service=${redisId}`);
+	const access = page.getByRole("switch", { name: "Public access" });
+	assert.equal(await access.isChecked(), false);
+	await shot("public-off");
+	await access.click();
+	await page.getByText("Public access is on.").first().waitFor();
+	const early = await page.request.post("/api/trpc/redis.saveExternalPort", { headers: { origin: baseURL }, data: { json: { redisId, externalPort: null } } });
+	assert.equal(early.status(), 400, "nothing changes while the database restarts");
+	assert.equal((await settled("redis", redisId)).externalPort, 6379);
+	assert.equal(ping().trim(), "PONG");
+	await page.getByText("redis://default:••••••••@203.0.113.7:6379").waitFor();
+	assert.equal(await access.isChecked(), true);
+	await shot("public-on");
+	const field = page.getByRole("textbox", { name: "Port external port" });
+	await field.fill(new URL(baseURL).port);
+	await page.getByRole("button", { name: "Save", exact: true }).click();
+	await page.getByText("is already in use on this server").first().waitFor();
+	assert.equal(ping().trim(), "PONG", "a port that is taken does not stop the database");
+	await access.click();
+	await page.getByText("Public access is off.").first().waitFor();
+	assert.equal((await settled("redis", redisId)).externalPort, null);
+	assert.throws(ping, "nobody reaches it from outside any more");
+	assert.equal(await access.isChecked(), false);
+
+	const postgres = databaseOf("postgres:16");
+	const { postgresId } = postgres;
+	await ask("mutate", "postgres.saveExternalPort", { postgresId, externalPort: 0 });
+	const { externalPort } = await settled("postgres", postgresId);
+	assert.equal(externalPort, 15432, "the PostgreSQL of this machine has the usual port");
+	let reply;
+	for (let i = 0; i < 30 && !reply; i++) {
+		try {
+			reply = docker("run", "--rm", "--network", "host", "-e", `PGPASSWORD=${postgres.databasePassword}`, "postgres:16", "psql", "-h", "127.0.0.1", "-p", String(externalPort), "-U", postgres.databaseUser, "-d", "app", "-Atc", "select 42");
+		} catch {
+			await new Promise((done) => setTimeout(done, 1000));
+		}
+	}
+	assert.equal(reply?.trim(), "42");
 	assert.deepEqual(errors, []);
 	console.log("SQL Server and Valkey are reached with the addresses of the Connection tab, and every chosen version runs.");
 } catch (e) {
@@ -205,5 +273,6 @@ try {
 	console.log(errors.join("\n"));
 	throw e;
 } finally {
+	releaseList.close();
 	await browser.close();
 }

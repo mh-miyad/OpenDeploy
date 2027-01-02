@@ -295,13 +295,13 @@ const OPERATIONS: &[Operation] = &[
         "DB.saveExternalPort",
         "/databases/{kind}/{id}/port",
         "DBId! externalPort",
-        "Open or close a public port and redeploy",
+        "Open or close a public port and redeploy. 0 opens a free port",
     ),
     post(
         "DB.saveExternalPorts",
         "/databases/{kind}/{id}/port",
         "DBId! externalPort externalGRPCPort externalAdminPort",
-        "libSQL only: open or close its public ports and redeploy",
+        "libSQL only: open or close its public ports and redeploy. 0 as externalPort opens a free port",
     ),
     post(
         "DB.saveEnvironment",

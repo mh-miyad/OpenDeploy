@@ -1,7 +1,7 @@
 name: Release
 
 # Started by hand: Actions, Release, Run workflow. The version in Cargo.toml on main is checked, built
-# and published, and every OpenDeploy shows the update within an hour.
+# and published, and every open OpenDeploy shows the update within a minute.
 on:
   workflow_dispatch:
 
