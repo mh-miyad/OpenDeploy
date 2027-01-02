@@ -740,7 +740,11 @@ pub fn refusal(e: AppError) -> Response {
 /// Whom the key of a request belongs to, or the answer to a request without a usable key.
 #[allow(clippy::result_large_err)]
 pub async fn actor(app: &App, headers: &HeaderMap) -> Result<Actor, Response> {
-    authenticate(app, headers).await.map_err(|e| match e {
+    authenticate(app, headers).await.map_err(refused)
+}
+
+pub fn refused(reason: Refused) -> Response {
+    match reason {
         Refused::Invalid => failure(
             StatusCode::UNAUTHORIZED,
             "The API key is missing, wrong or expired.",
@@ -750,7 +754,7 @@ pub async fn actor(app: &App, headers: &HeaderMap) -> Result<Actor, Response> {
             "This API key has reached its limit.",
         ),
         Refused::Failed(e) => refusal(e),
-    })
+    }
 }
 
 async fn handle(

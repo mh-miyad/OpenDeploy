@@ -1067,6 +1067,22 @@ fn router(app: App) -> Router {
                 .layer(DefaultBodyLimit::disable()),
         )
         .route(
+            "/.well-known/oauth-protected-resource",
+            get(mcp::oauth::about_resource),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/api/mcp",
+            get(mcp::oauth::about_resource),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(mcp::oauth::about_server),
+        )
+        .route("/api/auth/oauth2/register", post(mcp::oauth::register))
+        .route("/api/auth/oauth2/authorize", get(mcp::oauth::authorize))
+        .route("/api/auth/oauth2/token", post(mcp::oauth::token))
+        .route("/api/auth/oauth2/revoke", post(mcp::oauth::revoke))
+        .route(
             "/api/auth/{*name}",
             get(trpc::auth::read).post(trpc::auth::write),
         )

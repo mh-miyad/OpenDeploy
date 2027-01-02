@@ -206,11 +206,15 @@ import { api, type RouterOutputs } from "~/utils/api";
 			"invitationId,\n					});\n					if (error) window.alert(error.message);\n					else window.location.assign(\"/projects\");",
 		],
 	],
-	// OpenDeploy's own card below offers the same switch, also without HTTPS, and tells how to connect.
+	// OpenDeploy's own card offers the same switch, also without HTTPS, and tells how to connect.
 	"src/components/dashboard/settings/sections/profile-section.tsx": [
 		[
+			'} from "~/components/shared/stacked-card";',
+			'} from "~/components/shared/stacked-card";\nimport { McpCard } from "~/components/dashboard/settings/mcp/mcp-card";',
+		],
+		[
 			"<McpBlock canToggle={isCloud === false && data.isInstanceOwner} />",
-			"false && <McpBlock canToggle={false} />",
+			"<McpCard />",
 		],
 	],
 	// The server runs as a system service, so there is no container whose logs this could show.
