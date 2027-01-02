@@ -40,7 +40,7 @@ jobs:
           sudo systemctl start postgresql
           sudo -u postgres createuser --createdb "$(whoami)"
           createdb panel_fixture
-          cp tests/ui.mjs tests/ai.mjs "$RUNNER_TEMP/"
+          cp tests/ui.mjs tests/ai.mjs tests/databases.mjs "$RUNNER_TEMP/"
           cd "$RUNNER_TEMP"
           npm install --no-save --ignore-scripts playwright@1.56.1
           npx playwright install --with-deps chromium

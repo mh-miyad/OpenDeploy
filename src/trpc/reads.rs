@@ -66,6 +66,7 @@ pub async fn run(app: &App, actor: &Actor, name: &str, i: &Input) -> AppResult<O
         ("application", "highAvailabilityStatus" | "highAvailabilityReplicas") => {
             crate::high_availability::read(app, actor, action, i).await?
         }
+        ("compose", "databaseLinks") => crate::database_links::read(app, actor, i).await?,
         ("compose", "one") => compose(app, actor, &id("composeId")).await?,
         ("postgres" | "mysql" | "mariadb" | "mongo" | "redis" | "libsql", "one") => {
             let table = shape::service(area).ok_or(AppError::NotFound)?;
