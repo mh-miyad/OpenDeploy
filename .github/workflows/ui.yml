@@ -8,7 +8,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ui-${{ github.ref }}
+  # With the name of the workflow, or the run after a merge cancels the one that a release starts.
+  group: ui-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   browser:
