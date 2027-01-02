@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the finished program on a GitHub runner and drives it with tests/ui.mjs. WITH_MODEL=true also
-# deploys a real AI model with tests/ai.mjs.
+# deploys a real SQL Server with tests/databases.mjs and a real AI model with tests/ai.mjs.
 set -euo pipefail
 test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
@@ -18,5 +18,7 @@ curl -fsS --retry 25 --retry-connrefused --retry-delay 1 "http://$HOST:$PORT/hea
 export BASE_URL="http://localhost:$PORT" OWNER_PASSWORD="Aa1!$(openssl rand -hex 18)"
 SQL="psql $DATABASE_URL -qc" node "$RUNNER_TEMP/ui.mjs"
 if test "${WITH_MODEL:-}" = true; then
-  OWNER_EMAIL=owner@example.test node "$RUNNER_TEMP/ai.mjs"
+  export OWNER_EMAIL=owner@example.test
+  node "$RUNNER_TEMP/databases.mjs"
+  node "$RUNNER_TEMP/ai.mjs"
 fi

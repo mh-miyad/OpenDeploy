@@ -483,6 +483,38 @@ import { Input } from "~/components/ui/input";
 `,
 		],
 	],
+	"src/components/dashboard/project/compose-panel.tsx": [
+		[
+			'import { ServiceMonitoring } from "./service-monitoring";\n',
+			`import { DatabaseLinks } from "./database-links";
+import { ServiceMonitoring } from "./service-monitoring";
+`,
+		],
+		[
+			'	const serverId = data?.serverId ?? "";\n',
+			`	const { data: databases } = api.compose.databaseLinks.useQuery(
+		{ composeId },
+		{ refetchInterval: 15000, retry: false },
+	);
+	const serverId = data?.serverId ?? "";
+`,
+		],
+		[
+			'			sections={[\n				{\n					id: "deployments",\n',
+			`			sections={[
+				{
+					id: "connection",
+					label: "Connection",
+					hidden: !databases?.length,
+					content: (
+						<DatabaseLinks composeId={composeId} databases={databases ?? []} />
+					),
+				},
+				{
+					id: "deployments",
+`,
+		],
+	],
 	"src/components/dashboard/project/create-service-dialog.tsx": [
 		["	FileDown,\n", "	FileDown,\n	FolderUp,\n"],
 		[

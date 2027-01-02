@@ -25,6 +25,7 @@ mod compose;
 mod compose_file;
 mod copies;
 mod crypto;
+mod database_links;
 mod databases;
 mod dns;
 mod docker;
