@@ -254,7 +254,7 @@ fn describe(container: &Value, server: Option<&str>) -> Option<Value> {
     let engine = Engine::of(container["Config"]["Image"].as_str()?)?;
     let login = login(engine, container);
     let swarm = container["Config"]["Labels"]["com.docker.swarm.service.name"].as_str();
-    let own = container["Name"].as_str()?.trim_start_matches('/');
+    let own = own_name(container);
     let service = service(container);
     let shared = container["NetworkSettings"]["Networks"][SHARED].is_object();
     // Several projects may have a service called "db" in the shared network, but names of containers
@@ -297,16 +297,26 @@ fn describe(container: &Value, server: Option<&str>) -> Option<Value> {
     }))
 }
 
+/// While Compose replaces a container, the new one is called `cbd3ab0df113_name` for some seconds.
+fn own_name(container: &Value) -> &str {
+    let name = container["Name"].as_str().unwrap_or("");
+    let name = name.trim_start_matches('/');
+    let is_id = |id: &str| id.len() == 12 && id.chars().all(|c| c.is_ascii_hexdigit());
+    match name.split_once('_') {
+        Some((id, rest)) if is_id(id) && !rest.is_empty() => rest,
+        _ => name,
+    }
+}
+
 fn service(container: &Value) -> &str {
     let labels = &container["Config"]["Labels"];
-    let own = container["Name"].as_str().unwrap_or("");
     [
         "com.docker.compose.service",
         "com.docker.swarm.service.name",
     ]
     .into_iter()
     .find_map(|name| labels[name].as_str().filter(|text| !text.is_empty()))
-    .unwrap_or(own.trim_start_matches('/'))
+    .unwrap_or_else(|| own_name(container))
 }
 
 /// One container per service, a running one if there is one. Docker lists the newest first, which
@@ -376,6 +386,18 @@ mod tests {
         in_order(&mut all);
         let names: Vec<_> = all.iter().map(|c| c["Name"].as_str().unwrap()).collect();
         assert_eq!(names, ["/cache", "/db"]);
+    }
+
+    #[test]
+    fn a_name_is_known_while_compose_replaces_the_container() {
+        for (name, own) in [
+            ("/cbd3ab0df113_mssql-server", "mssql-server"),
+            ("/mssql-server", "mssql-server"),
+            ("/my_shop_db", "my_shop_db"),
+            ("/cbd3ab0df113_", "cbd3ab0df113_"),
+        ] {
+            assert_eq!(own_name(&json!({"Name": name})), own);
+        }
     }
 
     #[test]
