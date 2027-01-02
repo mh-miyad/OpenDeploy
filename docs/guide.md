@@ -144,8 +144,8 @@ server tab of the server.
 
 ## Releases and updates
 
-To publish a release, raise `version` in `Cargo.toml` and `Cargo.lock` on `main`. GitHub then checks the formatting,
-the lint rules, the types and all tests, builds that version for x86_64 and aarch64, and publishes it with its tag.
+To publish a release, raise `version` in `Cargo.toml` and `Cargo.lock` on `main`. Then open Actions, Release on GitHub
+and press "Run workflow". GitHub checks the formatting, the lint rules, the types and all tests, builds that version for x86_64 and aarch64, and publishes it with its tag.
 Every OpenDeploy offers it within an hour. An update checks the download, keeps the program and the database from before in `/var/lib/opendeploy/before-update`, and starts OpenDeploy
 again. The installer keeps them too. To go back:
 

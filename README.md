@@ -146,7 +146,12 @@ itself. Your apps keep running, and the version before is kept.
 - [Guide](docs/guide.md): install options, HTTPS, connecting servers, going back, running it from source
 - [Status](docs/status.md): every part and how it was tested
 
-Found a problem, or missing something? [Open an issue](https://github.com/mh-miyad/OpenDeploy/issues). And if
+## Contribute
+
+Everybody is welcome, from any country and with any level of experience. [CONTRIBUTING.md](CONTRIBUTING.md) shows step by
+step how to run OpenDeploy on your computer, which file to change and how to send a pull request.
+
+Found a problem, or missing something? [Open an issue](https://github.com/mh-miyad/OpenDeploy/issues/new/choose). And if
 OpenDeploy is useful to you, give it a star.
 
 ## License
@@ -161,7 +166,8 @@ OpenDeploy is a project of [XiomTech](https://xiomtech.net). It is free and open
 Does your company want to keep its changes private, or put its own name on OpenDeploy? Get a
 [paid license](https://opendeploy.fyi/docs/license/).
 
-By sending a change you agree that XiomTech may publish it under the AGPL and offer it in the paid license.
+By sending a change you agree that XiomTech may publish it under the AGPL and offer it in the paid license, see
+[CONTRIBUTING.md](CONTRIBUTING.md#license-of-your-work).
 
 OpenDeploy began as a port of [Dokploy](https://github.com/Dokploy/dokploy) to Rust and is not affiliated with it. Those
 parts stay under the [Apache License 2.0](LICENSE-APACHE), like OpenDeploy 0.5.5 and older. Code under the `proprietary`

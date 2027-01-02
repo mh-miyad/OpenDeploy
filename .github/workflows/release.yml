@@ -1,10 +1,8 @@
 name: Release
 
-# Every change on main is checked. When the version in Cargo.toml has no release yet, the checked
-# program is published, and every OpenDeploy shows the update within an hour.
+# Started by hand: Actions, Release, Run workflow. The version in Cargo.toml on main is checked, built
+# and published, and every OpenDeploy shows the update within an hour.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,7 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.look.outputs.version }}
-      new: ${{ steps.look.outputs.new }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,18 +24,21 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if gh release view "v$version" >/dev/null 2>&1; then new=no; else new=yes; fi
-          echo "new=$new" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::error::Version $version is already released. Raise the version in Cargo.toml and Cargo.lock first."
+            exit 1
+          fi
 
   tests:
+    needs: version
     uses: ./.github/workflows/tests.yml
 
   interface:
+    needs: version
     uses: ./.github/workflows/ui.yml
 
   build:
     needs: [version, tests, interface]
-    if: needs.version.outputs.new == 'yes'
     strategy:
       matrix:
         include:
