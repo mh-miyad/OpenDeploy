@@ -57,9 +57,11 @@ const openWidget = (id: string) => {
 const ModelRow = ({
 	model,
 	onApi,
+	onMissing,
 }: {
 	model: Installed;
 	onApi: () => void;
+	onMissing: () => void;
 }) => {
 	const { data, error } = api.agents.state.useQuery(
 		{ composeId: model.composeId },
@@ -69,6 +71,10 @@ const ModelRow = ({
 				query.state.data?.state === "ready" ? 30_000 : 4000,
 		},
 	);
+	// A list that was loaded while its model was being deleted still has it.
+	useEffect(() => {
+		if (error) onMissing();
+	}, [error, onMissing]);
 	const loading = data?.state === "loading";
 	const part = loading ? Math.round((data.downloaded / data.bytes) * 100) : 0;
 	return (
@@ -256,6 +262,7 @@ export const AgentsPage = () => {
 										key={model.composeId}
 										model={model}
 										onApi={() => setUsed(model)}
+										onMissing={refetch}
 									/>
 								))}
 							</ul>
