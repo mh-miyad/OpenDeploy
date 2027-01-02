@@ -9,18 +9,26 @@ use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use maud::html;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
 
 use crate::access::Actor;
 use crate::error::{AppError, AppResult, bad};
 use crate::util::{is_docker_name, now_iso, random};
-use crate::{App, two_factor, ui};
+use crate::{App, crypto, two_factor, ui};
 
 const COOKIE: &str = "opendeploy_session";
 const MAX_FAILURES: usize = 10;
+/// Wrong passwords for one account, no matter from how many computers they come.
+const MAX_GUESSES: usize = 5;
+/// Wrong passwords from one address, for any accounts. Several people can share an address.
+const MAX_GUESSES_OF_ADDRESS: usize = 20;
+/// Marks a browser in which an account was signed in before.
+const KNOWN: &str = "opendeploy_known";
+const KNOWN_SECONDS: u32 = 180 * 24 * 60 * 60;
 const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 static DUMMY_HASH: LazyLock<String> =
@@ -82,6 +90,29 @@ impl LoginLimiter {
         }
         self.fail(key);
         Ok(())
+    }
+
+    /// Counts a try before the password is checked, because many can arrive at the same moment.
+    fn attempt(&self, key: &(IpAddr, String), most: usize) -> bool {
+        let mut map = self.0.lock().unwrap();
+        map.retain(|_, times| {
+            times.retain(|t| t.elapsed() < FAILURE_WINDOW);
+            !times.is_empty()
+        });
+        let times = map.entry(key.clone()).or_default();
+        let allowed = times.len() < most;
+        if allowed {
+            times.push(Instant::now());
+        }
+        allowed
+    }
+
+    /// Takes back one try that was no wrong guess. The others stay, so that someone who guesses
+    /// does not get new tries whenever the owner signs in.
+    fn forgive(&self, key: &(IpAddr, String)) {
+        if let Some(times) = self.0.lock().unwrap().get_mut(key) {
+            times.pop();
+        }
     }
 
     fn blocked(&self, key: &(IpAddr, String)) -> bool {
@@ -325,10 +356,7 @@ pub async fn hash_password(password: String) -> AppResult<String> {
 
 /// Asks for the password again before a change to the account itself.
 pub async fn confirm_password(app: &App, user: &User, password: String) -> AppResult<()> {
-    let key = (IpAddr::from([0; 4]), format!("account:{}", user.id));
-    if app.logins.blocked(&key) {
-        return bad("Too many failed attempts. Try again in 15 minutes.");
-    }
+    let key = (ANYWHERE, format!("account:{}", user.id));
     let hash: Option<String> = sqlx::query_scalar(
         "select password from account where user_id = $1 and provider_id = 'credential' and password is not null",
     )
@@ -338,12 +366,14 @@ pub async fn confirm_password(app: &App, user: &User, password: String) -> AppRe
     let Some(hash) = hash else {
         return bad("This account has no password, so it cannot be changed here.");
     };
+    if !app.logins.attempt(&key, MAX_GUESSES) {
+        return bad("Too many failed attempts. Try again in 15 minutes.");
+    }
     let valid =
         tokio::task::spawn_blocking(move || bcrypt::verify(password, &hash).unwrap_or(false))
             .await
             .context("password check failed")?;
     if !valid {
-        app.logins.fail(key);
         return bad("Your current password is wrong.");
     }
     app.logins.clear(&key);
@@ -557,6 +587,29 @@ pub fn client_ip(peer: IpAddr, headers: &HeaderMap) -> IpAddr {
         .unwrap_or(peer)
 }
 
+const ANYWHERE: IpAddr = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+
+/// A home or a server usually has a whole /64 of IPv6 addresses to itself.
+fn neighbourhood(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(ip) => IpAddr::V6((u128::from(ip) >> 64 << 64).into()),
+        ip => ip,
+    }
+}
+
+fn known_cookie(user: &str) -> String {
+    let name = hex::encode(Sha256::digest(user));
+    format!("{KNOWN}_{}", &name[..16])
+}
+
+/// The mark of a browser in which this account was signed in before.
+fn known_browser(headers: &HeaderMap, user: &str) -> Option<String> {
+    let value = cookie(headers, &known_cookie(user))?;
+    let (browser, signature) = value.split_once('.')?;
+    crypto::is_signed("known-browser", &format!("{user}:{browser}"), signature)
+        .then(|| browser.to_string())
+}
+
 pub enum Login {
     Good { user: String, two_factor: bool },
     Wrong,
@@ -565,7 +618,7 @@ pub enum Login {
 
 impl Login {
     pub const WRONG: &str = "The email or password is wrong.";
-    pub const BLOCKED: &str = "Too many failed attempts. Try again in 15 minutes.";
+    pub const BLOCKED: &str = "Too many wrong passwords for this account. Wait 15 minutes, use a passkey, or sign in from a browser that you have used here before.";
 }
 
 pub async fn login(
@@ -579,7 +632,7 @@ pub async fn login(
         Ok((status, page).into_response())
     };
     let ip = client_ip(peer.ip(), &headers);
-    match check_login(&app, ip, &input.email, input.password).await? {
+    match check_login(&app, ip, &headers, &input.email, input.password).await? {
         Login::Blocked => refuse(StatusCode::TOO_MANY_REQUESTS, Login::BLOCKED),
         Login::Wrong => refuse(StatusCode::UNAUTHORIZED, Login::WRONG),
         Login::Good { user, two_factor } => {
@@ -592,12 +645,16 @@ pub async fn login(
     }
 }
 
-pub async fn check_login(app: &App, ip: IpAddr, email: &str, password: String) -> AppResult<Login> {
+/// Strangers share the tries for an account, so a thousand computers get no more of them than one.
+/// A browser that the account was used in has its own, or anyone could lock the owner out.
+pub async fn check_login(
+    app: &App,
+    ip: IpAddr,
+    headers: &HeaderMap,
+    email: &str,
+    password: String,
+) -> AppResult<Login> {
     let email = email.trim().to_lowercase();
-    let key = (ip, email.clone());
-    if app.logins.blocked(&key) {
-        return Ok(Login::Blocked);
-    }
     let row = sqlx::query(
         r#"select u.id, a.password, coalesce(u.two_factor_enabled, false)
            from "user" u join account a on a.user_id = u.id and a.provider_id = 'credential'
@@ -606,6 +663,26 @@ pub async fn check_login(app: &App, ip: IpAddr, email: &str, password: String) -
     .bind(&email)
     .fetch_optional(&app.pool)
     .await?;
+    let known = row
+        .as_ref()
+        .and_then(|r| known_browser(headers, r.get::<&str, _>(0)));
+    let keys = match known {
+        Some(browser) => vec![((ANYWHERE, format!("browser:{browser}")), MAX_GUESSES)],
+        None => vec![
+            (
+                (neighbourhood(ip), "login".to_string()),
+                MAX_GUESSES_OF_ADDRESS,
+            ),
+            ((ANYWHERE, format!("login:{email}")), MAX_GUESSES),
+        ],
+    };
+    if !keys
+        .iter()
+        .all(|(key, most)| app.logins.attempt(key, *most))
+    {
+        tracing::warn!("a sign-in from {ip} was refused after too many wrong passwords");
+        return Ok(Login::Blocked);
+    }
     // Unknown addresses still pay for one bcrypt check, so timing does not reveal them.
     let hash = row
         .as_ref()
@@ -615,10 +692,11 @@ pub async fn check_login(app: &App, ip: IpAddr, email: &str, password: String) -
             .await
             .context("password check failed")?;
     let Some(row) = row.filter(|_| valid) else {
-        app.logins.fail(key);
         return Ok(Login::Wrong);
     };
-    app.logins.clear(&key);
+    for (key, _) in &keys {
+        app.logins.forgive(key);
+    }
     Ok(Login::Good {
         user: row.get(0),
         two_factor: row.get(2),
@@ -666,8 +744,15 @@ pub async fn start_session_by(
     .bind(method)
     .execute(&app.pool)
     .await?;
-    let cookie = set_cookie(headers, COOKIE, &token, 259_200);
-    Ok(([(header::SET_COOKIE, cookie)], Redirect::to(next)).into_response())
+    let mut cookies = vec![set_cookie(headers, COOKIE, &token, 259_200)];
+    let browser = known_browser(headers, user_id).unwrap_or_else(|| random(32));
+    if let Some(signature) = crypto::sign("known-browser", &format!("{user_id}:{browser}")) {
+        let value = format!("{browser}.{signature}");
+        let name = known_cookie(user_id);
+        cookies.push(set_cookie(headers, &name, &value, KNOWN_SECONDS));
+    }
+    let cookies = AppendHeaders(cookies.into_iter().map(|c| (header::SET_COOKIE, c)));
+    Ok((cookies, Redirect::to(next)).into_response())
 }
 
 pub async fn logout(State(app): State<App>, user: Session) -> AppResult<Response> {
@@ -687,6 +772,33 @@ mod tests {
     fn a_forgotten_panel_does_not_wait_for_a_stranger() {
         assert!(may_claim(Duration::from_secs(59 * 60)).is_ok());
         assert!(may_claim(Duration::from_secs(61 * 60)).is_err());
+    }
+
+    #[test]
+    fn many_computers_share_the_tries_for_an_account() {
+        let logins = LoginLimiter::default();
+        let account = (ANYWHERE, "login:owner@example.com".to_string());
+        let allowed = (0..100).filter(|_| logins.attempt(&account, MAX_GUESSES));
+        assert_eq!(allowed.count(), MAX_GUESSES);
+        let other = (ANYWHERE, "login:other@example.com".to_string());
+        assert!(logins.attempt(&other, MAX_GUESSES));
+        logins.forgive(&account);
+        assert!(logins.attempt(&account, MAX_GUESSES));
+        assert!(!logins.attempt(&account, MAX_GUESSES));
+    }
+
+    #[test]
+    fn addresses_of_one_home_count_together() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(
+            neighbourhood(ip("2001:db8:1:2:3:4:5:6")),
+            neighbourhood(ip("2001:db8:1:2::9"))
+        );
+        assert_ne!(
+            neighbourhood(ip("2001:db8:1:2::1")),
+            neighbourhood(ip("2001:db8:1:3::1"))
+        );
+        assert_eq!(neighbourhood(ip("203.0.113.9")), ip("203.0.113.9"));
     }
 
     #[test]
