@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove passwords, keys and addresses that nobody should see.
+        For a security problem use [a private report](https://github.com/mh-miyad/OpenDeploy/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Also say what you expected. A picture helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      placeholder: |
+        1. Open ...
+        2. Press ...
+        3. The page shows ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of OpenDeploy
+      description: It stands at the bottom of the menu.
+      placeholder: 0.5.6
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server
+      description: System, processor and memory.
+      placeholder: Ubuntu 24.04, 2 cores, 4 GB
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: For a failed deployment, its log. For the panel itself, the output of `journalctl -u opendeploy -n 50`.
+      render: text

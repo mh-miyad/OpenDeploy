@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/mh-miyad/OpenDeploy/security/advisories/new
+    about: Report it in private, so that it can be fixed before others use it.
+  - name: How do I do this?
+    url: https://opendeploy.fyi/docs
+    about: The docs explain installing, domains, AI models, servers and updates.
+  - name: License for a company
+    url: https://opendeploy.fyi/docs/license/
+    about: For companies that want to keep their changes private or use their own name.
