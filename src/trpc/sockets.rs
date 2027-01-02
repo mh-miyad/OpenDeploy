@@ -1,7 +1,7 @@
 //! The WebSockets of the interface: logs, terminals and the subscriptions of tRPC.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
@@ -15,7 +15,7 @@ use tokio::task::AbortHandle;
 
 use super::writes::{self, Outcome};
 use super::{Caller, caller, check_sensitive, failure, shape, unpack};
-use crate::access::{self, Actor};
+use crate::access::Actor;
 use crate::api::{self, Input};
 use crate::auth::same_origin;
 use crate::error::{AppError, AppResult, bad};
@@ -24,6 +24,46 @@ use crate::util::{is_docker_name, quote, random};
 use crate::{App, databases, jobs, servers, swarm, terminal};
 
 const PAUSE: Duration = Duration::from_millis(400);
+
+/// Someone who keeps a connection open. What they may do is loaded again from time to time.
+struct Present {
+    actor: Actor,
+    checked: Instant,
+}
+
+impl Present {
+    fn new(actor: Actor) -> Self {
+        Self {
+            actor,
+            checked: Instant::now(),
+        }
+    }
+
+    async fn now(&mut self, app: &App) -> AppResult<&Actor> {
+        if self.checked.elapsed() > terminal::RECHECK {
+            self.actor = self.actor.again(app).await?;
+            self.checked = Instant::now();
+        }
+        Ok(&self.actor)
+    }
+}
+
+/// Why someone may keep a log or terminal open.
+enum Reason {
+    Docker,
+    Service(String),
+    Server(String),
+}
+
+impl Reason {
+    fn holds(&self, actor: &Actor) -> bool {
+        match self {
+            Self::Docker => actor.may("docker"),
+            Self::Service(id) => actor.sees_service(id),
+            Self::Server(id) => actor.check(true, "/servers/{id}/terminal", id).is_ok(),
+        }
+    }
+}
 
 /// Browsers let any site open a WebSocket here with the visitor's cookies.
 async fn visitor(app: &App, headers: &HeaderMap) -> AppResult<Caller> {
@@ -157,9 +197,13 @@ pub async fn deployment(
 }
 
 async fn follow(app: App, actor: Actor, job: String, mut socket: WebSocket) {
+    let mut present = Present::new(actor);
     let mut from = 0;
     loop {
-        let Ok((text, next, status)) = jobs::since(&app, &actor, &job, from).await else {
+        let Ok(actor) = present.now(&app).await else {
+            break;
+        };
+        let Ok((text, next, status)) = jobs::since(&app, actor, &job, from).await else {
             break;
         };
         from = next;
@@ -212,7 +256,7 @@ impl Container {
     }
 
     /// The machine of the container, for someone who may use Docker there or the service it runs.
-    async fn reach(&self, app: &App, actor: &Actor) -> AppResult<Target> {
+    async fn reach(&self, app: &App, actor: &Actor) -> AppResult<(Target, Reason)> {
         if !is_docker_name(&self.container_id) {
             return bad("That is not a valid container.");
         }
@@ -222,7 +266,8 @@ impl Container {
             id => Some(id),
         };
         if actor.may("docker") {
-            return Ok(servers::open(app, actor, server).await?.1);
+            let (_, target) = servers::open(app, actor, server).await?;
+            return Ok((target, Reason::Docker));
         }
         let Some(service) = service.filter(|id| actor.sees_service(id)) else {
             return Err(AppError::Forbidden(
@@ -254,7 +299,7 @@ impl Container {
                 "You do not have access to this container.",
             ));
         }
-        Ok(target)
+        Ok((target, Reason::Service(service.into())))
     }
 }
 
@@ -328,11 +373,11 @@ pub async fn container_logs(
     let ready = async {
         let actor = visitor(&app, &headers).await?.actor?;
         let command = log_command(&q)?;
-        let target = q.reach(&app, &actor).await?;
+        let (target, reason) = q.reach(&app, &actor).await?;
         Ok(move |socket| async move {
             // A terminal hangs up the command when the visitor leaves, even one that waits for output.
             match target.start(&as_root(&command), Some((400, 50))).await {
-                Ok(session) => relay(&app, &actor, socket, session, false).await,
+                Ok(session) => relay(&app, &actor, &reason, socket, session, false).await,
                 Err(e) => refuse(socket, &jobs::describe(e)).await,
             }
         })
@@ -355,7 +400,7 @@ pub async fn container_terminal(
         ) {
             return bad("That shell is not known.");
         }
-        let target = q.reach(&app, &actor).await?;
+        let (target, reason) = q.reach(&app, &actor).await?;
         let size = terminal::size(q.cols.unwrap_or(80), q.rows.unwrap_or(24));
         Ok(move |socket| async move {
             let mark = random(16);
@@ -363,7 +408,7 @@ pub async fn container_terminal(
             match target.start(&command, Some(size)).await {
                 Ok(session) => {
                     tracing::info!("{} opened a terminal in {}", actor.email, q.container_id);
-                    relay(&app, &actor, socket, session, true).await;
+                    relay(&app, &actor, &reason, socket, session, true).await;
                     let _ = target
                         .user(&terminal::hang_up(&q.container_id, &mark))
                         .await;
@@ -396,7 +441,8 @@ pub async fn server_terminal(
             match target.start(&terminal::command("", ""), Some(size)).await {
                 Ok(session) => {
                     tracing::info!("{} opened a terminal on {}", actor.email, view.name);
-                    relay(&app, &actor, socket, session, true).await;
+                    let reason = Reason::Server(server);
+                    relay(&app, &actor, &reason, socket, session, true).await;
                 }
                 Err(e) => refuse(socket, &jobs::describe(e)).await,
             }
@@ -417,7 +463,14 @@ fn resize(text: &str) -> Option<Feed> {
 }
 
 /// Passes output to the browser and, for a terminal, what is typed back to the command.
-async fn relay(app: &App, actor: &Actor, mut socket: WebSocket, session: Session, typed: bool) {
+async fn relay(
+    app: &App,
+    actor: &Actor,
+    reason: &Reason,
+    mut socket: WebSocket,
+    session: Session,
+    typed: bool,
+) {
     let Session { input, mut output } = session;
     let mut recheck = tokio::time::interval(terminal::RECHECK);
     let mut waiting: Option<Feed> = None;
@@ -456,16 +509,7 @@ async fn relay(app: &App, actor: &Actor, mut socket: WebSocket, session: Session
                 _ => break,
             },
             _ = recheck.tick() => {
-                let allowed = if typed {
-                    access::still_allowed(app, actor, true).await.unwrap_or(false)
-                } else {
-                    crate::auth::is_signed_in(app, &actor.token).await.unwrap_or(false)
-                        && matches!(
-                            crate::sign_in::block(app, &actor.id, &actor.org_id, &actor.token).await,
-                            Ok(None)
-                        )
-                };
-                if !allowed {
+                if !actor.again(app).await.is_ok_and(|now| reason.holds(&now)) {
                     refuse(socket, "You are signed out or no longer have access.").await;
                     return;
                 }
@@ -505,9 +549,10 @@ pub async fn subscriptions(
     open(upgrade, ready)
 }
 
-async fn serve(app: App, actor: Actor, mut socket: WebSocket) {
+async fn serve(app: App, mut actor: Actor, mut socket: WebSocket) {
     let (send, mut messages) = mpsc::channel::<Value>(64);
     let mut running: HashMap<String, AbortHandle> = HashMap::new();
+    let mut recheck = tokio::time::interval(terminal::RECHECK);
     loop {
         tokio::select! {
             Some(message) = messages.recv() => {
@@ -527,10 +572,10 @@ async fn serve(app: App, actor: Actor, mut socket: WebSocket) {
                         Value::Array(list) => list,
                         one => vec![one],
                     };
-                    let held = crate::sign_in::block(&app, &actor.id, &actor.org_id, &actor.token).await;
-                    if !matches!(held, Ok(None)) {
-                        break;
-                    }
+                    actor = match actor.again(&app).await {
+                        Ok(now) => now,
+                        Err(_) => break,
+                    };
                     for request in requests {
                         let id = request["id"].clone();
                         if let Some(old) = running.remove(&id.to_string()) {
@@ -546,6 +591,13 @@ async fn serve(app: App, actor: Actor, mut socket: WebSocket) {
                 Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                 Some(Ok(_)) => {}
             },
+            // The browser connects again after a break and repeats its requests, which would start a
+            // deployment twice. A database that is only busy must not cause that.
+            _ = recheck.tick() => {
+                if let Err(AppError::LoginRequired | AppError::Forbidden(_)) = actor.again(&app).await {
+                    break;
+                }
+            }
         }
     }
     // The jobs go on; only nobody is told about them any more.
@@ -706,9 +758,13 @@ async fn subscribe(app: App, actor: Actor, mut request: Value, send: mpsc::Sende
             return;
         }
     };
+    let mut present = Present::new(actor);
     let mut from = 0;
     while let Some(job) = &job {
-        let Ok((text, next, status)) = jobs::since(&app, &actor, job, from).await else {
+        let Ok(actor) = present.now(&app).await else {
+            break;
+        };
+        let Ok((text, next, status)) = jobs::since(&app, actor, job, from).await else {
             break;
         };
         from = next;

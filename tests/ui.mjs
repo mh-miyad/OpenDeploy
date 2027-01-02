@@ -182,6 +182,56 @@ const connectsAnApp = async () => {
 	await app.dispose();
 };
 
+// Someone who was invited and has no rights yet, and another website that uses the cookies of the owner.
+const keepsOthersOut = async (service, container) => {
+	const change = async (name, json) => {
+		const answer = await page.request.post(`/api/trpc/${name}`, { headers: { origin: baseURL }, data: { json } });
+		assert.equal(answer.status(), 200, name);
+	};
+	const upload = async (origin) => {
+		const answer = await page.request.post("/api/files/upload?place=none&path=/&name=a.txt", { headers: { origin }, data: "a" });
+		return answer.status();
+	};
+	assert.equal(await upload("https://other.example"), 403);
+	assert.equal(await upload(baseURL), 400, "the page itself gets as far as the missing place");
+
+	const account = { email: `member-${mark}@example.test`, password };
+	await change("user.createUserWithCredentials", { ...account, role: "member" });
+	const other = await browser.newContext({ baseURL });
+	const signedIn = await other.request.post("/api/auth/sign-in/email", { headers: { origin: baseURL }, data: account });
+	assert.equal(signedIn.status(), 200);
+	const { id } = (await signedIn.json()).user;
+	const status = async (path) => (await other.request.get(path)).status();
+	assert.equal(await status("/api/me"), 200);
+	for (const path of ["", "/local", "/local/docker/containers", "/local/networks", "/local/security", "/local/health", "/local/files"])
+		assert.equal(await status(`/api/servers${path}`), 403, `a member reads servers${path}`);
+
+	await change("user.assignPermissions", { id, accessedServices: [service] });
+	const person = await other.newPage();
+	await person.goto("/");
+	await person.getByRole("button", { name: "Account menu" }).waitFor();
+	await person.evaluate(
+		([containerId, serviceId]) => {
+			const query = new URLSearchParams({ containerId, serviceId, activeWay: "sh" });
+			const socket = new WebSocket(`${location.origin.replace("http", "ws")}/docker-container-terminal?${query}`);
+			socket.binaryType = "arraybuffer";
+			window.terminal = { socket, text: "" };
+			socket.onmessage = ({ data }) => {
+				window.terminal.text += typeof data === "string" ? data : new TextDecoder().decode(data);
+			};
+		},
+		[container, service],
+	);
+	const shows = (text) =>
+		person.waitForFunction((text) => window.terminal.text.includes(text), text, { timeout: 40000 });
+	await person.waitForFunction(() => window.terminal.socket.readyState === 1);
+	await person.evaluate(() => window.terminal.socket.send("echo $((40 + 2))-works\n"));
+	await shows("42-works");
+	await change("user.assignPermissions", { id, accessedServices: [] });
+	await shows("no longer have access");
+	await other.close();
+};
+
 const signOut = async () => {
 	await page.getByRole("button", { name: "Account menu" }).click();
 	await page.getByRole("menuitem", { name: "Log out" }).click();
@@ -250,10 +300,8 @@ try {
 		writeFileSync(join(site, "assets", "large.bin"), large);
 		const [command, ...first] = (process.env.DOCKER || "docker").split(" ");
 		const docker = (...args) => execFileSync(command, [...first, ...args], { encoding: "utf8" }).trim();
-		const inside = (...command) => {
-			const [container] = docker("ps", "-q", "--filter", `name=drop-${mark}`).split("\n");
-			return docker("exec", container, ...command);
-		};
+		const container = () => docker("ps", "-q", "--filter", `name=drop-${mark}`).split("\n")[0];
+		const inside = (...command) => docker("exec", container(), ...command);
 		const serves = (path) => inside("wget", "-qO-", `http://127.0.0.1:3000${path}`);
 		const live = () => page.getByText(`${title} is live`).waitFor({ timeout: 150000 });
 
@@ -285,6 +333,7 @@ try {
 		await page.getByText(`The new version of ${title} is live`).waitFor({ timeout: 150000 });
 		await shot("new-version");
 		assert.match(serves("/"), /<p>three</);
+		if (isNew) await keepsOthersOut(own.searchParams.get("service"), container());
 
 		if (process.env.SQL) {
 			const environmentId = own.searchParams.get("environmentId");

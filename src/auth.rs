@@ -152,6 +152,9 @@ impl FromRequestParts<App> for Session {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> AppResult<Self> {
+        if !reads(&parts.method) && !same_origin(&parts.headers) {
+            return Err(AppError::Forbidden("Cross-site request rejected."));
+        }
         Self::find(app, &parts.headers)
             .await?
             .ok_or(AppError::LoginRequired)
@@ -247,11 +250,16 @@ impl User {
 
 pub async fn is_signed_in(app: &App, token: &str) -> AppResult<bool> {
     Ok(sqlx::query_scalar(
-        "select exists (select 1 from session where token = $1 and expires_at > now() at time zone 'utc')",
+        r#"select exists (select 1 from session s join "user" u on u.id = s.user_id
+             where s.token = $1 and s.expires_at > now() at time zone 'utc' and coalesce(u.banned, false) = false)"#,
     )
     .bind(token)
     .fetch_one(&app.pool)
     .await?)
+}
+
+fn reads(method: &Method) -> bool {
+    method == Method::GET || method == Method::HEAD
 }
 
 pub fn same_origin(headers: &HeaderMap) -> bool {
@@ -262,11 +270,10 @@ pub fn same_origin(headers: &HeaderMap) -> bool {
     origin.is_some() && origin == text(header::HOST)
 }
 
-/// Rejects cross-site form posts and adds security headers. Addresses under `/api/` never look at
-/// cookies, so another site cannot use them in the name of someone who is signed in.
+/// Rejects cross-site form posts and adds security headers. Addresses under `/api/` also serve
+/// programs, which send no origin. Those that look at a cookie check it where they read the session.
 pub async fn guard(request: Request, next: Next) -> Response {
-    if request.method() != Method::GET
-        && request.method() != Method::HEAD
+    if !reads(request.method())
         && !request.uri().path().starts_with("/api/")
         && !same_origin(request.headers())
     {

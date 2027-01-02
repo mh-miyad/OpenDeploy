@@ -14,6 +14,7 @@ use crate::error::{AppResult, bad};
 use crate::{App, jobs, update};
 
 pub mod oauth;
+mod texts;
 
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const LONGEST_ANSWER: usize = 100_000;
@@ -24,7 +25,8 @@ const CALL: &str = "call-operation";
 const GUIDE: &str = "OpenDeploy runs applications, Compose files and databases on servers. Start with project-all to find ids. \
 Deployments return before they end: follow them with deployment-allByType. \
 The other tools are only the most common operations. search-operations finds all others, and call-operation runs them. \
-Passwords, keys and the values of variables are hidden in answers.";
+Passwords, keys and the values of variables are hidden in answers. \
+A Compose file can only be changed without hidden values in it, so let it point at variables, such as ${DB_PASSWORD}, and keep those in env.";
 
 /// The operations that get a tool of their own. Listing all of them would fill the memory of a model.
 const COMMON: &[&str] = &[
@@ -118,11 +120,15 @@ pub fn redact(value: &mut Value) {
                     Value::String(text) if !text.is_empty() && is_secret(name) => {
                         *text = hide(name, text);
                     }
+                    Value::String(text) if texts::is_file(name) => {
+                        *text = texts::hide_passwords(text);
+                    }
                     other => redact(other),
                 }
             }
         }
         Value::Array(list) => list.iter_mut().for_each(redact),
+        Value::String(text) if text.contains("://") => *text = texts::hide_logins(text),
         _ => {}
     }
 }
@@ -428,6 +434,7 @@ mod tests {
         let mut row = json!({
             "name": "web", "env": "A=1\nB=2=3", "databasePassword": "x", "refreshToken": "abc", "envVars": 1,
             "list": [{"privateKey": "k", "environmentId": "e1", "password": ""}],
+            "composeFile": "environment:\n  DB_PASSWORD: x\n  PORT: 80", "customGitUrl": "https://me:x@example.com/a",
         });
         redact(&mut row);
         assert_eq!(
@@ -435,6 +442,8 @@ mod tests {
             json!({
                 "name": "web", "env": "A=[hidden]\nB=[hidden]", "databasePassword": "[hidden]", "refreshToken": "[hidden]",
                 "envVars": 1, "list": [{"privateKey": "[hidden]", "environmentId": "e1", "password": ""}],
+                "composeFile": "environment:\n  DB_PASSWORD: [hidden]\n  PORT: 80",
+                "customGitUrl": "https://me:[hidden]@example.com/a",
             })
         );
     }
