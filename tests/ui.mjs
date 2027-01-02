@@ -1,5 +1,6 @@
 // Drives the interface of a running server in Chromium: first owner (or sign-in), the main pages,
-// a project, and a passkey made and used with Chromium's virtual authenticator.
+// a project, an AI client that connects by signing in, and a passkey made and used with Chromium's
+// virtual authenticator.
 //
 //   BASE_URL                              http://localhost:3081; an IP address cannot hold passkeys
 //   OWNER_EMAIL, OWNER_PASSWORD           signs in, on a server that has an owner; otherwise it creates one
@@ -13,7 +14,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "playwright";
+import { chromium, request } from "playwright";
 
 const baseURL = process.env.BASE_URL || "http://localhost:3081";
 const isNew = !process.env.OWNER_EMAIL;
@@ -74,6 +75,111 @@ const showsGitAccounts = async (application) => {
 		await page.getByRole("option", { name: `My ${kind}` }).click();
 	}
 	await shot("git-accounts");
+};
+
+// Does what Claude does after "Connect": finds the sign-in by itself, opens it in a browser that is
+// signed out, and comes back with a code.
+const connectsAnApp = async () => {
+	await page.goto("/settings/profile");
+	const mcp = page.getByRole("switch", { name: "Turn on MCP" });
+	if ((await mcp.getAttribute("aria-checked")) !== "true") await mcp.click();
+	await page.getByLabel("Address").waitFor();
+	await page.getByRole("heading", { name: "AI clients (MCP)" }).scrollIntoViewIfNeeded();
+	await shot("mcp-card");
+
+	const app = await request.newContext({ baseURL });
+	const ask = (token, method = "tools/list") =>
+		app.post("/api/mcp", {
+			headers: {
+				accept: "application/json, text/event-stream",
+				...(token && { authorization: `Bearer ${token}` }),
+			},
+			data: { jsonrpc: "2.0", id: 1, method, params: {} },
+		});
+	const refused = await ask();
+	assert.equal(refused.status(), 401);
+	const [, about] = refused.headers()["www-authenticate"].match(/resource_metadata="([^"]+)"/);
+	const resource = await (await app.get(about)).json();
+	assert.equal(resource.resource, `${baseURL}/api/mcp`);
+	const server = await (
+		await app.get(`${resource.authorization_servers[0]}/.well-known/oauth-authorization-server`)
+	).json();
+	const name = `App ${mark}`;
+	const registered = await app.post(server.registration_endpoint, {
+		data: { client_name: name, redirect_uris: ["http://localhost/callback"] },
+	});
+	assert.equal(registered.status(), 201);
+	const { client_id } = await registered.json();
+
+	const back = "http://localhost:49321/callback";
+	const verifier = randomBytes(32).toString("base64url");
+	const address = (changed = {}) =>
+		`${server.authorization_endpoint}?${new URLSearchParams({
+			client_id,
+			redirect_uri: back,
+			response_type: "code",
+			code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+			code_challenge_method: "S256",
+			state: mark,
+			scope: "mcp",
+			resource: resource.resource,
+			...changed,
+		})}`;
+	const stranger = await app.get(address({ redirect_uri: "https://example.com/" }), { maxRedirects: 0 });
+	assert.equal(stranger.status(), 400, "a code never goes to an address that the app did not register");
+
+	const other = await browser.newContext({ viewport: { width: 1366, height: 850 } });
+	await other.route(`${new URL(back).origin}/**`, (route) => route.fulfill({ body: "Connected" }));
+	const person = await other.newPage();
+	person.setDefaultTimeout(20000);
+	person.on("pageerror", (e) => errors.push(`${new URL(person.url()).pathname}: ${e.message}`));
+	await person.goto(address());
+	await person.getByPlaceholder("you@example.com").fill(email);
+	await person.locator('input[type="password"]').fill(password);
+	await person.locator('form button[type="submit"]').click();
+	await person.getByText(`Connect ${name} to OpenDeploy?`).waitFor();
+	await person.getByText("localhost:49321").waitFor();
+	await person.screenshot({ path: "evidence/mcp-consent.png", animations: "disabled" });
+	await person.getByRole("button", { name: "Allow", exact: true }).click();
+	await person.waitForURL(`${back}?**`);
+	const answer = new URL(person.url()).searchParams;
+	await other.close();
+	assert.equal(answer.get("state"), mark);
+	assert.equal(answer.get("iss"), server.issuer);
+
+	const exchange = (form) => app.post(server.token_endpoint, { form: { client_id, ...form } });
+	const redeem = (code_verifier) =>
+		exchange({
+			grant_type: "authorization_code",
+			code: answer.get("code"),
+			redirect_uri: back,
+			code_verifier,
+			resource: resource.resource,
+		});
+	const first = await redeem(verifier);
+	assert.equal(first.status(), 200);
+	const tokens = await first.json();
+	assert.equal((await (await redeem(verifier)).json()).error, "invalid_grant", "a code works once");
+
+	const { result } = await (await ask(tokens.access_token)).json();
+	assert.ok(result.tools.length > 20, "the app sees the tools");
+	const elsewhere = await app.get("/api/project.all", { headers: { "x-api-key": tokens.access_token } });
+	assert.equal(elsewhere.status(), 401, "the token only opens MCP");
+
+	const renewed = await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
+	const { access_token } = await renewed.json();
+	assert.equal((await ask(access_token)).status(), 200);
+
+	await page.goto("/settings/profile");
+	await page.getByText(name).scrollIntoViewIfNeeded();
+	await shot("mcp-connected");
+	await page.getByRole("listitem").filter({ hasText: name }).getByRole("button", { name: "Disconnect" }).click();
+	await page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();
+	await page.getByText(name).waitFor({ state: "detached" });
+	assert.equal((await ask(access_token)).status(), 401, "a disconnected app is out at once");
+	const late = await exchange({ grant_type: "refresh_token", refresh_token: (await renewed.json()).refresh_token });
+	assert.equal((await late.json()).error, "invalid_grant");
+	await app.dispose();
 };
 
 const signOut = async () => {
@@ -192,6 +298,8 @@ try {
 		rmSync(temporary, { recursive: true });
 	}
 
+	await connectsAnApp();
+
 	await page.goto("/settings/profile");
 	await page.getByRole("button", { name: "Manage passkeys" }).click();
 	const dialog = page.getByRole("dialog");
@@ -220,7 +328,7 @@ try {
 	await dialog.getByText(passkey).waitFor({ state: "detached" });
 
 	assert.deepEqual(errors, []);
-	console.log("The interface works, and the passkey signs in.");
+	console.log("The interface works, an AI client connects, and the passkey signs in.");
 } catch (e) {
 	await shot("failure");
 	console.log(errors.join("\n"));

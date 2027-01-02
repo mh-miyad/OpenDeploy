@@ -13,6 +13,8 @@ use crate::api::{self, Input};
 use crate::error::{AppResult, bad};
 use crate::{App, jobs, update};
 
+pub mod oauth;
+
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const LONGEST_ANSWER: usize = 100_000;
 const REDACTED: &str = "[hidden]";
@@ -267,8 +269,6 @@ pub async fn settings(app: &App) -> AppResult<Value> {
     }))
 }
 
-// OpenDeploy signs MCP clients in with API keys, so the OAuth tables only hold what an imported
-// Dokploy left there.
 pub async fn client(app: &App, id: &str) -> AppResult<Value> {
     let found: Option<Value> = sqlx::query_scalar(
         "select jsonb_build_object('name', name, 'uri', uri) from oauth_client where client_id = $1",
@@ -325,7 +325,23 @@ pub async fn turn(app: &App, on: bool) -> AppResult<()> {
     Ok(())
 }
 
-pub async fn handle(State(app): State<App>, mut headers: HeaderMap, body: Bytes) -> Response {
+#[allow(clippy::result_large_err)]
+async fn actor(app: &App, mut headers: HeaderMap) -> Result<Actor, Response> {
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok()?.strip_prefix("Bearer ").map(str::trim));
+    if let Some(token) = bearer.filter(|t| t.starts_with(oauth::PREFIX)) {
+        return oauth::actor(app, token).await.map_err(api::refused);
+    }
+    if let Some(key) = bearer.and_then(|k| HeaderValue::from_str(k).ok())
+        && !headers.contains_key("x-api-key")
+    {
+        headers.insert("x-api-key", key);
+    }
+    api::actor(app, &headers).await
+}
+
+pub async fn handle(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
     match is_on(&app).await {
         Ok(true) => {}
         Ok(false) => {
@@ -337,17 +353,18 @@ pub async fn handle(State(app): State<App>, mut headers: HeaderMap, body: Bytes)
         }
         Err(e) => return api::refusal(e),
     }
-    let bearer = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok()?.strip_prefix("Bearer ").map(str::to_string));
-    if let Some(key) = bearer.and_then(|k| HeaderValue::from_str(k.trim()).ok())
-        && !headers.contains_key("x-api-key")
-    {
-        headers.insert("x-api-key", key);
-    }
-    let actor = match api::actor(&app, &headers).await {
+    // A client without a key or token starts the sign-in because of this header.
+    let challenge = HeaderValue::from_str(&oauth::challenge(&headers));
+    let actor = match actor(&app, headers).await {
         Ok(actor) => actor,
-        Err(answer) => return answer,
+        Err(mut answer) => {
+            if let (StatusCode::UNAUTHORIZED, Ok(challenge)) = (answer.status(), challenge) {
+                answer
+                    .headers_mut()
+                    .insert(header::WWW_AUTHENTICATE, challenge);
+            }
+            return answer;
+        }
     };
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return error(&Value::Null, -32700, "The body is not valid JSON.");
