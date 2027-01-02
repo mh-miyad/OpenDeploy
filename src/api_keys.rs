@@ -36,6 +36,31 @@ impl<E: Into<AppError>> From<E> for Refused {
     }
 }
 
+/// The person behind a key or a connected app, in the organization it was made for.
+pub async fn person(
+    app: &App,
+    id: String,
+    email: String,
+    organization: &str,
+) -> Result<Actor, Refused> {
+    let session = Session {
+        id,
+        email,
+        token: String::new(),
+    };
+    let user = match User::load(app, session, Some(organization)).await {
+        Ok(user) => user,
+        Err(AppError::Forbidden(_)) => return Err(Refused::Invalid),
+        Err(e) => return Err(Refused::Failed(e)),
+    };
+    let limits = access::limits(app, &user.id, &user.org_id, &user.role).await?;
+    let actor = Actor { user, limits };
+    if !actor.may("api") {
+        return Err(Refused::Invalid);
+    }
+    Ok(actor)
+}
+
 /// Finds out who uses the API. Every accepted request counts against the limits of the key.
 pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Actor, Refused> {
     let key = headers
@@ -59,16 +84,7 @@ pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Actor, Refus
     let organization = metadata["organizationId"]
         .as_str()
         .ok_or(Refused::Invalid)?;
-    let session = Session {
-        id: row.get(1),
-        email: row.get(2),
-        token: String::new(),
-    };
-    let user = match User::load(app, session, Some(organization)).await {
-        Ok(user) => user,
-        Err(AppError::Forbidden(_)) => return Err(Refused::Invalid),
-        Err(e) => return Err(Refused::Failed(e)),
-    };
+    let mut actor = person(app, row.get(1), row.get(2), organization).await?;
     let used = sqlx::query(
         "with k as (
            select id, now() at time zone 'utc' as moment,
@@ -91,18 +107,13 @@ pub async fn authenticate(app: &App, headers: &HeaderMap) -> Result<Actor, Refus
     if used.rows_affected() == 0 {
         return Err(Refused::TooMany);
     }
-    let limits = access::limits(app, &user.id, &user.org_id, &user.role).await?;
-    let mut actor = Actor { user, limits };
-    if !actor.may("api") {
-        return Err(Refused::Invalid);
-    }
     if let Some(access) = row.get::<Option<Value>, _>(4).filter(|a| !a.is_null()) {
         access::narrow(app, &mut actor, &access).await?;
     }
     Ok(actor)
 }
 
-const NO_API: &str =
+pub const NO_API: &str =
     "Only members with the right to use the API can have keys. Ask an owner or admin.";
 
 async fn page(app: &App, actor: &Actor, new: Option<&str>) -> AppResult<Html> {

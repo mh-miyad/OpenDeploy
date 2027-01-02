@@ -216,6 +216,12 @@ async fn signed_in(
         return Err(AppError::Forbidden(crate::sign_in::PASSKEY_REQUIRED));
     }
     match name {
+        "oauth2/consent" => {
+            // Whoever may connect an app has the same power as with a new API key.
+            super::check_sensitive(app, &actor, "user.createApiKey").await?;
+            let next = crate::mcp::oauth::answer(app, &actor, headers, &input).await?;
+            return Ok(Json(next).into_response());
+        }
         "two-factor/enable" => {
             let (secret, codes) = two_factor::prepare(app, &actor, text("password")).await?;
             let uri = two_factor::address(&actor, &secret);
