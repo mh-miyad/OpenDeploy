@@ -1,5 +1,6 @@
 // Deploys a real SQL Server and a Valkey from a Compose file, as people paste them, and connects to
-// both with the addresses that the Connection tab shows. Runs after tests/ui.mjs on the same server.
+// both with the addresses that the Connection tab shows. Then it runs the versions that the form for a
+// new database offers. Runs after tests/ui.mjs on the same server.
 //
 //   BASE_URL, OWNER_EMAIL, OWNER_PASSWORD   a server that has an owner
 import assert from "node:assert/strict";
@@ -123,8 +124,66 @@ try {
 	console.log(docker("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}"));
 
 	await ask("mutate", "compose.delete", { composeId, deleteVolumes: true });
+
+	await page.goto(`/project/${project.projectId}?environmentId=${environmentId}`);
+	await page.getByText("Postgres, MySQL, MariaDB, Mongo, Redis or libSQL").click({ timeout: 60000 });
+	const dialog = page.getByRole("dialog");
+	const version = dialog.getByRole("combobox", { name: "Version" });
+	const choose = async (name) => {
+		await version.click();
+		await page.getByRole("option", { name, exact: true }).click();
+		await page.getByRole("listbox").waitFor({ state: "detached" });
+	};
+	assert.match(await version.innerText(), /^18/);
+	await choose("16");
+	await dialog.getByText("MongoDB", { exact: true }).click();
+	assert.match(await version.innerText(), /^8/, "another database starts with its own version");
+	await dialog.getByText("PostgreSQL", { exact: true }).click();
+	await choose("19");
+	await dialog.getByPlaceholder("My PostgreSQL").fill("Nineteen");
+	await shot("version");
+	await dialog.getByRole("button", { name: "Create" }).click();
+	await dialog.waitFor({ state: "detached" });
+
+	const common = (name) => ({ name, appName: name, environmentId, databasePassword: "a-long-password-1" });
+	const wanted = [
+		["postgres", "postgres:16", { databaseName: "app", databaseUser: "app" }],
+		["mysql", "mysql:26", { databaseName: "app", databaseUser: "app", databaseRootPassword: "a-long-password-2" }],
+		["mariadb", "mariadb:13", { databaseName: "app", databaseUser: "app", databaseRootPassword: "a-long-password-2" }],
+		["mongo", "mongo:9", { databaseUser: "app" }],
+		["redis", "redis:7", {}],
+	];
+	for (const [kind, dockerImage, more] of wanted) {
+		await ask("mutate", `${kind}.create`, { ...common(`${kind}-v`), ...more, dockerImage });
+	}
+	const clients = {
+		postgres: ["psql", "-U", null, "-Atc", "show server_version"],
+		mysql: ["mysql", "-uroot", "-pa-long-password-2", "-Ne", "select version()"],
+		mariadb: ["mariadb", "-uroot", "-pa-long-password-2", "-Ne", "select version()"],
+		mongo: ["mongosh", "--quiet", "-u", "app", "-p", "a-long-password-1", "--eval", "db.version()"],
+		redis: ["redis-server", "--version"],
+	};
+	const made = (await ask("query", "environment.one", { environmentId }));
+	for (const [kind, image] of [["postgres", "postgres:19"], ...wanted]) {
+		const { dockerImage, appName, databaseUser } = made[kind].find((d) => d.dockerImage === image);
+		const command = clients[kind].map((part) => part ?? databaseUser);
+		let answer;
+		for (let i = 0; i < 90 && !answer; i++) {
+			try {
+				const id = docker("ps", "-q", "--filter", `label=com.docker.swarm.service.name=${appName}`).trim();
+				answer = docker("exec", id, ...command).trim();
+			} catch {
+				await new Promise((done) => setTimeout(done, 2000));
+			}
+		}
+		console.log(`${dockerImage}: ${answer}`);
+		const major = dockerImage.split(":")[1];
+		assert.match(answer ?? "", new RegExp(`(^|v=)${major}\\.`), `${dockerImage} runs`);
+		const folder = docker("inspect", "-f", '{{range .Mounts}}{{.Type}} {{.Destination}}{{"\\n"}}{{end}}', docker("ps", "-q", "--filter", `label=com.docker.swarm.service.name=${appName}`).trim()).trim();
+		assert.equal(folder.split("\n").length, 1, `${dockerImage} keeps its data in its own volume: ${folder}`);
+	}
 	assert.deepEqual(errors, []);
-	console.log("SQL Server and Valkey are reached with the addresses of the Connection tab.");
+	console.log("SQL Server and Valkey are reached with the addresses of the Connection tab, and every chosen version runs.");
 } catch (e) {
 	await shot("failure");
 	console.log(errors.join("\n"));

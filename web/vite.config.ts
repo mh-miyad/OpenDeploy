@@ -483,6 +483,42 @@ import { Input } from "~/components/ui/input";
 `,
 		],
 	],
+	"src/components/dashboard/project/add-database.tsx": [
+		[
+			'import { BillingLink } from "~/components/shared/alert-block";\n',
+			`import { DatabaseVersion } from "~/components/dashboard/project/database-version";
+import { BillingLink } from "~/components/shared/alert-block";
+`,
+		],
+		[
+			'											onValueChange={field.onChange}\n											defaultValue={field.value}\n											className="grid grid-cols-2 gap-2 sm:grid-cols-3"\n',
+			`											onValueChange={(type) => {
+												field.onChange(type);
+												form.setValue("dockerImage", "");
+											}}
+											defaultValue={field.value}
+											className="grid grid-cols-2 gap-2 sm:grid-cols-3"
+`,
+		],
+		[
+			'							<FormField\n								control={form.control}\n								name="appName"\n',
+			`							<FormField
+								control={form.control}
+								name="dockerImage"
+								render={({ field }) => (
+									<DatabaseVersion
+										type={type}
+										image={field.value}
+										onChange={field.onChange}
+									/>
+								)}
+							/>
+							<FormField
+								control={form.control}
+								name="appName"
+`,
+		],
+	],
 	"src/components/dashboard/project/compose-panel.tsx": [
 		[
 			'import { ServiceMonitoring } from "./service-monitoring";\n',
