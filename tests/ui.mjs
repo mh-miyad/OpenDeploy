@@ -98,6 +98,7 @@ try {
 		await page.locator('form button[type="submit"]').click();
 	}
 	await arrives("/home");
+	if (isNew) await page.getByText("Welcome to OpenDeploy, Test").waitFor();
 
 	for (const path of [
 		"/home",

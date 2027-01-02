@@ -20,8 +20,89 @@ old=dokploy-rs
 listen=${OPENDEPLOY_HOST:-}
 [[ -z $listen || $listen =~ ^[0-9.]+$ ]] || { echo "OPENDEPLOY_HOST must be an IPv4 address." >&2; exit 1; }
 
-say() { printf '\n==> %s\n' "$*"; }
-fail() { printf '\nError: %s\n' "$*" >&2; exit 1; }
+# Colors and live steps are for a person who watches. Anywhere else the whole output goes by as it is.
+live='' bold='' dim='' green='' red='' blue='' plain=''
+if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && [ -z "${NO_COLOR:-}" ]; then
+  live=yes bold=$'\e[1m' dim=$'\e[2m' green=$'\e[1;32m' red=$'\e[1;31m' blue=$'\e[1;38;5;75m' plain=$'\e[0m'
+fi
+rainbow=(205 177 141 111 75 80 115 185 221 215)
+good='✓' bad='✗' frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+logo=('╔═╗┌─┐┌─┐┌┐┌╔╦╗┌─┐┌─┐┬  ┌─┐┬ ┬' '║ ║├─┘├┤ │││ ║║├┤ ├─┘│  │ │└┬┘' '╚═╝┴  └─┘┘└┘═╩╝└─┘┴  ┴─┘└─┘ ┴ ')
+# Without UTF-8 this is three characters, and the signs above would arrive broken.
+if [ "${#good}" != 1 ]; then good='+' bad='x' frames=('|' '/' '-' "\\") logo=(); fi
+log=/var/log/opendeploy-install.log
+work='' doing='' shown='' spinner=''
+exec 3>&1 4>&2
+
+paint() {
+  local i
+  for ((i = 0; i < ${#1}; i++)); do
+    printf '\e[1;38;5;%sm%s' "${rainbow[i * ${#rainbow[@]} / ${#1}]}" "${1:i:1}"
+  done
+  printf '\e[0m\n'
+}
+spin() {
+  local i=0 file total part
+  while [ -e "$work/spinning" ]; do
+    part=
+    if [ -e "$work/progress" ]; then
+      read -r file total <"$work/progress" || true
+      part="$(($(stat -c %s "$file" 2>/dev/null || echo 0) * 100 / total))%"
+    fi
+    printf '\r\e[K  \e[1;38;5;%sm%s\e[0m %s  %s' "${rainbow[i % ${#rainbow[@]}]}" "${frames[i % ${#frames[@]}]}" "$1" "$dim$part$plain" >&3
+    i=$((i + 1))
+    sleep 0.1
+  done 2>/dev/null
+}
+still() {
+  if [ -n "$spinner" ]; then
+    rm -f "$work/spinning" "$work/progress"
+    wait "$spinner" 2>/dev/null || true
+    spinner=''
+    printf '\r\e[K' >&3
+  fi
+}
+# step <while it runs> <when it is done> <command...>
+step() {
+  local began
+  doing=$1
+  if [ -z "$live" ]; then
+    printf '\n==> %s\n' "$1"
+    "${@:3}"
+  else
+    began=$(date +%s%N)
+    printf '\n==> %s\n' "$1" >>"$log"
+    : >"$work/spinning"
+    spin "$1" &
+    spinner=$!
+    "${@:3}" >>"$log" 2>&1
+    still
+    began=$((($(date +%s%N) - began) / 100000000))
+    printf '  %s %-60s %s\n' "$green$good$plain" "$2" "$dim$((began / 10)).$((began % 10)) s$plain"
+  fi
+  doing=''
+}
+# The steps hide their output, so the end of it has to come back when one of them stops.
+explain() {
+  if [ -n "$live" ] && [ -n "$doing" ] && [ -z "$shown" ]; then
+    still
+    printf '  %s %s\n\n' "$red$bad$plain" "$doing" >&4
+    awk '/^==> / { n = 0; next } NF { line[n++] = $0 }
+      END { for (i = n > 8 ? n - 8 : 0; i < n; i++) print "    " line[i] }' "$log" >&4
+    printf '\n  Everything it said is in %s\n' "$log" >&4
+    shown=yes
+  fi
+}
+fail() { explain; printf '\n%sError:%s %s\n' "$red" "$plain" "$*" >&4; exit 1; }
+finish() {
+  if [ "$?" != 0 ]; then explain; fi
+  still
+  if [ -n "$live" ]; then printf '\e[?25h' >&3; fi
+  if [ -n "$work" ]; then
+    swapoff "$work/swap" 2>/dev/null || true
+    rm -rf "$work" "$program.new"
+  fi
+}
 secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
 [ "$(id -u)" = 0 ] || fail "Run this as root, for example with sudo."
@@ -32,6 +113,14 @@ if [ ! -d /run/systemd/system ]; then
   printf '[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf
 Then run  wsl --shutdown  in PowerShell, open this window again and repeat the install."
   fail "This needs Linux with systemd. On other systems use compose.yaml of $repository."
+fi
+if [ -n "$live" ]; then
+  began=$(date +%s)
+  trap finish EXIT
+  (umask 077; date >"$log")
+  printf '\e[?25l\n'
+  for line in "${logo[@]}"; do printf '  '; paint "$line"; done
+  printf '\n  %sWelcome to OpenDeploy%s\n  %sYour own cloud, on your own server.%s\n\n' "$bold" "$plain" "$dim" "$plain"
 fi
 neighbor=
 if command -v docker >/dev/null && docker service inspect dokploy >/dev/null 2>&1; then neighbor=yes; fi
@@ -52,12 +141,12 @@ else
     # Dokploy needs its port again later, even if it is turned off right now.
     if [ -n "$neighbor" ]; then port=3001; fi
     while taken "$port"; do port=$((port + 1)); done
-    [ "$port" = 3000 ] || printf 'Port 3000 is in use, so OpenDeploy takes port %s.\n' "$port"
+    [ "$port" = 3000 ] || printf '  Port 3000 is in use, so OpenDeploy takes port %s.\n\n' "$port"
   fi
 fi
 
 work=$(mktemp -d /var/tmp/opendeploy-install-XXXXXX)
-trap 'swapoff "$work/swap" 2>/dev/null || true; rm -rf "$work" "$program.new"' EXIT
+trap finish EXIT
 
 packages() {
   if command -v apt-get >/dev/null; then
@@ -66,7 +155,7 @@ packages() {
   elif command -v dnf >/dev/null; then dnf install -y -q "$@"
   else fail "Install these packages first: $*"; fi
 }
-command -v curl >/dev/null || packages curl ca-certificates
+command -v curl >/dev/null || step "Installing curl" "curl is installed" packages curl ca-certificates
 
 # The newest release that is not a preview, as "version". GitHub gives its list only 60 times an hour to
 # one address, which many homes may share, so the link to the newest release is the second way.
@@ -81,12 +170,18 @@ newest() {
 }
 
 download() {
-  local file from
+  local file from size
   file=opendeploy-$(uname -m)-linux
   from=https://github.com/$repository/releases/download/v$1
-  say "Downloading version $1"
-  if curl -fsSLI -o /dev/null "$from/$file.gz" 2>/dev/null; then
-    curl -fL --progress-bar "$from/$file.gz" | gzip -d >"$work/$file"
+  if size=$(curl -fsSLI "$from/$file.gz" 2>/dev/null); then
+    size=$(printf '%s' "$size" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ll]ength: *//p' | tail -n 1)
+    if [ "${size:-0}" -gt 0 ]; then
+      echo "$work/$file.gz $size" >"$work/progress.part"
+      mv "$work/progress.part" "$work/progress"
+    fi
+    curl -fL --progress-bar "$from/$file.gz" -o "$work/$file.gz"
+    rm -f "$work/progress"
+    gzip -d "$work/$file.gz"
   else
     curl -fL --progress-bar "$from/$file" -o "$work/$file"
   fi
@@ -103,7 +198,6 @@ lend_swap() {
   local free
   free=$(df --output=avail -m "$work" | tail -n 1)
   if [ "$free" -ge $(($1 + 4000)) ]; then
-    say "Adding $1 MB of swap until the program is built, because this machine has little memory"
     (umask 077; dd if=/dev/zero of="$work/swap" bs=1M count="$1" status=none)
     if mkswap "$work/swap" >/dev/null && swapon "$work/swap"; then return; fi
   fi
@@ -112,9 +206,7 @@ lend_swap() {
 
 build() {
   local jobs bun
-  if [ "$(memory)" -lt 3500 ]; then lend_swap $((4096 - $(memory))); fi
   jobs=$(($(memory) / 2000)); [ "$jobs" -le "$(nproc)" ] || jobs=$(nproc); [ "$jobs" -ge 1 ] || jobs=1
-  say "Building from source. This takes a while."
   if command -v apt-get >/dev/null; then packages git gcc libc6-dev ca-certificates unzip
   else packages git gcc glibc-devel unzip; fi
   git clone -q --filter=blob:none --no-checkout "https://github.com/$repository.git" "$work/source"
@@ -142,17 +234,19 @@ build() {
 if [ -n "${OPENDEPLOY_BINARY:-}" ]; then
   install -m 755 "$OPENDEPLOY_BINARY" "$program.new"
 elif [ -z "$ref" ] && version=$(newest) && [ -n "$version" ]; then
-  download "$version"
+  step "Downloading OpenDeploy $version" "OpenDeploy $version is downloaded" download "$version"
 else
-  build
+  if [ "$(memory)" -lt 3500 ]; then
+    swap=$((4096 - $(memory)))
+    step "Lending this machine $swap MB of swap for the build" "$swap MB of swap are lent for the build" lend_swap "$swap"
+  fi
+  step "Building from source, which takes a while" "OpenDeploy is built" build
 fi
 version=$("$program.new" version) || fail "The program does not run on this server."
 
-say "Preparing Docker"
-"$program.new" prepare
+step "Preparing Docker" "Docker is ready" "$program.new" prepare
 
-if [ ! -f "$settings" ] && [ -f "/etc/$old.env" ]; then
-  say "Taking over the install named $old"
+take_over() {
   systemctl disable -q --now "$old"
   if docker container inspect "$old-postgres" >/dev/null 2>&1; then docker rename "$old-postgres" opendeploy-postgres; fi
   if [ -d "/var/lib/$old" ]; then mv "/var/lib/$old" /var/lib/opendeploy; fi
@@ -160,13 +254,24 @@ if [ ! -f "$settings" ] && [ -f "/etc/$old.env" ]; then
   mv "$settings.part" "$settings"
   mv -f "/usr/local/bin/$old" "$program"
   rm -f "/etc/$old.env" "/etc/systemd/system/$old.service"
+}
+if [ ! -f "$settings" ] && [ -f "/etc/$old.env" ]; then
+  step "Taking over the install named $old" "The install named $old is taken over" take_over
 fi
-if [ ! -f "$settings" ]; then
+
+# The server that only sets up the files of a new database answers on its socket, not on this address.
+await_database() {
+  for _ in $(seq 240); do
+    if docker exec opendeploy-postgres pg_isready -q -h 127.0.0.1 2>/dev/null; then return; fi
+    sleep 0.25
+  done
+  fail "The database does not start. Look at: docker logs opendeploy-postgres"
+}
+create_database() {
   if [ -z "$listen" ]; then
     # On a computer with a desktop the browser runs on the same machine.
     if [ -n "$wsl" ] || command -v Xorg Xwayland gnome-shell plasmashell >/dev/null; then listen=127.0.0.1; else listen=0.0.0.0; fi
   fi
-  say "Creating the database"
   if docker container inspect opendeploy-postgres >/dev/null 2>&1 && ! docker volume inspect opendeploy-postgres >/dev/null 2>&1; then
     fail "A container named opendeploy-postgres exists already. Remove or rename it and run this again."
   fi
@@ -203,7 +308,9 @@ SETTINGS
     fail "The database could not be started. The message of Docker above says why."
   }
   mv "$settings.part" "$settings"
-fi
+  await_database
+}
+if [ ! -f "$settings" ]; then step "Creating the database" "The database is ready" create_database; fi
 if [ -n "$listen" ]; then
   sed -i "s/^HOST=.*/HOST=$listen/" "$settings"
   if [[ $listen != 127.* && -z ${OPENDEPLOY_LEAVE_MACHINE:-} ]]; then
@@ -213,21 +320,18 @@ if [ -n "$listen" ]; then
     fi
   fi
 fi
-# The server that only sets up the files of a new database answers on its socket, not on this address.
-ready=
-for _ in $(seq 60); do
-  if docker exec opendeploy-postgres pg_isready -q -h 127.0.0.1 2>/dev/null; then ready=yes; break; fi
-  sleep 1
-done
-[ -n "$ready" ] || fail "The database does not start. Look at: docker logs opendeploy-postgres"
-
-if [ -x "$program" ] && ! cmp -s "$program.new" "$program"; then
-  before=/var/lib/opendeploy/before-update
-  say "Keeping the program and the database from before in $before"
+before=/var/lib/opendeploy/before-update
+keep_before() {
+  await_database
   (umask 077; mkdir -p "$before"
    docker exec opendeploy-postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' >"$before/database.dump.part")
   mv "$before/database.dump.part" "$before/database.dump"
   cp "$program" "$before/opendeploy"
+}
+updated=
+if [ -x "$program" ] && ! cmp -s "$program.new" "$program"; then
+  updated=yes
+  step "Keeping the version from before" "The version from before is in $before" keep_before
 fi
 mv -f "$program.new" "$program"
 
@@ -248,42 +352,57 @@ LimitNOFILE=1048576
 [Install]
 WantedBy=multi-user.target
 UNIT
-systemctl daemon-reload
-systemctl enable -q opendeploy
-systemctl restart opendeploy
+start() {
+  await_database
+  systemctl daemon-reload
+  systemctl enable -q opendeploy
+  systemctl restart opendeploy
+  for _ in $(seq 300); do
+    if curl -fsS -o /dev/null --noproxy '*' "http://127.0.0.1:$port/login" 2>/dev/null; then return; fi
+    sleep 0.2
+  done
+  fail "OpenDeploy does not answer. Look at: journalctl -u opendeploy"
+}
+step "Starting OpenDeploy" "OpenDeploy is running" start
 
-for _ in $(seq 60); do
-  if curl -fsS -o /dev/null --noproxy '*' "http://127.0.0.1:$port/login" 2>/dev/null; then
-    say "OpenDeploy $version is running"
-    if [ -n "$neighbor" ] && [ "$(docker service inspect dokploy --format '{{.Spec.Mode.Replicated.Replicas}}')" != 0 ]; then
-      printf 'Dokploy runs on this server too and stays as it is. OpenDeploy can take over its projects,\ndatabases and domains whenever you want: sign in and press "Move everything here".\n\n'
-    fi
-    page=/login
-    # Once there is an owner, this page sends the browser to the login.
-    if [ "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' "http://127.0.0.1:$port/setup")" = 200 ]; then
-      page=/setup
-      printf 'Create your account in the browser now. Whoever does it first owns this server,\nso the page closes after an hour:\n'
-    else
-      printf 'Open it in the browser:\n'
-    fi
-    address=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
-    if grep -q '^HOST=127\.' "$settings"; then
-      printf '\n  http://localhost:%s%s\n' "$port" "$page"
-      if [ -z "$wsl" ]; then
-        printf '\nIt only opens on this machine. On a server, run this on your computer first and leave it open:\n\n  ssh -L %s:127.0.0.1:%s root@%s\n\nOr let everybody reach the login: run the installer again with OPENDEPLOY_HOST=0.0.0.0 in front of bash.\n' "$port" "$port" "${address:-ADDRESS}"
-      fi
-      exit 0
-    fi
-    case $address in
-      ''|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.*)
-        outside=$(curl -4fsS --max-time 10 https://api.ipify.org 2>/dev/null || true)
-        if [[ $outside =~ ^[0-9.]+$ ]]; then
-          printf '\n  http://%s:%s%s\n\nOr from the network of this machine:\n' "$outside" "$port" "$page"
-        fi ;;
-    esac
-    printf '\n  http://%s:%s%s\n\nIf it does not open, allow TCP port %s in the firewall of your provider.\n' "${address:-ADDRESS}" "$port" "$page" "$port"
-    exit 0
+if [ -n "$live" ]; then
+  used=$(systemctl show opendeploy -p MemoryCurrent --value 2>/dev/null || true)
+  if [[ $used =~ ^[0-9]{7,12}$ ]]; then used=", using $((used / 1048576)) MB of memory"; else used=''; fi
+  printf '\n  %sOpenDeploy %s is ready%s\n  %s%s in %s seconds%s%s\n' "$bold" "$version" "$plain" \
+    "$dim" "$([ -n "$updated" ] && echo Updated || echo Installed)" "$(($(date +%s) - began))" "$used" "$plain"
+else
+  printf '\n==> OpenDeploy %s is running\n' "$version"
+fi
+show() { printf '    %s%s%s\n' "$blue" "$1" "$plain"; }
+if [ -n "$neighbor" ] && [ "$(docker service inspect dokploy --format '{{.Spec.Mode.Replicated.Replicas}}')" != 0 ]; then
+  printf '\n  Dokploy runs on this server too and stays as it is. OpenDeploy can take over its projects,\n  databases and domains whenever you want: sign in and press "Move everything here".\n'
+fi
+page=/login
+# Once there is an owner, this page sends the browser to the login.
+if [ "$(curl -s -o /dev/null -w '%{http_code}' --noproxy '*' "http://127.0.0.1:$port/setup")" = 200 ]; then
+  page=/setup
+  printf '\n  Create your account in the browser now. Whoever does it first owns this server,\n  so the page closes after an hour:\n\n'
+else
+  printf '\n  Open it in the browser:\n\n'
+fi
+address=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+if grep -q '^HOST=127\.' "$settings"; then
+  show "http://localhost:$port$page"
+  if [ -z "$wsl" ]; then
+    printf '\n  It only opens on this machine. On a server, run this on your computer first and leave it open:\n\n'
+    show "ssh -L $port:127.0.0.1:$port root@${address:-ADDRESS}"
+    printf '\n  Or let everybody reach the login: run the installer again with OPENDEPLOY_HOST=0.0.0.0 in front of bash.\n'
   fi
-  sleep 1
-done
-fail "OpenDeploy does not answer. Look at: journalctl -u opendeploy"
+  echo
+  exit 0
+fi
+case $address in
+  ''|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.*)
+    outside=$(curl -4fsS --max-time 10 https://api.ipify.org 2>/dev/null || true)
+    if [[ $outside =~ ^[0-9.]+$ ]]; then
+      show "http://$outside:$port$page"
+      printf '\n  Or from the network of this machine:\n\n'
+    fi ;;
+esac
+show "http://${address:-ADDRESS}:$port$page"
+printf '\n  %sIf it does not open, allow TCP port %s in the firewall of your provider.%s\n\n' "$dim" "$port" "$plain"
