@@ -1,0 +1,50 @@
+name: Compare
+on:
+  push:
+    branches: ["check/compare"]
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [opendeploy, dokploy, coolify]
+    env:
+      P: ${{ matrix.product }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Tools for recording
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xterm ffmpeg fonts-dejavu-core fonts-inter x11-xserver-utils >/dev/null
+          cd compare && npm init -y >/dev/null && npm install --no-save playwright@1.56.1 >/dev/null && npx playwright install --with-deps chromium >/dev/null
+      - name: Record
+        run: |
+          mkdir -p compare/out /tmp/stage && chmod 777 /tmp/stage
+          sudo ss -ltnp | awk '{print $4,$6}' | head -20
+          Xvfb :9 -screen 0 1920x1080x24 -ac >/dev/null 2>&1 &
+          sleep 2; export DISPLAY=:9; xsetroot -solid '#0b0d12'
+          cd compare
+          ffmpeg -loglevel error -f x11grab -framerate 30 -video_size 1920x1080 -i :9 -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p "out/$P.mkv" </dev/null &
+          film=$!; date +%s.%N > /tmp/stage/film
+          sudo env DISPLAY=:9 xterm -fa 'DejaVu Sans Mono' -fs 11 -bg '#0b0d12' -fg '#e6e9ef' -geometry 105x59+0+0 -b 14 -bw 0 +sb -e bash "$PWD/scene.sh" "$P" &
+          timeout 1000 node browser.mjs "$P" || echo "browser exit $?"
+          sleep 4; kill -INT $film; wait $film || true
+          ffmpeg -loglevel error -i "out/$P.mkv" -c copy "out/$P.mp4" && rm "out/$P.mkv"
+          sudo cat /tmp/stage/prepare.log || true
+          cp /tmp/stage/{times,film,free-before,free-after,bench.json} out/ 2>/dev/null || true
+          for f in times film free-before free-after bench.json; do [ -f "out/$f" ] && mv "out/$f" "out/$P-$f"; done
+          nproc > "out/$P-machine.txt"; lscpu | grep 'Model name' >> "out/$P-machine.txt"; free -m >> "out/$P-machine.txt"
+          sudo docker ps --format '{{.Names}} {{.Image}}' | tee "out/$P-containers.txt"
+          cat out/"$P"-times out/"$P"-bench.json out/"$P"-pages.json || true
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ${{ matrix.product }}
+          path: compare/out/
+          retention-days: 7
