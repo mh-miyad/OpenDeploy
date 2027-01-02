@@ -17,12 +17,14 @@ const page = await context.newPage();
 page.setDefaultTimeout(60000);
 const shot = (name) => page.screenshot({ path: `out/${product}-${name}.png` });
 const write = async () => {
+	const names = ["Alex", "Morgan"];
 	for (const input of await page.locator("form input:visible").all()) {
 		const type = (await input.getAttribute("type")) ?? "text";
+		const about = await input.evaluate((i) => [i.type, i.name, i.id, i.placeholder, i.autocomplete, ...[...i.labels ?? []].map((l) => l.textContent)].join(" "));
 		if (["checkbox", "hidden", "submit"].includes(type)) continue;
 		await input.click();
 		await input.fill("");
-		await input.pressSequentially(type === "password" ? password : type === "email" ? mail : "Alex", { delay: 25 });
+		await input.pressSequentially(type === "password" ? password : /mail/i.test(about) ? mail : names.shift() ?? "Alex", { delay: 25 });
 	}
 	await page.locator('form button[type="submit"]:visible').first().click();
 };
@@ -42,6 +44,7 @@ try {
 		await page.waitForTimeout(5000);
 	}
 	await shot("3-first-page");
+	if (await page.locator('form input[type="password"]:visible').count()) throw new Error("No account was made");
 	writeFileSync(`${S}login`, `${mail} ${password}`);
 	writeFileSync(`${S}signed-in`, "");
 	await until("loaded");

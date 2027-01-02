@@ -63,7 +63,7 @@ last = 0
 for second in range(1, SECONDS + 1):
     time.sleep(max(0, stop - SECONDS + second - time.time()))
     now = sum(done)
-    print(f"  {second:>2} s  {now - last:>5} requests/s  {'█' * ((now - last) // 20)}", flush=True)
+    print(f"  {second:>2} s  {now - last:>5} requests/s  \033[46m{' ' * ((now - last) // 20)}\033[0m", flush=True)
     last = now
 [t.join() for t in threads]
 result["requests per second"] = round(sum(done) / SECONDS)

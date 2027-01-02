@@ -18,6 +18,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      # GitHub hands out different processors. Only films from the same one can be compared.
+      - name: The same processor for all
+        run: lscpu | grep 'Model name' && lscpu | grep -q 'EPYC 7763'
       - name: Tools for recording
         run: |
           sudo apt-get update -qq
