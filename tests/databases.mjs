@@ -229,6 +229,7 @@ try {
 	await settled("redis", redisId);
 	assert.throws(ping, "a new database is private");
 	await page.goto(`/project/${project.projectId}?environmentId=${environmentId}&service=${redisId}`);
+	await page.getByRole("tab", { name: "Connection" }).click();
 	const access = page.getByRole("switch", { name: "Public access" });
 	assert.equal(await access.isChecked(), false);
 	await shot("public-off");
