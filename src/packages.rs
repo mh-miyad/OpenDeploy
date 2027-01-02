@@ -9,8 +9,11 @@ use crate::error::{AppResult, bad};
 use crate::util::is_package;
 use crate::{App, jobs, servers, ui};
 
-const DETECT: &str = "
+// Mode "a" restarts services that use replaced libraries. On our own machine that includes OpenDeploy,
+// whose end would also end the package manager halfway.
+pub const DETECT: &str = "
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+if systemctl is-active -q opendeploy 2>/dev/null; then NEEDRESTART_MODE=l; fi
 if command -v apt-get >/dev/null; then PM=apt
 elif command -v dnf >/dev/null; then PM=dnf
 elif command -v yum >/dev/null; then PM=yum
@@ -78,7 +81,7 @@ fn script(action: &str, names: &[&str]) -> Option<String> {
             "apk update".into(),
         ),
         "upgrade" => (
-            "apt-get update && $APT upgrade".into(),
+            "apt-get update && $APT --with-new-pkgs upgrade".into(),
             "$PM -y upgrade".into(),
             "apk upgrade --update-cache".into(),
         ),

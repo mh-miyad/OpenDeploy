@@ -475,6 +475,31 @@ import { Input } from "~/components/ui/input";
 	return items.filter((item) => item.allowed);`,
 		],
 	],
+	"src/components/dashboard/infrastructure/sections.ts": [
+		['	"monitoring",\n	"docker",\n', '	"monitoring",\n	"care",\n	"docker",\n'],
+		[
+			'	docker: "/infrastructure/$serverId/docker",\n',
+			'	care: "/infrastructure/$serverId/care",\n	docker: "/infrastructure/$serverId/docker",\n',
+		],
+		['	docker: "Docker",\n', '	care: "Care",\n	docker: "Docker",\n'],
+		[
+			"		docker: canReadDocker,\n",
+			'		care: role === "owner" || role === "admin",\n		docker: canReadDocker,\n',
+		],
+	],
+	// The guide draws outside of the window, where a click would otherwise close it.
+	"src/components/dashboard/infrastructure/infrastructure.tsx": [
+		[
+			"					if (closeTopStackedPanel()) e.preventDefault();\n",
+			`					if (
+						document.body.classList.contains("driver-active") ||
+						closeTopStackedPanel()
+					) {
+						e.preventDefault();
+					}
+`,
+		],
+	],
 	"src/components/dashboard/settings/web-domain.tsx": [
 		['placeholder={"dokploy.com"}', 'placeholder={"panel.example.com"}'],
 		['placeholder={"Dp4kz@example.com"}', 'placeholder={"you@example.com"}'],
