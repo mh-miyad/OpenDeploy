@@ -182,7 +182,7 @@ export const AgentDialog = ({
 							value={form.instructions}
 							onChange={(e) => change({ instructions: e.target.value })}
 							placeholder={
-								"We sell handmade shoes in Dhaka.\nOpen every day except Friday, 9:00 to 20:00.\nDelivery inside Dhaka costs 60 taka and takes one day."
+								"We sell handmade shoes.\nOpen every day except Sunday, 9:00 to 18:00.\nDelivery costs $5 and takes two days."
 							}
 						/>
 					</Field>

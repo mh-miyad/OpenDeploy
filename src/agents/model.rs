@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use serde_json::{Value, json};
 
-use super::hub;
+use super::{hub, ollama};
 use crate::error::AppResult;
 use crate::exec::Target;
 use crate::util::quote;
@@ -31,8 +31,11 @@ pub struct Model {
     /// MB of memory that should be free for it.
     pub memory: u64,
     pub license: Option<String>,
-    /// Only known for models that were looked up.
+    // The rest is only known for models that were looked up.
     pub downloads: Option<u64>,
+    /// A day such as 2026-12-31.
+    pub published: Option<String>,
+    pub page: Option<String>,
 }
 
 pub const CATALOG: &[Model] = &[
@@ -49,6 +52,8 @@ pub const CATALOG: &[Model] = &[
         memory: 4200,
         license: None,
         downloads: None,
+        published: None,
+        page: None,
     },
     Model {
         id: Cow::Borrowed("bonsai-2-2b"),
@@ -65,6 +70,8 @@ pub const CATALOG: &[Model] = &[
         memory: 1200,
         license: None,
         downloads: None,
+        published: None,
+        page: None,
     },
     Model {
         id: Cow::Borrowed("qwen-3.5-0.8b"),
@@ -81,12 +88,15 @@ pub const CATALOG: &[Model] = &[
         memory: 1200,
         license: None,
         downloads: None,
+        published: None,
+        page: None,
     },
 ];
 
 pub async fn find(id: &str) -> AppResult<Model> {
     match CATALOG.iter().find(|m| m.id == id) {
         Some(model) => Ok(model.clone()),
+        None if id.starts_with(ollama::PREFIX) => ollama::find(id).await,
         None => hub::find(id).await,
     }
 }
@@ -104,7 +114,8 @@ impl Model {
     pub fn json(&self) -> Value {
         json!({
             "id": self.id, "name": self.name, "about": self.about, "bytes": self.bytes,
-            "license": self.license, "downloads": self.downloads, "page": self.page(),
+            "license": self.license, "downloads": self.downloads,
+            "published": self.published, "page": self.page,
         })
     }
 
@@ -156,39 +167,160 @@ fi
 
 const VOICES: &str =
     "https://huggingface.co/rhasspy/piper-voices/resolve/8d2c956a41f53fda9e69322732b123196795ab29";
-pub const BANGLA: &str = "bn_BD-google-medium";
-pub const ENGLISH: &str = "en_US-ljspeech-medium";
 
-fn voice_image() -> String {
-    let files = [
-        (
-            "bn/bn_BD/google/medium/bn_BD-google-medium.onnx",
-            "825dd8c2315957e0287a14b9744eca1852a688bc369ae33cf8d005b28d9e4ab1",
-        ),
-        (
-            "bn/bn_BD/google/medium/bn_BD-google-medium.onnx.json",
-            "d33f871f293f8351498884ee61b23eba39daf92e760e997d7532d819258788fb",
-        ),
-        (
-            "en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx",
+pub struct Voice {
+    pub language: &'static str,
+    pub name: &'static str,
+    file: &'static str,
+    /// The checksums of the voice and of its settings.
+    sums: [&'static str; 2],
+}
+
+/// Only voices that companies may use too. Piper has more languages, but for study alone.
+pub const SPOKEN: [Voice; 11] = [
+    Voice {
+        language: "en",
+        name: "English",
+        file: "en/en_US/ljspeech/medium/en_US-ljspeech-medium",
+        sums: [
             "6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22",
-        ),
-        (
-            "en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx.json",
             "141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860",
-        ),
-    ];
+        ],
+    },
+    Voice {
+        language: "bn",
+        name: "Bengali",
+        file: "bn/bn_BD/google/medium/bn_BD-google-medium",
+        sums: [
+            "825dd8c2315957e0287a14b9744eca1852a688bc369ae33cf8d005b28d9e4ab1",
+            "d33f871f293f8351498884ee61b23eba39daf92e760e997d7532d819258788fb",
+        ],
+    },
+    Voice {
+        language: "nl",
+        name: "Dutch",
+        file: "nl/nl_NL/mls/medium/nl_NL-mls-medium",
+        sums: [
+            "88312e0fbf505b87caf2373d94c1384892e86b1bf2ee482cf65dc8ba179cc7d3",
+            "6ddb215d38f1392ab935ad45441b82ada1eeae0452a2d6849ed71ea4f2e0aa63",
+        ],
+    },
+    Voice {
+        language: "fr",
+        name: "French",
+        file: "fr/fr_FR/siwis/medium/fr_FR-siwis-medium",
+        sums: [
+            "b1d946fd68d0347155fa59bce0a018924abbef3c1561181db45ca463d83963ef",
+            "3b3efdbcdcae930c40d8255527170ec5c87bf05e510b67f53d75fd028df40f43",
+        ],
+    },
+    Voice {
+        language: "de",
+        name: "German",
+        file: "de/de_DE/thorsten/medium/de_DE-thorsten-medium",
+        sums: [
+            "fd270eb3d1ebf91d763f8a0f949b1b1bebdfefaea18c3aaf8577dd34536e064f",
+            "e5bb7410dcbbcc0be6f4544f6bc66612b315ab5cb3099ec44bb46d860bc7cca9",
+        ],
+    },
+    Voice {
+        language: "it",
+        name: "Italian",
+        file: "it/it_IT/paola/medium/it_IT-paola-medium",
+        sums: [
+            "f9b8658aa8c01f8280aa88488f6e7643a639b6225a81514c40440a01f6364a20",
+            "10e46e8534dd2d4051f1534ba6542f189f854454acea44a6d45ff464a83260fa",
+        ],
+    },
+    Voice {
+        language: "pl",
+        name: "Polish",
+        file: "pl/pl_PL/gosia/medium/pl_PL-gosia-medium",
+        sums: [
+            "d322ded1f1daffeab41bbacd43d6f62ac83a4a5d4d63a297aa39f345f506b358",
+            "f0cc2f4f53d60274a79bf6ec9d8d17c02e188ae3c7cc170f6d308a97526c351b",
+        ],
+    },
+    Voice {
+        language: "pt",
+        name: "Portuguese",
+        file: "pt/pt_BR/faber/medium/pt_BR-faber-medium",
+        sums: [
+            "75e913eb463db0b6ac7ddf68d3e4c9ac19ace36dc3b710a81039b448352b8ffc",
+            "6b6801319e5a70aa4d75c63343515f55d1cd671ecd1ac511586bc16216812261",
+        ],
+    },
+    Voice {
+        language: "ru",
+        name: "Russian",
+        file: "ru/ru_RU/denis/medium/ru_RU-denis-medium",
+        sums: [
+            "879bc365cb14d1380e3f5ed6044162ccf54c99f6161871569b7f830aec3ce841",
+            "5891b94580ae739a8cdc5d17591db6800333f85164d13599aca893883d99b9eb",
+        ],
+    },
+    Voice {
+        language: "es",
+        name: "Spanish",
+        file: "es/es_ES/davefx/medium/es_ES-davefx-medium",
+        sums: [
+            "d2c9224e122321aac3c33343957fff4d0f465226cb74c66b0f520ca3f8c0dd07",
+            "7d82d069eccca0f87963bd23c33166fe1ef6d24a6b231543931bfe692397f256",
+        ],
+    },
+    Voice {
+        language: "vi",
+        name: "Vietnamese",
+        file: "vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium",
+        sums: [
+            "0567643f67b8329a46b3f0b549befc58e1e7e21ef558677768068d23a41d8471",
+            "19240ab1eb13e5eb9c7dd00f9d1de5db08ff88d591c5008cbd24f1a25f51e13a",
+        ],
+    },
+];
+
+impl Voice {
+    pub fn of(language: &str) -> Option<&'static Self> {
+        SPOKEN.iter().find(|voice| voice.language == language)
+    }
+
+    pub fn id(&self) -> &'static str {
+        self.file.rsplit('/').next().unwrap_or(self.file)
+    }
+
+    /// The one that reads `text`: languages with their own letters leave the rest to the English one.
+    pub fn reading(&'static self, text: &str) -> &'static Self {
+        let letters = match self.language {
+            "bn" => '\u{0980}'..='\u{09ff}',
+            "ru" => '\u{0400}'..='\u{04ff}',
+            _ => return self,
+        };
+        match text.chars().any(|c| letters.contains(&c)) {
+            true => self,
+            false => &SPOKEN[0],
+        }
+    }
+}
+
+fn voice_image(voice: &'static Voice) -> String {
     let mut image = String::from(
         "FROM python:3.13-slim\nRUN pip install --no-cache-dir \"piper-tts[http]==1.9.3\" && mkdir /voices\n",
     );
+    let mut voices = vec![&SPOKEN[0]];
+    if voice.language != "en" {
+        voices.push(voice);
+    }
     // ADD gives a folder that it has to create the mode of the files, and then nobody can enter it.
-    for (path, sha) in files {
-        image += &format!("ADD --checksum=sha256:{sha} --chmod=644 {VOICES}/{path} /voices/\n");
+    for Voice { file, sums, .. } in voices {
+        for (sum, end) in sums.iter().zip([".onnx", ".onnx.json"]) {
+            image +=
+                &format!("ADD --checksum=sha256:{sum} --chmod=644 {VOICES}/{file}{end} /voices/\n");
+        }
     }
     image
 }
 
-pub fn compose_file(model: &Model, voice: bool) -> String {
+pub fn compose_file(model: &Model, voice: Option<&'static Voice>) -> String {
     let image = match model.engine {
         Engine::Openset => {
             "ghcr.io/opensetlabs/openset-llm:v0.3.8@sha256:be10f3ec9ab3783ba4d2bf09a503dfa3b0cff8dc89e085e91ee465b1082f60c3"
@@ -220,11 +352,11 @@ pub fn compose_file(model: &Model, voice: bool) -> String {
         },
         "volumes": {"models": {}},
     });
-    if voice {
+    if let Some(voice) = voice {
         file["services"]["voice"] = json!({
-            "build": {"dockerfile_inline": voice_image()},
+            "build": {"dockerfile_inline": voice_image(voice)},
             "command": ["python3", "-m", "piper.http_server", "--host", "0.0.0.0", "--port", "5000",
-                "-m", ENGLISH, "--data-dir", "/voices"],
+                "-m", SPOKEN[0].id(), "--data-dir", "/voices"],
             "restart": "unless-stopped",
             "mem_limit": "768m",
             "cap_drop": ["ALL"],
@@ -241,7 +373,13 @@ fn container(app: &str, service: &str) -> String {
     )
 }
 
-pub async fn state(target: &Target, app: &str, bytes: i64, voice: bool) -> AppResult<Value> {
+pub async fn state(
+    target: &Target,
+    app: &str,
+    bytes: i64,
+    voice: bool,
+    deploying: bool,
+) -> AppResult<Value> {
     let script = format!(
         "{}[ -n \"$llm\" ] || {{ echo state=stopped; exit 0; }}
 if docker exec \"$llm\" curl -fsS -m 3 http://127.0.0.1:8080/health >/dev/null 2>&1; then echo state=ready
@@ -258,8 +396,13 @@ else echo state=loading; echo \"bytes=$(docker exec \"$llm\" stat -c %s {PARTIAL
     );
     let text = target.root(&script).await?.ok()?;
     let value = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).unwrap_or("");
+    // The first deployment gets the program before there is a container.
+    let state = match value("state=") {
+        "stopped" if deploying => "loading",
+        state => state,
+    };
     Ok(json!({
-        "state": value("state="),
+        "state": state,
         "downloaded": value("bytes=").trim().parse::<u64>().unwrap_or(0),
         "bytes": bytes,
         "voiceFailed": value("voice=").trim().parse::<u32>().unwrap_or(0) >= 3,
@@ -283,7 +426,7 @@ mod tests {
     #[test]
     fn the_service_checks_what_it_downloads() {
         for model in CATALOG {
-            let file: Value = serde_yaml_ng::from_str(&compose_file(model, false)).unwrap();
+            let file: Value = serde_yaml_ng::from_str(&compose_file(model, None)).unwrap();
             let script = file["services"]["llm"]["entrypoint"][2].as_str().unwrap();
             let script = script.replace("$$", "$");
             assert!(
@@ -306,15 +449,29 @@ mod tests {
                 .unwrap();
             assert!(ok.success(), "{}", model.id);
         }
-        let file: Value = serde_yaml_ng::from_str(&compose_file(&CATALOG[0], true)).unwrap();
-        let image = file["services"]["voice"]["build"]["dockerfile_inline"]
-            .as_str()
-            .unwrap();
-        assert_eq!(image.matches("--checksum=sha256:").count(), 4);
-        assert!(image.find("mkdir /voices").unwrap() < image.find("ADD ").unwrap());
-        for voice in [BANGLA, ENGLISH] {
-            assert!(image.contains(&format!("{voice}.onnx ")));
+    }
+
+    #[test]
+    fn a_voice_comes_with_the_english_one() {
+        for voice in &SPOKEN {
+            let file = compose_file(&CATALOG[0], Some(voice));
+            let file: Value = serde_yaml_ng::from_str(&file).unwrap();
+            let image = file["services"]["voice"]["build"]["dockerfile_inline"]
+                .as_str()
+                .unwrap();
+            let files = if voice.language == "en" { 2 } else { 4 };
+            assert_eq!(image.matches("--checksum=sha256:").count(), files);
+            assert!(image.find("mkdir /voices").unwrap() < image.find("ADD ").unwrap());
+            for voice in [voice, &SPOKEN[0]] {
+                assert!(image.contains(&format!("{}.onnx ", voice.id())));
+                assert!(voice.sums.iter().all(|sum| sum.len() == 64));
+            }
         }
+        let read = |language, text| Voice::of(language).unwrap().reading(text).language;
+        assert_eq!(read("es", "Hola"), "es");
+        assert_eq!(read("bn", "\u{0986}\u{09ae}\u{09bf}"), "bn");
+        assert_eq!((read("bn", "Hello"), read("ru", "Hello")), ("en", "en"));
+        assert!(Voice::of("xx").is_none());
     }
 
     #[test]

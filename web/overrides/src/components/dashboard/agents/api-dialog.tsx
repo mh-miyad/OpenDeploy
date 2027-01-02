@@ -80,6 +80,7 @@ export const ApiDialog = ({
 							</p>
 						)}
 						<p className="text-sm text-muted-foreground">
+							Programs that ask for the name of a model accept any name here.
 							Keep the key on your server. For a website, create a chat
 							instead, which needs no key.
 						</p>

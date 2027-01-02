@@ -473,6 +473,15 @@ import { Input } from "~/components/ui/input";
 			"			<ProjectsStats rows={rows} />\n",
 			"			<DropCard />\n\n			<ProjectsStats rows={rows} />\n",
 		],
+		[
+			"					{greeting && auth && (\n",
+			`					{auth && projects?.length === 0 ? (
+						<span className="truncate">
+							Welcome to OpenDeploy{firstName && \`, \${firstName}\`}
+						</span>
+					) : greeting && auth && (
+`,
+		],
 	],
 	"src/components/dashboard/project/create-service-dialog.tsx": [
 		["	FileDown,\n", "	FileDown,\n	FolderUp,\n"],

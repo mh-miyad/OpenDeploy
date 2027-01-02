@@ -27,11 +27,13 @@ const MAKERS: [name: RegExp, logo: string][] = [
 	[/minimax/, "minimax"],
 	[/\baya|command[ _-]?[ar]\b/, "cohere"],
 	[/bonsai/, "prism"],
+	[/olmo/, "ai2"],
+	[/\bmimo/, "mimo"],
 ];
 
 /** The maker named first counts: "DeepSeek R1 Distill Qwen" is from DeepSeek. */
 const makerOf = (model: string) => {
-	const name = model.toLowerCase().replace(/^.*\//, "");
+	const name = model.toLowerCase().replace(/^(.*\/|ollama:)/, "");
 	return MAKERS.map(([pattern, maker]) => ({ at: name.search(pattern), maker }))
 		.filter(({ at }) => at >= 0)
 		.sort((a, b) => a.at - b.at)[0]?.maker;
@@ -51,7 +53,10 @@ export const ModelLogo = ({
 		)}
 	>
 		<img
-			src={logo(makerOf(model) ?? "huggingface")}
+			src={logo(
+				makerOf(model) ??
+					(model.startsWith("ollama:") ? "ollama" : "huggingface"),
+			)}
 			alt=""
 			className="size-6 object-contain"
 		/>

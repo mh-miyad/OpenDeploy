@@ -215,6 +215,7 @@ pub async fn run(pool: &PgPool) -> Result<()> {
              bytes bigint not null,
              voice boolean not null
            );
+           alter table opendeploy.local_model add column if not exists language text not null default 'bn';
            create table if not exists opendeploy.agent (
              id text primary key,
              organization_id text not null references public.organization(id) on delete cascade,
