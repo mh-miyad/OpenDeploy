@@ -97,13 +97,16 @@ pub fn memory(bytes: u64) -> u64 {
 }
 
 /// The id of the one model that a pasted address or command means.
-pub fn named(text: &str) -> Option<String> {
+pub fn named(text: &str, from_ollama: bool) -> Option<String> {
     let text = text.trim().split(['?', '#']).next()?;
     let text = text.strip_prefix("https://").unwrap_or(text);
     for start in ["ollama.com/library/", "ollama run ", "ollama pull "] {
         if let Some(name) = text.strip_prefix(start) {
             return Some(format!("{}{}", super::ollama::PREFIX, name.trim()));
         }
+    }
+    if from_ollama && text.contains(':') && !text.contains(['/', ' ']) {
+        return Some(format!("{}{text}", super::ollama::PREFIX));
     }
     let text = ["huggingface.co/", "hf.co/"]
         .iter()
@@ -383,8 +386,14 @@ mod tests {
             ("small qwen", None),
             ("a/b c", None),
         ] {
-            assert_eq!(named(text).as_deref(), id, "{text}");
+            assert_eq!(named(text, false).as_deref(), id, "{text}");
+            assert_eq!(named(text, true).as_deref(), id, "{text}");
         }
+        let tagged = |text| named(text, true);
+        assert_eq!(tagged("qwen3:4b").as_deref(), Some("ollama:qwen3:4b"));
+        assert_eq!(tagged("ollama run qwen3:4b"), tagged("qwen3:4b"));
+        assert_eq!(tagged("small: qwen"), None);
+        assert_eq!(named("qwen3:4b", false), None);
     }
 
     #[test]

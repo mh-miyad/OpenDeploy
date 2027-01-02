@@ -56,12 +56,7 @@ pub async fn read(app: &App, actor: &Actor, action: &str, i: &Input) -> AppResul
             let facts = hardware::look(&target).await?;
             let (text, newest) = (i.text("search"), i.text("order") == "newest");
             let from_ollama = i.text("source") == "ollama";
-            let tagged = from_ollama && text.contains(':') && !text.contains('/');
-            let id = match tagged {
-                true => Some(format!("{}{}", ollama::PREFIX, text.trim())),
-                false => hub::named(&text),
-            };
-            let one = match id {
+            let one = match hub::named(&text, from_ollama) {
                 Some(id) => match model::find(&id).await {
                     Err(AppError::NotFound) => None,
                     found => Some(found?),
