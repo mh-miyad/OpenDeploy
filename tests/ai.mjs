@@ -85,19 +85,19 @@ try {
 	await shot("ready");
 
 	await page.getByRole("button", { name: "New chat" }).click();
-	await dialog.getByLabel("Name").fill("Shop helper");
+	await dialog.getByLabel("Name", { exact: true }).fill("Shop helper");
 	await dialog
-		.getByLabel("What it knows")
+		.getByLabel("What it knows", { exact: true })
 		.fill("We sell handmade shoes.\nDelivery costs $5 and takes two days.\nWe are closed on Sunday.");
-	await dialog.getByLabel("Websites").fill("https://shop.example.com");
+	await dialog.getByLabel("Websites", { exact: true }).fill("https://shop.example.com");
 	await dialog.getByRole("switch", { name: "Read answers aloud" }).click();
-	await dialog.getByRole("button", { name: "Save" }).click();
+	await dialog.getByRole("button", { name: "Save", exact: true }).click();
 	await page.getByRole("button", { name: "Try it" }).click();
 
 	const chat = page.locator("#opendeploy-agent");
 	await chat.getByPlaceholder("Write your question").fill("How much does delivery cost?");
 	const asked = Date.now();
-	await chat.getByRole("button", { name: "Send" }).click();
+	await chat.getByRole("button", { name: "Send", exact: true }).click();
 	await chat.getByRole("button", { name: "Listen" }).waitFor({ timeout: 180000 });
 	const answer = await chat.locator(".message:not(.mine)").last().innerText();
 	console.log(`answer after ${((Date.now() - asked) / 1000).toFixed(1)} s: ${answer}`);
