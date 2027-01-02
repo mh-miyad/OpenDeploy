@@ -97,7 +97,7 @@ async fn open(
     Ok(Some(match name {
         "sign-in/email" => {
             let ip = auth::client_ip(peer.ip(), headers);
-            match auth::check_login(app, ip, &text("email"), text("password")).await? {
+            match auth::check_login(app, ip, headers, &text("email"), text("password")).await? {
                 Login::Blocked => refusal(StatusCode::TOO_MANY_REQUESTS, Login::BLOCKED),
                 Login::Wrong => refusal(StatusCode::UNAUTHORIZED, Login::WRONG),
                 Login::Good {

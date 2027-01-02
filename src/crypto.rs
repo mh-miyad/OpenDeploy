@@ -83,6 +83,26 @@ static KEYS: LazyLock<Keys> = LazyLock::new(|| {
     Keys { primary, fallbacks }
 });
 
+fn seal_of(purpose: &str, text: &str) -> Option<Hmac<Sha256>> {
+    if *AUTH_SECRET == LEGACY_SECRET {
+        return None;
+    }
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(AUTH_SECRET.as_bytes())
+        .expect("any key length works");
+    mac.update(format!("opendeploy:{purpose}:{text}").as_bytes());
+    Some(mac)
+}
+
+/// Signs a text that is given away and comes back. There is no signature while the secret is a known one.
+pub fn sign(purpose: &str, text: &str) -> Option<String> {
+    seal_of(purpose, text).map(|mac| hex::encode(mac.finalize().into_bytes()))
+}
+
+pub fn is_signed(purpose: &str, text: &str, signature: &str) -> bool {
+    let given = hex::decode(signature).unwrap_or_default();
+    seal_of(purpose, text).is_some_and(|mac| mac.verify_slice(&given).is_ok())
+}
+
 /// Reads the secrets now, so a bad configuration stops the program at startup.
 pub fn init() {
     LazyLock::force(&KEYS);

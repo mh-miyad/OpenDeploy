@@ -229,6 +229,22 @@ const keepsOthersOut = async (service, container) => {
 	await shows("42-works");
 	await change("user.assignPermissions", { id, accessedServices: [] });
 	await shows("no longer have access");
+
+	// Each try comes from another computer, all at the same moment.
+	const guess = async (from, password) => {
+		const stranger = await request.newContext({ baseURL });
+		const answer = await stranger.post("/api/auth/sign-in/email", {
+			headers: { origin: baseURL, "x-forwarded-for": from },
+			data: { email: account.email, password },
+		});
+		await stranger.dispose();
+		return answer.status();
+	};
+	const guesses = await Promise.all(Array.from({ length: 30 }, (_, i) => guess(`203.0.113.${i + 1}`, "Wrong-1234")));
+	assert.equal(guesses.filter((status) => status === 401).length, 5, "a hundred computers get five tries");
+	assert.equal(await guess("203.0.113.99", password), 429);
+	const back = await other.request.post("/api/auth/sign-in/email", { headers: { origin: baseURL }, data: account });
+	assert.equal(back.status(), 200, "the browser of the member still gets in");
 	await other.close();
 };
 
