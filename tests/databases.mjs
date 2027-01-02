@@ -89,15 +89,17 @@ try {
 	await ask("mutate", "compose.deploy", { composeId });
 	await healthy();
 	await page.getByRole("tab", { name: "Connection" }).click({ timeout: 60000 });
-	await page.getByText("SQL Server: internal connection").waitFor();
-	await page.getByText("Valkey: internal connection").waitFor();
-	await page.getByText("Exposed to the internet").waitFor();
-	await page.getByText("this one is short").waitFor();
-	assert.equal(await page.getByText("Not exposed").count(), 1);
+	const server = page.getByRole("region", { name: "SQL Server (mssql)" });
+	const cache = page.getByRole("region", { name: "Valkey (cache)" });
+	await server.getByText("Exposed to the internet").waitFor();
+	await server.getByText("this one is short").waitFor();
+	await cache.getByText("Not exposed").waitFor();
 	assert.ok(!(await page.getByRole("main").innerText()).includes("Sh0rt"), "the password is hidden");
 	await shot("sql-server");
-	await page.getByRole("button", { name: "Show secrets" }).first().click();
-	await page.getByText(password, { exact: true }).waitFor();
+	await server.getByRole("button", { name: "Show secrets" }).click();
+	await server.getByText(password, { exact: true }).waitFor();
+	await server.scrollIntoViewIfNeeded();
+	await shot("password-shown");
 
 	const read = async () => (await ask("query", "compose.databaseLinks", { composeId })).find((d) => d.label === "SQL Server");
 	const before = await read();
@@ -108,7 +110,7 @@ try {
 	assert.throws(() => sql(inside, "dokploy-network", "select 1"), "other apps cannot reach it yet");
 	sql(before.publicLinks[0].value.replace("203.0.113.7", "127.0.0.1"), "host", "select 1");
 
-	await page.getByRole("button", { name: "Let other apps connect" }).first().click();
+	await server.getByRole("button", { name: "Let other apps connect" }).click();
 	await page.getByText("joins the shared network").first().waitFor();
 	let after;
 	for (let i = 0; i < 60 && !after?.shared; i++) {
@@ -119,11 +121,15 @@ try {
 	await healthy();
 	const kept = sql(after.links[0].value, "dokploy-network", "select n from shop.dbo.t");
 	assert.match(kept, /42/, "the data is still there, and another app reaches it");
-	await page.getByText("Server=mssql-server,1433").first().waitFor();
+	await server.getByText("Server=mssql-server,1433").waitFor();
+	assert.equal(await cache.getByRole("button", { name: "Let other apps connect" }).count(), 1, "the other database stays private");
 	await shot("shared");
 	console.log(docker("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}"));
 
 	await ask("mutate", "compose.delete", { composeId, deleteVolumes: true });
+	while ((await ask("query", "environment.one", { environmentId })).compose.length) {
+		await new Promise((done) => setTimeout(done, 1000));
+	}
 
 	await page.goto(`/project/${project.projectId}?environmentId=${environmentId}`);
 	await page.getByText("Postgres, MySQL, MariaDB, Mongo, Redis or libSQL").click({ timeout: 60000 });
@@ -163,15 +169,21 @@ try {
 		mongo: ["mongosh", "--quiet", "-u", "app", "-p", "a-long-password-1", "--eval", "db.version()"],
 		redis: ["redis-server", "--version"],
 	};
-	const made = (await ask("query", "environment.one", { environmentId }));
+	// A file that the database writes into its folder. Redis writes none until it has something to save.
+	const files = { postgres: "PG_VERSION", mysql: "ibdata1", mariadb: "ibdata1", mongo: "WiredTiger" };
+	const containerOf = (name) => docker("ps", "-q", "--filter", `label=com.docker.swarm.service.name=${name}`).trim();
+	const environmentNow = await ask("query", "environment.one", { environmentId });
+	const made = [];
+	for (const kind of Object.keys(clients)) {
+		for (const row of environmentNow[kind]) made.push(await ask("query", `${kind}.one`, { [`${kind}Id`]: row[`${kind}Id`] }));
+	}
 	for (const [kind, image] of [["postgres", "postgres:19"], ...wanted]) {
-		const { dockerImage, appName, databaseUser } = made[kind].find((d) => d.dockerImage === image);
+		const { dockerImage, appName, databaseUser } = made.find((d) => d.dockerImage === image);
 		const command = clients[kind].map((part) => part ?? databaseUser);
 		let answer;
 		for (let i = 0; i < 90 && !answer; i++) {
 			try {
-				const id = docker("ps", "-q", "--filter", `label=com.docker.swarm.service.name=${appName}`).trim();
-				answer = docker("exec", id, ...command).trim();
+				answer = docker("exec", containerOf(appName), ...command).trim();
 			} catch {
 				await new Promise((done) => setTimeout(done, 2000));
 			}
@@ -179,8 +191,12 @@ try {
 		console.log(`${dockerImage}: ${answer}`);
 		const major = dockerImage.split(":")[1];
 		assert.match(answer ?? "", new RegExp(`(^|v=)${major}\\.`), `${dockerImage} runs`);
-		const folder = docker("inspect", "-f", '{{range .Mounts}}{{.Type}} {{.Destination}}{{"\\n"}}{{end}}', docker("ps", "-q", "--filter", `label=com.docker.swarm.service.name=${appName}`).trim()).trim();
-		assert.equal(folder.split("\n").length, 1, `${dockerImage} keeps its data in its own volume: ${folder}`);
+		const id = containerOf(appName);
+		const mounts = JSON.parse(docker("inspect", "-f", "{{json .Mounts}}", id));
+		const folder = mounts.find((m) => m.Name === `${appName}-data`)?.Destination;
+		assert.ok(folder, `${dockerImage} has its own volume`);
+		const kept = docker("exec", id, "ls", "-A", folder);
+		if (files[kind]) assert.ok(kept.split("\n").includes(files[kind]), `${dockerImage} keeps its data in ${folder}: ${kept}`);
 	}
 	assert.deepEqual(errors, []);
 	console.log("SQL Server and Valkey are reached with the addresses of the Connection tab, and every chosen version runs.");

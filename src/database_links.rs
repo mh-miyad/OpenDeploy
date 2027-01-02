@@ -238,8 +238,11 @@ fn addresses(
 
 /// The port of the server that leads to the database, unless only the server itself can use it.
 fn public_port(container: &Value, inside: u16) -> Option<u16> {
-    container["NetworkSettings"]["Ports"][format!("{inside}/tcp")]
-        .as_array()?
+    let inside = format!("{inside}/tcp");
+    // Docker lists the ports in use only while the container runs.
+    container["NetworkSettings"]["Ports"][&inside]
+        .as_array()
+        .or_else(|| container["HostConfig"]["PortBindings"][&inside].as_array())?
         .iter()
         .filter(
             |b| !matches!(b["HostIp"].as_str(), Some(ip) if ip == "::1" || ip.starts_with("127.")),
@@ -250,11 +253,9 @@ fn public_port(container: &Value, inside: u16) -> Option<u16> {
 fn describe(container: &Value, server: Option<&str>) -> Option<Value> {
     let engine = Engine::of(container["Config"]["Image"].as_str()?)?;
     let login = login(engine, container);
-    let labels = &container["Config"]["Labels"];
-    let label = |name: &str| labels[name].as_str().filter(|text| !text.is_empty());
-    let swarm = label("com.docker.swarm.service.name");
+    let swarm = container["Config"]["Labels"]["com.docker.swarm.service.name"].as_str();
     let own = container["Name"].as_str()?.trim_start_matches('/');
-    let service = label("com.docker.compose.service").or(swarm).unwrap_or(own);
+    let service = service(container);
     let shared = container["NetworkSettings"]["Networks"][SHARED].is_object();
     // Several projects may have a service called "db" in the shared network, but names of containers
     // exist only once.
@@ -296,25 +297,49 @@ fn describe(container: &Value, server: Option<&str>) -> Option<Value> {
     }))
 }
 
+fn service(container: &Value) -> &str {
+    let labels = &container["Config"]["Labels"];
+    let own = container["Name"].as_str().unwrap_or("");
+    [
+        "com.docker.compose.service",
+        "com.docker.swarm.service.name",
+    ]
+    .into_iter()
+    .find_map(|name| labels[name].as_str().filter(|text| !text.is_empty()))
+    .unwrap_or(own.trim_start_matches('/'))
+}
+
+/// One container per service, a running one if there is one. Docker lists the newest first, which
+/// would change places on the page with every restart.
+fn in_order(containers: &mut Vec<Value>) {
+    containers.sort_by_key(|c| (service(c).to_string(), c["State"]["Running"] != true));
+    containers.dedup_by(|a, b| service(a) == service(b));
+}
+
 pub async fn read(app: &App, actor: &Actor, i: &Input) -> AppResult<Value> {
     let s = compose::load(app, actor, &i.text("composeId")).await?;
     let (_, target) = servers::reach(app, actor, s.server_id()).await?;
-    let label = match compose::is_stack(&s) {
-        true => "com.docker.stack.namespace",
-        false => "com.docker.compose.project",
+    let name = quote(s.app_name()?);
+    let list = match compose::is_stack(&s) {
+        true => format!("docker ps -q --filter label=com.docker.stack.namespace={name}"),
+        // Stopped ones too, so that the addresses stay on the page while a database restarts.
+        false => format!(
+            "docker ps -aq --filter label=com.docker.compose.project={name} --filter label=com.docker.compose.oneoff=False"
+        ),
     };
-    let filter = quote(&format!("label={label}={}", s.app_name()?));
+    // A container that ends in between is missing from the answer, which is no reason to fail.
     let text = target
         .root(&format!(
-            "docker ps -q --filter {filter} | xargs -r docker inspect"
+            "{list} | xargs -r docker inspect 2>/dev/null || true"
         ))
         .await?
         .ok()?;
     if text.trim().is_empty() {
         return Ok(json!([]));
     }
-    let containers: Vec<Value> = serde_json::from_str(&text)
+    let mut containers: Vec<Value> = serde_json::from_str(&text)
         .map_err(|_| AppError::Remote("Docker did not describe the containers.".into()))?;
+    in_order(&mut containers);
     let server = Some(s.server_id()).filter(|id| *id != "local");
     let address = servers::address(app, server).await?;
     Ok(containers
@@ -333,6 +358,34 @@ mod tests {
             "Config": {"Image": image, "Env": env, "Labels": {"com.docker.compose.service": "db"}},
             "NetworkSettings": {"Ports": {}, "Networks": {"shop_default": {}}},
         })
+    }
+
+    #[test]
+    fn every_service_is_listed_once_in_the_same_order() {
+        let named = |name: &str, service: &str, running: bool| {
+            json!({
+                "Name": name, "State": {"Running": running},
+                "Config": {"Labels": {"com.docker.compose.service": service}},
+            })
+        };
+        let mut all = vec![
+            named("/old_db", "db", false),
+            named("/db", "db", true),
+            named("/cache", "cache", false),
+        ];
+        in_order(&mut all);
+        let names: Vec<_> = all.iter().map(|c| c["Name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["/cache", "/db"]);
+    }
+
+    #[test]
+    fn a_stopped_database_keeps_its_port() {
+        let stopped = json!({
+            "NetworkSettings": {"Ports": {}},
+            "HostConfig": {"PortBindings": {"1433/tcp": [{"HostIp": "", "HostPort": "1433"}]}},
+        });
+        assert_eq!(public_port(&stopped, 1433), Some(1433));
+        assert_eq!(public_port(&stopped, 5432), None);
     }
 
     #[test]

@@ -110,7 +110,10 @@ const Connection = ({
 	};
 
 	return (
-		<>
+		<section
+			aria-label={`${database.label} (${database.service})`}
+			className="flex flex-col gap-4"
+		>
 			<Card>
 				<CardHeader className="flex flex-row items-center justify-between gap-4">
 					<CardTitle>{database.label}: internal connection</CardTitle>
@@ -214,7 +217,7 @@ const Connection = ({
 					)}
 				</CardContent>
 			</Card>
-		</>
+		</section>
 	);
 };
 
@@ -227,7 +230,7 @@ export const DatabaseLinks = ({
 }) =>
 	databases.map((database) => (
 		<Connection
-			key={`${database.service}-${database.host}`}
+			key={database.service}
 			composeId={composeId}
 			database={database}
 		/>
