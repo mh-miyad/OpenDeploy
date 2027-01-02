@@ -43,6 +43,7 @@ import {
 
 const LEVELS = {
 	good: { label: "Fits well", variant: "green" },
+	slow: { label: "Slow answers", variant: "yellow" },
 	tight: { label: "Tight", variant: "yellow" },
 	no: { label: "Does not fit", variant: "red" },
 } as const;

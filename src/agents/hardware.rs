@@ -17,9 +17,13 @@ if root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null); then echo dock
 df -Pk "$root" | awk 'NR==2{print "disk="$4}'
 "#;
 
+/// MB of memory up to which a model answers quickly enough without a graphics card.
+pub const QUICK: u64 = 7500;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Level {
     Good,
+    Slow,
     Tight,
     No,
 }
@@ -28,6 +32,7 @@ impl Level {
     pub fn name(self) -> &'static str {
         match self {
             Self::Good => "good",
+            Self::Slow => "slow",
             Self::Tight => "tight",
             Self::No => "no",
         }
@@ -139,8 +144,15 @@ impl Facts {
         }
         if self.cores < 2 || self.arch == "x86_64" && !self.avx2 {
             return (
-                Level::Tight,
+                Level::Slow,
                 "It fits, but answers will be slow on this processor.".into(),
+            );
+        }
+        if model.memory > QUICK {
+            return (
+                Level::Slow,
+                "It fits, but a model this big takes its time. A smaller one answers faster."
+                    .into(),
             );
         }
         (Level::Good, "Runs well here.".into())
@@ -170,6 +182,13 @@ mod tests {
         assert_eq!(level(&facts(8000, fast.memory), fast, true), Level::Tight);
         assert_eq!(level(&facts(fast.memory - 1, 500), fast, false), Level::No);
 
+        let big = Model {
+            memory: QUICK + 1,
+            ..simple.clone()
+        };
+        assert_eq!(level(&facts(16_000, 12_000), &big, false), Level::Slow);
+        assert_eq!(level(&facts(16_000, 2_000), &big, false), Level::Tight);
+
         let mut small_disk = facts(8000, 6000);
         small_disk.disk = fast.disk();
         assert_eq!(level(&small_disk, fast, false), Level::Good);
@@ -178,7 +197,7 @@ mod tests {
         let mut old = facts(8000, 6000);
         old.avx2 = false;
         assert_eq!(level(&old, fast, false), Level::No);
-        assert_eq!(level(&old, simple, false), Level::Tight);
+        assert_eq!(level(&old, simple, false), Level::Slow);
         old.arch = "aarch64".into();
         assert_eq!(level(&old, fast, false), Level::No);
         assert_eq!(level(&old, simple, false), Level::Good);

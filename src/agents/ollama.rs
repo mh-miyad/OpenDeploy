@@ -11,6 +11,7 @@ use reqwest::header;
 use serde_json::Value;
 use tokio::task::JoinSet;
 
+use super::hardware::QUICK;
 use super::hub::{self, HTTP};
 use super::model::{Engine, Model};
 use crate::error::{AppError, AppResult, bad};
@@ -19,7 +20,17 @@ const SITE: &str = "https://ollama.com";
 const FILES: &str = "https://registry.ollama.ai/v2/library";
 pub const PREFIX: &str = "ollama:";
 const KEEP: Duration = Duration::from_secs(3600);
-const MAX_LOOKS: usize = 16;
+const MAX_LOOKS: usize = 40;
+const MAX_FOUND: usize = 24;
+/// Widely used, but their files have no template (see `has_template`).
+const NO_TEMPLATE: [&str; 6] = [
+    "codegemma",
+    "codellama",
+    "glm-ocr",
+    "llava",
+    "nemotron-3-nano",
+    "orca-mini",
+];
 /// The words a model knows come before its template, and can take this much.
 const MAX_HEADER: usize = 32 * 1024 * 1024;
 
@@ -249,14 +260,23 @@ async fn library(newest: bool) -> AppResult<Vec<Entry>> {
     Ok(entries)
 }
 
-/// The largest size of a model that a server with this much memory can carry.
-async fn largest(entry: Entry, memory: u64) -> Option<Model> {
-    let mut tags: Vec<&str> = entry.sizes.iter().map(String::as_str).collect();
+/// Sizes to offer on a server with this much memory: the largest quick one first, then the smallest
+/// slow one.
+fn tags(sizes: &[String], memory: u64) -> Vec<&str> {
+    let mut tags: Vec<&str> = sizes.iter().map(String::as_str).collect();
     tags.retain(|size| estimate(size) <= memory);
-    tags.sort_by_key(|size| std::cmp::Reverse(estimate(size)));
-    if entry.sizes.is_empty() {
+    tags.sort_by_key(|size| match estimate(size) {
+        quick if quick <= QUICK => (false, QUICK - quick),
+        slow => (true, slow),
+    });
+    if sizes.is_empty() {
         tags.push("latest");
     }
+    tags
+}
+
+async fn suited(entry: Entry, memory: u64) -> Option<Model> {
+    let tags = tags(&entry.sizes, memory);
     for tag in tags.into_iter().take(2) {
         match look(&entry.name, tag).await {
             Ok(model) if model.memory <= memory => {
@@ -286,14 +306,23 @@ pub async fn search(text: &str, newest: bool, memory: u64) -> AppResult<Vec<Mode
     let fitting = library(newest).await?.into_iter().filter(|entry| {
         let all = format!("{} {}", entry.name, entry.about).to_lowercase();
         text.split_whitespace().all(|word| all.contains(word))
+            && !NO_TEMPLATE.contains(&entry.name.as_str())
             && (entry.sizes.is_empty() || entry.sizes.iter().any(|s| estimate(s) <= memory))
     });
     for (place, entry) in fitting.take(MAX_LOOKS).enumerate() {
-        looks.spawn(async move { Some((place, largest(entry, memory).await?)) });
+        looks.spawn(async move { Some((place, suited(entry, memory).await?)) });
     }
     let mut found: Vec<(usize, Model)> = looks.join_all().await.into_iter().flatten().collect();
     found.sort_by_key(|(place, _)| *place);
-    let models: Vec<Model> = found.into_iter().map(|(_, model)| model).collect();
+    let models: Vec<Model> = found
+        .into_iter()
+        .map(|(_, model)| model)
+        .take(MAX_FOUND)
+        .collect();
+    // Nothing found can also mean that the library did not answer.
+    if models.is_empty() {
+        return Ok(models);
+    }
     let mut kept = FOUND.lock().unwrap();
     kept.retain(|_, (at, _)| at.elapsed() < KEEP);
     kept.insert(key, (Instant::now(), models.clone()));
@@ -338,6 +367,15 @@ mod tests {
             (estimate("270m"), estimate("1.7b"), estimate("e2b")),
             (662, 1520, 1700)
         );
+    }
+
+    #[test]
+    fn a_server_gets_a_size_that_answers_quickly() {
+        let sizes = ["1.5b", "8b", "14b", "32b"].map(String::from);
+        assert_eq!(tags(&sizes, 16_000), ["8b", "1.5b", "14b"]);
+        assert_eq!(tags(&sizes[2..], 16_000), ["14b"]);
+        assert!(tags(&sizes[3..], 16_000).is_empty());
+        assert_eq!(tags(&[], 16_000), ["latest"]);
     }
 
     #[test]

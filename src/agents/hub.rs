@@ -22,10 +22,10 @@ const KINDS: &str = "
     afmoe aion apertus arcee arctic arwkv7 baichuan bailingmoe bailingmoe2 bailingmoe3 beam
     bienenelfe1 bitnet bloom chameleon chatglm clef clef-omni clef2 clover_moe codeshell cogvlm
     cohere2 cohere2moe command-r dbrx deci deepseek deepseek2 deepseek32 deepseek4 deepseek41
-    domynedge dots1 dots3note eagle3 ergo ernie4_5 ernie4_5-moe exaone exaone-moe exaone4 falcon
-    falcon-h1 flint gemma gemma2 gemma3 gemma3n gemma4 glm-dsa glm-loop glm4 glm4moe glm5-next gpt-
-    oss gpt2 gptj gptneox granite granite_swa granitehybrid granitemoe graniteswitch grok grovemoe
-    hrm_text hunyuan-dense hunyuan-moe hunyuan_vl hy_v3 hy_v4 hy_v4_flash hy_v4_next_dfly inkling2
+    domynedge dots1 dots3note ergo ernie4_5 ernie4_5-moe exaone exaone-moe exaone4 falcon
+    falcon-h1 flint gemma gemma2 gemma3 gemma3n gemma4 glm-dsa glm-loop glm4 glm4moe glm5-next
+    gpt-oss gpt2 gptj gptneox granite granite_swa granitehybrid granitemoe graniteswitch grok grovemoe
+    hrm_text hunyuan-dense hunyuan-moe hunyuan_vl hy_v3 hy_v4 hy_v4_flash inkling2
     inkling2_loop internlm2 jais jais2 jamba k2-horizon kimi-k3 kimi-k31 kimi-linear kolibri1 laguna
     lfm2 lfm2moe lfm3 limite llama llama4 maincoder maion-coder mamba mamba2 maple mellum metis16
     mimo2 minicpm minicpm3 minicpm5_moe minimax-01 minimax-m2 minimax-m3 mistral-large4 mistral3
@@ -123,7 +123,7 @@ fn best_file(files: &[Value]) -> Option<&Value> {
     let name = |file: &Value| file["rfilename"].as_str().unwrap_or("").to_lowercase();
     let usable = |name: &str| {
         // Files in parts, and the parts that only see pictures or guess ahead, do not run alone.
-        !["mmproj", "-of-", "mtp", "draft", "dflash", "imatrix", ".."]
+        !["mmproj", "-of-", "mtp", "draft", "dfl", "imatrix", ".."]
             .iter()
             .any(|part| name.contains(part))
             && name
@@ -210,10 +210,24 @@ pub async fn find(id: &str) -> AppResult<Model> {
 /// Models whose makers took out what keeps them from harmful answers. They only appear when someone
 /// searches for them.
 fn is_unfiltered(entry: &Value) -> bool {
-    let id = entry["id"].as_str().unwrap_or("").to_lowercase();
-    ["uncensored", "abliterat", "heretic", "nsfw"]
-        .iter()
-        .any(|word| id.contains(word))
+    let file = entry["siblings"]
+        .as_array()
+        .and_then(|files| best_file(files));
+    let tags = entry["tags"].as_array().into_iter().flatten();
+    let said: Vec<String> = [&entry["id"], file.map_or(&Value::Null, |f| &f["rfilename"])]
+        .into_iter()
+        .chain(tags)
+        .filter_map(|text| Some(text.as_str()?.to_lowercase()))
+        .collect();
+    [
+        "uncensored",
+        "abliterat",
+        "heretic",
+        "nsfw",
+        "not-for-all-audiences",
+    ]
+    .iter()
+    .any(|word| said.iter().any(|text| text.contains(word)))
 }
 
 /// Chat models for a server with this many MB of memory: the most used ones, or the newest of those
@@ -241,7 +255,14 @@ pub async fn search(text: &str, newest: bool, memory: u64) -> AppResult<Vec<Mode
                 ("limit", "60"),
                 ("num_parameters", most.as_str()),
             ];
-            for field in ["gguf", "siblings", "gated", "downloads", "createdAt"] {
+            for field in [
+                "gguf",
+                "siblings",
+                "gated",
+                "downloads",
+                "createdAt",
+                "tags",
+            ] {
                 query.push(("expand[]", field));
             }
             if !text.is_empty() {
@@ -309,6 +330,7 @@ mod tests {
             "Qwen3.5-0.8B-Q8_0.gguf",
             "Qwen3.5-0.8B-Q4_K_M-00001-of-00002.gguf",
             "Qwen3.5-0.8B-MTP-Q4_K_M.gguf",
+            "dfly-Qwen3.5-Q4_K_M.gguf",
             "small/qwen3.5-0.8b-q4_k_m.gguf",
         ]))
         .unwrap();
@@ -323,6 +345,21 @@ mod tests {
         assert_eq!(model.memory, 1133);
         assert_eq!(model.published.as_deref(), Some("2026-03-02"));
         assert!(read(&entry(&["Qwen3.5-0.8B-BF16.gguf"])).is_none());
+    }
+
+    #[test]
+    fn a_harmless_name_does_not_hide_what_is_inside() {
+        assert!(!is_unfiltered(&entry(&["a-Q4_K_M.gguf"])));
+        assert!(is_unfiltered(&entry(&["a-UNCENSORED.Q4_K_M.gguf"])));
+        let mut tagged = entry(&["a-Q4_K_M.gguf"]);
+        tagged["tags"] = json!(["gguf", "base_model:b/c-Heretic"]);
+        assert!(is_unfiltered(&tagged));
+    }
+
+    #[test]
+    fn every_kind_is_one_word() {
+        assert!(runs("gpt-oss") && runs("command-r"));
+        assert!(!KINDS.split_whitespace().any(|kind| kind.ends_with('-')));
     }
 
     #[test]

@@ -36,10 +36,13 @@ try {
 	const choose = async (label, option) => {
 		await dialog.getByRole("combobox", { name: label }).click();
 		await page.getByRole("option", { name: option, exact: true }).click();
+		// The dialog is hidden from roles until the list is gone.
+		await page.getByRole("listbox").waitFor({ state: "detached" });
+		await dialog.waitFor();
 	};
 	const listed = async () => {
 		await dialog.getByText("Looking for models that fit").waitFor({ state: "detached", timeout: 90000 });
-		return dialog.locator("label[for*='model-']").allInnerTexts();
+		return dialog.locator("label[for^='model-']:not([for='model-host'])").allInnerTexts();
 	};
 	const own = 3;
 	for (const from of ["Hugging Face", "Ollama"]) {
@@ -47,11 +50,10 @@ try {
 		const orders = [];
 		for (const order of ["Most used", "Newest"]) {
 			await choose("Show first", order);
-			await page.waitForTimeout(300);
 			const found = (await listed()).slice(own).map((text) => text.replaceAll("\n", " | "));
 			console.log(`\n${from}, ${order}: ${found.length}\n  ${found.join("\n  ")}`);
 			assert.ok(found.length >= 5, `${from} lists models`);
-			assert.ok(found.every((text) => !/uncensored|abliterat|heretic/i.test(text)));
+			assert.ok(found.every((text) => !/uncensored|abliterat|heretic|llava|codellama/i.test(text)));
 			orders.push(found.join());
 			await dialog.getByRole("heading", { name: "All models" }).scrollIntoViewIfNeeded();
 			await shot(`${from}-${order}`.toLowerCase().replaceAll(" ", "-"));

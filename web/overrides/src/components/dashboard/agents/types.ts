@@ -61,7 +61,7 @@ export interface Hardware {
 export interface Fit {
 	model: string;
 	voice: boolean;
-	level: "good" | "tight" | "no";
+	level: "good" | "slow" | "tight" | "no";
 	text: string;
 }
 
