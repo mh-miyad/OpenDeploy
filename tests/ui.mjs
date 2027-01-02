@@ -84,8 +84,7 @@ const connectsAnApp = async () => {
 	const mcp = page.getByRole("switch", { name: "Turn on MCP" });
 	if ((await mcp.getAttribute("aria-checked")) !== "true") await mcp.click();
 	await page.getByLabel("Address").waitFor();
-	await page.getByRole("heading", { name: "AI clients (MCP)" }).scrollIntoViewIfNeeded();
-	await shot("mcp-card");
+	await page.getByRole("region", { name: "AI clients (MCP)" }).screenshot({ path: "evidence/mcp-card.png" });
 
 	const app = await request.newContext({ baseURL });
 	const ask = (token, method = "tools/list") =>
@@ -171,11 +170,12 @@ const connectsAnApp = async () => {
 	assert.equal((await ask(access_token)).status(), 200);
 
 	await page.goto("/settings/profile");
-	await page.getByText(name).scrollIntoViewIfNeeded();
+	const connection = page.getByRole("listitem").filter({ hasText: name });
+	await connection.scrollIntoViewIfNeeded();
 	await shot("mcp-connected");
-	await page.getByRole("listitem").filter({ hasText: name }).getByRole("button", { name: "Disconnect" }).click();
+	await connection.getByRole("button", { name: "Disconnect" }).click();
 	await page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();
-	await page.getByText(name).waitFor({ state: "detached" });
+	await connection.waitFor({ state: "detached" });
 	assert.equal((await ask(access_token)).status(), 401, "a disconnected app is out at once");
 	const late = await exchange({ grant_type: "refresh_token", refresh_token: (await renewed.json()).refresh_token });
 	assert.equal((await late.json()).error, "invalid_grant");

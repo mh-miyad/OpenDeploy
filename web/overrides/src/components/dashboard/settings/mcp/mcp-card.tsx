@@ -1,6 +1,7 @@
 import { ExternalLink } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
+import { StackedCard } from "~/components/shared/stacked-card";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
@@ -126,26 +127,22 @@ export const McpCard = () => {
 	};
 
 	return (
-		<section className="flex flex-col gap-3 border-t py-6">
-			<div className="flex items-start justify-between gap-4">
-				<div className="space-y-1">
-					<h3 className="text-sm font-medium">AI clients (MCP)</h3>
-					<p className="text-sm text-muted-foreground">
-						Let Claude, Cursor and others manage your services. You connect them
-						by signing in, and they may do what you may do.
-					</p>
-				</div>
-				{data.canToggle && (
+		<StackedCard
+			title="AI clients (MCP)"
+			description="Let Claude, Cursor and others manage your services. You connect them by signing in, and they may do what you may do."
+			action={
+				data.canToggle && (
 					<Switch
 						aria-label="Turn on MCP"
 						checked={data.enabled}
 						disabled={save.isPending}
 						onCheckedChange={toggle}
 					/>
-				)}
-			</div>
-			{data.enabled && (
-				<div className="flex flex-col gap-4 rounded-lg border p-4">
+				)
+			}
+		>
+			{data.enabled ? (
+				<div className="flex flex-col gap-4">
 					<div className="flex flex-col gap-2">
 						<Label htmlFor="mcp-address">Address</Label>
 						<Input id="mcp-address" value={url} readOnly enableCopyButton />
@@ -176,7 +173,11 @@ export const McpCard = () => {
 						))}
 					</Tabs>
 				</div>
+			) : (
+				<p className="text-sm text-muted-foreground">
+					Turn this on to get the address that you paste into your AI client.
+				</p>
 			)}
-		</section>
+		</StackedCard>
 	);
 };
