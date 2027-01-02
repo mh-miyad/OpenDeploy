@@ -462,9 +462,12 @@ pub async fn page(State(_): State<App>, actor: Actor) -> AppResult<Html> {
     ))
 }
 
-/// The interface asks on every page and GitHub allows few requests an hour.
+/// The last answer, and until when it counts.
 static LAST: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
-const KEEP: Duration = Duration::from_secs(900);
+/// Every open page asks once a minute.
+const KEEP: Duration = Duration::from_secs(50);
+/// GitHub gives its list only 60 times an hour to one address.
+const KEEP_LIST: Duration = Duration::from_secs(900);
 
 /// Only a check that a person asked for says what went wrong.
 pub async fn data(actor: &Actor, manual: bool) -> AppResult<Value> {
@@ -475,15 +478,22 @@ pub async fn data(actor: &Actor, manual: bool) -> AppResult<Value> {
         return Ok(answer(None));
     }
     let last = LAST.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    if let Some((_, latest)) = last.filter(|(at, _)| !manual && at.elapsed() < KEEP) {
+    if let Some((_, latest)) = last.filter(|(until, _)| !manual && Instant::now() < *until) {
         return Ok(answer(latest));
     }
-    let latest = match releases().await {
-        Ok(found) => found.first().map(|r| r.version().to_string()),
-        Err(e) if manual => return Err(e),
-        Err(_) => None,
+    let quick = if manual { None } else { latest().await };
+    let limited = quick.is_none() && !manual && set("UPDATE_URL").is_none();
+    let found = match quick {
+        Some(release) => newer(vec![release], VERSION),
+        None => match releases().await {
+            Ok(found) => found,
+            Err(e) if manual => return Err(e),
+            Err(_) => Vec::new(),
+        },
     };
-    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), latest.clone()));
+    let latest = found.first().map(|r| r.version().to_string());
+    let until = Instant::now() + if limited { KEEP_LIST } else { KEEP };
+    *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some((until, latest.clone()));
     Ok(answer(latest))
 }
 

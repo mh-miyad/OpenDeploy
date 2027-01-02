@@ -850,6 +850,30 @@ pub struct PortInput {
     admin: String,
 }
 
+/// Stands for a free port, so that nobody has to look for one.
+const ANY_PORT: &str = "0";
+
+/// The ports that programs on the server listen on. Of several machines nobody knows on which one the
+/// database will run, so there it finds none.
+async fn busy_ports(target: &Target) -> AppResult<Vec<u16>> {
+    let script =
+        "[ \"$(docker node ls -q 2>/dev/null | wc -l)\" -gt 1 ] || ss -Hlnt | awk '{print $4}'";
+    Ok(ports_in(&target.root(script).await?.stdout))
+}
+
+fn ports_in(addresses: &str) -> Vec<u16> {
+    addresses
+        .lines()
+        .filter_map(|line| line.trim().rsplit(':').next()?.parse().ok())
+        .collect()
+}
+
+fn free_port(standard: u16, busy: &[u16]) -> Option<u16> {
+    std::iter::once(standard)
+        .chain(standard + 10_000..=u16::MAX)
+        .find(|p| !busy.contains(p))
+}
+
 fn port_number(text: &str) -> AppResult<Option<u16>> {
     match text.trim() {
         "" => Ok(None),
@@ -867,6 +891,16 @@ pub async fn set_port(
     Form(input): Form<PortInput>,
 ) -> AppResult<Redirect> {
     let (kind, mut db) = load(&app, &actor, &kind, &id).await?;
+    // Otherwise a port could be saved as closed, while the deployment that closes it is refused.
+    drop(swarm::lock(&app, &id)?);
+    let (_, target) = servers::open(&app, &actor, db.server_id()).await?;
+    let own: Vec<_> = kind
+        .ports()
+        .iter()
+        .filter_map(|(_, column, ..)| db.number(column))
+        .collect();
+    let mut busy = busy_ports(&target).await?;
+    busy.retain(|p| !own.contains(&i64::from(*p)));
     let mut columns = json!({});
     let mut used = vec![];
     for ((_, column, ..), text) in kind
@@ -874,7 +908,16 @@ pub async fn set_port(
         .iter()
         .zip([&input.port, &input.grpc, &input.admin])
     {
-        let port = port_number(text)?;
+        let port = match text.trim() {
+            ANY_PORT if *column == "externalPort" => free_port(kind.port(), &busy),
+            _ => port_number(text)?,
+        };
+        // Docker would stop the database first and then find no place for it.
+        if let Some(port) = port.filter(|p| busy.contains(p)) {
+            return bad(format!(
+                "Port {port} is already in use on this server. Choose another one."
+            ));
+        }
         if port.is_some() && used.contains(&port) {
             return bad("Every public port needs a number of its own.");
         }
@@ -1205,6 +1248,14 @@ mod tests {
         assert!(!command(&db).contains("--grpc-listen-addr"));
         assert!(has(&db, "SQLD_PRIMARY_GRPC_URL"));
         assert!(is_primary("http://main:5001") && !is_primary("http://a\"b"));
+    }
+
+    #[test]
+    fn a_free_public_port_is_found() {
+        let busy = ports_in("0.0.0.0:22\n127.0.0.1:5432\n[::]:15432\n*:80\n\nnothing\n");
+        assert_eq!(busy, [22, 5432, 15432, 80]);
+        assert_eq!(free_port(5432, &busy), Some(15433));
+        assert_eq!(free_port(6379, &busy), Some(6379));
     }
 
     #[test]

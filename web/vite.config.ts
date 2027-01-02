@@ -323,6 +323,25 @@ import { Input } from "~/components/ui/input";
 			'import { api } from "~/utils/api";',
 			'import { Button } from "~/components/ui/button";\nimport { api } from "~/utils/api";',
 		],
+		// A release shows up within a minute, and at once on a page that someone comes back to.
+		[
+			"AUTO_CHECK_UPDATES_INTERVAL_MINUTES = 7;",
+			"AUTO_CHECK_UPDATES_INTERVAL_MINUTES = 1;",
+		],
+		[
+			'if (localStorage.getItem("enableAutoCheckUpdates") !== "true") {',
+			'if (document.hidden || localStorage.getItem("enableAutoCheckUpdates") !== "true") {',
+		],
+		[
+			"		checkUpdates();\n\n		return () => {\n			clearUpdatesInterval();\n",
+			`		checkUpdates();
+		document.addEventListener("visibilitychange", checkUpdates);
+
+		return () => {
+			clearUpdatesInterval();
+			document.removeEventListener("visibilitychange", checkUpdates);
+`,
+		],
 		['			<button\n				type="button"\n', '			<Button\n				variant="outline"\n				size="sm"\n'],
 		[
 			'				className="flex h-[34px] items-center gap-2 rounded-md border border-border px-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"\n',
@@ -516,6 +535,82 @@ import { BillingLink } from "~/components/shared/alert-block";
 							<FormField
 								control={form.control}
 								name="appName"
+`,
+		],
+	],
+	"src/components/dashboard/project/database-connection.tsx": [
+		[
+			'import { Copy, Eye, EyeOff } from "lucide-react";',
+			'import { Copy, Eye, EyeOff, ShieldAlert } from "lucide-react";',
+		],
+		[
+			'import { Input } from "~/components/ui/input";\n',
+			'import { Input } from "~/components/ui/input";\nimport { Switch } from "~/components/ui/switch";\n',
+		],
+		[
+			"	const revealButton = (\n",
+			`	const toggle = async (on: boolean) => {
+		setIsSaving(true);
+		// For 0 the server chooses a free port.
+		await onSavePorts(
+			Object.fromEntries(
+				ports.map((p, index) => [p.key, on && index === 0 ? 0 : null]),
+			),
+		)
+			.then(() =>
+				toast.success(
+					\`Public access is \${on ? "on" : "off"}. The database restarts for a moment.\`,
+				),
+			)
+			.catch((error: Error) => toast.error(error.message))
+			.finally(() => setIsSaving(false));
+	};
+
+	const revealButton = (
+`,
+		],
+		[
+			`					<span className="text-xs text-muted-foreground">
+						{isExposed ? "Exposed to the internet" : "Not exposed"}
+					</span>
+`,
+			`					<div className="flex items-center gap-3">
+						<span className="text-xs text-muted-foreground">
+							{isExposed ? "Exposed to the internet" : "Not exposed"}
+						</span>
+						{canEdit && (
+							<Switch
+								aria-label="Public access"
+								checked={isExposed}
+								disabled={isSaving}
+								onCheckedChange={toggle}
+							/>
+						)}
+					</div>
+`,
+		],
+		[
+			'				<CardContent className="flex flex-col gap-3">\n					<div className="flex flex-wrap items-center gap-2">\n',
+			`				<CardContent className="flex flex-col gap-3">
+					{!isExposed && (
+						<p className="max-w-prose text-[13px] text-muted-foreground">
+							Only your apps on this server can connect. Turn public access on
+							to connect from your own computer. The database restarts for a
+							moment, and its data stays.
+						</p>
+					)}
+					{isExposed && password.length < 16 && (
+						<p
+							role="alert"
+							className="flex max-w-prose gap-2 text-[13px] text-yellow-600 dark:text-yellow-500"
+						>
+							<ShieldAlert className="mt-0.5 size-4 shrink-0" />
+							Anyone on the internet can try passwords here, and this one is
+							short. Use at least 16 random characters, or turn public access
+							off.
+						</p>
+					)}
+					<div className="flex flex-wrap items-center gap-2">
 `,
 		],
 	],
