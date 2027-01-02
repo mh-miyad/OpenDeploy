@@ -120,7 +120,7 @@ pub fn cron_field(name: &'static str, value: &str) -> Html {
 
 fn next_after(cron: &str, zone: &str, from: DateTime<Utc>) -> AppResult<Option<DateTime<Tz>>> {
     let Ok(zone) = Tz::from_str(if zone.is_empty() { "UTC" } else { zone }) else {
-        return bad("Enter a time zone such as Asia/Dhaka or UTC.");
+        return bad("Enter a time zone such as Europe/London or UTC.");
     };
     let parser = CronParser::builder().seconds(Seconds::Optional).build();
     match parser.parse(cron) {

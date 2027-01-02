@@ -79,7 +79,7 @@ fn fields(row: Option<&Value>) -> Html {
         (code("command", if get("script").is_empty() { get("command") } else { get("script") }, "Commands. On a server they run as root."))
         label { "Shell" select name="shell" { @for s in ["bash", "sh"] { option selected[get("shellType") == s] { (s) } } } }
         (cron_field("cron", row.map_or("0 3 * * *", |_| get("cronExpression"))))
-        label { "Time zone" input name="zone" value=(Some(get("timezone")).filter(|z| !z.is_empty()).unwrap_or("UTC")) placeholder="Asia/Dhaka" autocapitalize="off"; }
+        label { "Time zone" input name="zone" value=(Some(get("timezone")).filter(|z| !z.is_empty()).unwrap_or("UTC")) placeholder="Europe/London" autocapitalize="off"; }
         (ui::switch_row("enabled", "yes", row.is_none_or(|r| r["enabled"] == true), "Enabled", "Run on this timetable", false))
     }
 }
